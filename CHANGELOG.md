@@ -470,6 +470,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the differential override `*file.txt +` of the text format also for a
+  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
+  Configuration * > >`: each entry of the body replaces the one of the same
+  key or is added, the others being kept, so that a meta-configuration that
+  differs from another in some classes is written as the other one followed
+  by those classes alone
+
 - the getters `get_stabilization()`, `is_primal()`, `get_level()`,
   `get_zeroth_quadratic()`, `get_hard_cmp_scaling()` and `get_primal_box()`
   of `MasterProblemBlock`, which give a Solver of the master the

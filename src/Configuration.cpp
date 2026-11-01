@@ -879,6 +879,37 @@ void SimpleConfiguration< std::map< std::string , Configuration * >
 
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
+                          >::merge_overrides( std::istream & input )
+{
+ size_t k = 0;
+ input >> eatcomments;
+ if( ! input.eof() )
+  input >> k;
+ if( input.fail() )
+  throw( std::invalid_argument( "SimpleConfiguration::merge_overrides: "
+                                "stream read error" ) );
+
+ while( k-- ) {
+  std::string ti;
+  input >> eatcomments >> ti;
+  if( input.fail() )
+   throw( std::invalid_argument( "SimpleConfiguration::merge_overrides: "
+                                 "stream read error" ) );
+  auto ci = Configuration::deserialize( input );
+  auto it = f_value.find( ti );
+  if( it != f_value.end() ) {
+   delete it->second;
+   it->second = ci;
+   }
+  else
+   f_value[ ti ] = ci;
+  }
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+
+template<>
+void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::print( std::ostream & output ) const
 {
  for( auto & [ key , val ] : f_value ) {

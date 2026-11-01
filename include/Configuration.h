@@ -1055,6 +1055,20 @@ class SimpleConfiguration : public Configuration
 			  "SimpleConfiguration::load: stream read error" ) );
   }
 
+/*--------------------------------------------------------------------------*/
+ /// merge inline override values from the stream onto this Configuration
+ /** As Configuration::merge_overrides(), which refuses the override, but
+  * for SimpleConfiguration< std::map< std::string , Configuration * > >:
+  * its body is that of load(), the number of entries and then each key with
+  * its Configuration, and each entry replaces the one of the same key (the
+  * Configuration of which is deleted) or is added, the others being kept;
+  * hence, a "meta"-configuration that differs from another in some classes
+  * is written as the other one followed by those classes alone. */
+
+ void merge_overrides( std::istream & input ) override {
+  Configuration::merge_overrides( input );
+  }
+
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
 
  private:
@@ -1392,6 +1406,10 @@ void SimpleConfiguration< std::map< std::string , Configuration * >
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::load( std::istream & input );
+
+template<>
+void SimpleConfiguration< std::map< std::string , Configuration * >
+                          >::merge_overrides( std::istream & input );
 
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
