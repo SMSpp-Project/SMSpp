@@ -9,6 +9,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SMSpp_load_plugin()`, by which `Solver::new_Solver()`,
+  `Solver::has_Solver()` and `Block::new_Block()` load the shared library
+  that registers a class that the program is not linked to, a plugin, and
+  keep it loaded; which plugin registers which class is told by the table
+  of the plugin, the `.smspp` file next to it [see `SMSFactory.h`].
+- `smspp_plugin()` in `SMSppModule.cmake`, which makes a shared library a
+  plugin, with its table written by the tool `smspp_plugin_names` of the
+  core, and `Solver::get_factory_names()` and `Block::get_factory_names()`,
+  the names of the classes in the factories; the shared library of every
+  module is a plugin as well, its table written by `smspp_keep_module()`,
+  so that a program linked to the core alone builds any `:Block` and any
+  `:Solver` of the modules that are built or installed.
+
+- `MasterProblemBlock::set_fixed_curvature()`, by which the dual master
+  problem of the proximal stabilization has z' = sqrt(t) z in place of z:
+  its quadratic term no longer changes with t, which is in the coefficients
+  of z' in the coupling rows instead, so that a Solver that drops its basis
+  when the quadratic term changes (as GUROBI does) re-optimizes from it
+  after a change of t; the problem and what is read from it are the same
+
+- `lib/makefile-shared`, by which the makefiles put the objects of each module
+  in a shared library by default, as CMake does, linked against those of the
+  modules it depends on and found by its run-time path (a DLL on Windows,
+  which exports all its symbols, is kept by its `SMSpp_force_load_` function
+  and found on the `PATH`), and the objects as before with `SMSppSTATIC`; the
+  objects are compiled by `-fPIC` but on Windows, and `makefile-lib` still
+  archives `libSMS++.a`
+
+- `BendersBFunction::set_global_lower_bound()`, which gives the value
+  that `get_global_lower_bound()` returns, e.g., 0 for a sub-Block whose
+  Objective is a sum of squares, so that a bundle method keeps its
+  cutting-plane master bounded
+
+- `BendersBFunction::set_phase_one()`, which gives a phase one whose
+  linearization is the vertical one when the sub-Block is infeasible and
+  its Solver gives no unbounded dual direction, as a Solver of convex QPs
+  usually does not
+
+- `memo_cast()` and `memo_pointer_cast()` in `SMSTypedefs.h`, which give
+  what `dynamic_cast` and `std::dynamic_pointer_cast` give with the cast
+  made only once for each dynamic type, for a hierarchy with no virtual
+  base
+
 - `cmake/SMSppModule.cmake`, installed and included by the package
   configuration file, with the functions by which the modules build the same
   way on every system: `smspp_keep_module()`, `smspp_keep_modules()`,
@@ -19,6 +62,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cmake/FindCPLEX.cmake` and `cmake/FindGUROBI.cmake`, the find modules of
   all the modules, which look for every layout of the libraries and import a
   DLL where they find one, with no test on the system or on the architecture
+
+- the parameter `intPoolQuadMem` of `LagBFunction`, which chooses what
+  happens to the convexified linearizations of the global pool when the
+  quadratic coefficients of the `DQuadFunction` in the Objective of the
+  inner Block change: 0 (the default) deletes them, 1 keeps in each
+  linearization the convex combination of the squares of the values of
+  its Variable and updates them exactly
+
+- `DQuadFunctionModVarsRngd` and `DQuadFunctionModVarsSbst`, which
+  `DQuadFunction` issues when Variable are removed, carrying the changes of
+  their linear coefficients (as those of `LinearFunction`) and of their
+  quadratic ones
+
+- `R3BSolver`, a Solver that solves the Block it is attached to through one
+  of its R3 Block, configured from file only: the extra Configuration of its
+  ComputeConfig gives the Configuration that makes the R3 Block, its
+  BlockConfig and the BlockSolverConfig of its Solver; the Modification of
+  the Block are mapped to the R3 Block as they come, the solution is mapped
+  back, and `intR3BKind` says which bounds of the R3 Block are bounds of the
+  Block (both for a Reformulation, the dual one for a Relaxation, the primal
+  one for a Restriction)
 
 ### Changed
 
@@ -33,6 +97,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the same names; the core is built with C++26, and with GCC (16 or
   later) with `-freflection`
 
+- the name under which the `SMSpp_insert_in_factory_cpp_*` macros register a
+  class, stripped of the whitespaces and of the enclosing parentheses, is
+  computed at compile time [see `SMSFactory.h`].
+
+- `MasterProblemBlock` carries the quadratic 0-th component of
+  `set_zeroth_quadratic()` also under the trust region and with no
+  stabilization, as ( rho / 2 ) x^2 in the Objective of the master, which is
+  then a quadratic program, and with its gradient and its linearization
+  error in the aggregate of `get_z_vector()` and `get_aggregated_alpha()`
+
+- `BoxSolver`, `MasterProblemBlock`, `PolyhedralFunctionBlock`,
+  `LagBFunction`, `BendersBFunction`, `C05SumFunction`, `FRowConstraint`,
+  `FRealObjective`, `AbstractBlock`, `Solution` and `Solver` find the type of
+  a `Modification`, of a `Function`, of a `Constraint` and of a `Block` by
+  `memo_cast()`
+
 - `C05SumFunction` makes the union of the Variable of its members, and
   takes out those that leave it, in time linear in their number rather
   than quadratic, through the map from each Variable to its position
@@ -46,6 +126,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build modules (e.g., Unix Makefiles), whose configuration goes on
 
 ### Fixed
+
+- `SMSppPluginTable.cmake` runs `smspp_plugin_names` with OpenBLAS on one
+  thread: a plugin linked to OpenBLAS started one thread per core when the
+  tool loaded it, and under a limit on the address space (`ulimit -v`) of a
+  machine with many cores the buffers of those threads did not fit and the
+  tool, and with it the build, hung
+
+- the test of the Modification of concern to a Solver no longer reads the
+  list of a Solver after unregistering and deleting it, a read of freed
+  memory that AddressSanitizer reported
+
+- `MasterProblemBlock::clear()` destroys the rows of the local branching
+  before the columns they are written on, as it does with the other rows:
+  they outlived it, and the destructor of a `MasterProblemBlock` with binary
+  coordinates threw, since each of those rows told a column that was not
+  there any more that it was no longer active in it
+
+- The `LagBFunctionMod` that `LagBFunction` issues when an Objective of the
+  inner Block changes by a constant has as `shift()` that constant times the
+  weight of the Objective in the `LagBFunction`, by which its value and the
+  constants of its global pool change, rather than the constant alone
+
+- `GroupChange::apply()` leaves out of the undo `GroupChange` the null undo
+  of a sub-`Change`, which applying or printing the undo dereferenced, and
+  deletes the partial undo when a sub-`Change` throws
+
+- `Block::register_method()` does nothing for a function already in the
+  methods factory, also when the name is already there: it deleted the
+  function of that name and then failed to replace it, leaving the name to
+  a deleted pointer; a replaced function is deleted only after the
+  replacement
+
+- `LagBFunction` issues a `LagBFunctionMod` with shift NaN also for a
+  `Modification` of the inner Block that only grows its feasible region (say,
+  a variable no longer fixed), whose value changes even if no linearization
+  is removed: its Solver kept the value found before the change, and a
+  Lagrangian Dual solved again after only unfixings reported a bound of the
+  restricted problem
+
+- the rule of a C++20 module of `lib/makefile-mod` keeps the directory that
+  follows each `-isystem`, which it dropped, leaving the `-isystem` to take
+  the next `-I` (that of the headers of the core among them)
+
+- `src/SMSpp.cppm` exports `memo_cast()`, `memo_pointer_cast()`,
+  `DQuadFunctionModVarsRngd` and `DQuadFunctionModVarsSbst`, and no longer
+  includes `BlockSolverConfig.h`, which `R3BSolver.h` includes
+
+- `lib/makefile-c` links the threads, which FastFlow, whose headers it
+  exports, uses directly, as the linker of clang under MSYS2 does not add
+  them by itself
+
+- the library links netCDF-C++ also where its configuration file names its
+  target `netCDF::netcdf-cxx4` (e.g., vcpkg), and not `netCDF::netCDFCxx` as
+  the find module of the core does.
+
+- `smspp_copy_runtime()` separates the DLLs it copies by `?` and not by `|`,
+  which `cmd.exe` took as a pipe, so that a program linked by the Ninja of
+  MSYS2 failed after its link.
+
+- FastFlow builds with MinGW-w64, for which it has no port of its own: it
+  took Windows for MSVC, whose port clashes with the POSIX threads, the
+  `<sys/time.h>` and the `<unistd.h>` of MinGW. Under MinGW it takes a branch
+  as that of Linux, with the aligned allocation of Windows and the alignment
+  macros of GCC [see `cmake/FastFlow.cmake`].
+
+- `BendersBFunction` with a phase one [see `set_phase_one()`] takes as
+  infeasible a sub-Block that its Solver says unbounded and the phase one
+  finds infeasible, as a Solver of convex QPs may say for a sub-Block
+  infeasible by less than its own tolerance: `compute()` returns
+  `kInfeasible`, `get_value()` + Inf and the linearization is the vertical
+  one of the phase one, where a bundle method stopped on a value - Inf
+
+- `LagBFunction` updates the constants of the global pool kept under
+  `intPoolExtMem` 0 for a change of the quadratic coefficients of the
+  `DQuadFunction` in the Objective of the inner Block and for a change of
+  the constant term of an Objective of the inner Block, which it updated
+  for the linear coefficients only; a bundle on a Lagrangian dual whose
+  quadratic costs are scaled no longer stops with its oracle found inexact
+
+- `LagBFunction` updates the constants of the global pool when Variable are
+  removed from a `DQuadFunction` in the Objective of the inner Block, which
+  it left with the linear and quadratic terms of those Variable; the
+  convexified linearizations are deleted or updated as for a change of the
+  quadratic coefficients [see `intPoolQuadMem`]
 
 - `LagBFunction` handles a change of the costs of its inner Block when a
   Variable has been fixed after it at a value other than that of a
@@ -72,6 +236,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lib/makefile-OS` reads only the name of the system, for the default paths,
   and gives `-Wfatal-errors` for the first error and nothing beyond `-g` for
   the debugger, which clang++ and g++ both take
+- `ThinComputeInterface` gives the copy of a parameter to the move version of
+  `set_par()` with no `std::move()`, which prevented the copy elision;
+  `Solver::get_var_value()` converts to `OFValue` the value it gives with no
+  Block; `lib/makefile-c` passes the include directory of FastFlow by
+  `-isystem`, and `lib/makefile-mod` gives the module interfaces also the
+  include directories passed so
 
 ## [0.10.0] - 2026-11-16
 

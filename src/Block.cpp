@@ -4,11 +4,11 @@
 /** @file
  * Implementation of the Block class.
  *
- * \author Antonio Frangioni \n
+ * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Rafael Durbano Lobato \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -16,7 +16,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*---------------------------- IMPLEMENTATION ------------------------------*/
@@ -501,7 +501,7 @@ static void check_weight_change( const Block * b , const char * who )
 
   // a Function with an inner Block tells those above it of the change as
   // a change of itself, which is no change of the weights for them
-  if( dynamic_cast< const Function * >( a ) )
+  if( memo_cast< const Function * >( a ) )
    break;
   }
  }

@@ -69,8 +69,8 @@
  *   the level/global-LB rows, ...), and an FRealObjective with the
  *   stabilizing quadratic term plus the linear part.
  *
- * Three stabilization schemes are supported, selected via the
- * MasterProblemBlock::stabilization_type enum:
+ * The stabilization scheme is selected via the
+ * MasterProblemBlock::stabilization_type enum, whose six values are:
  *
  * - **Proximal**: quadratic term (1/2t) || d ||^2_2 in (P), equivalently
  *   - (t/2) || z ||^2_2 in (D);
@@ -79,7 +79,14 @@
  *   non-negative multiplier omega in the dual;
  *
  * - **Doubly-Stabilized**: combines both, see [Astorino, Frangioni,
- *   Fuduli, Gorgone, MP 2017].
+ *   Fuduli, Gorgone, MP 2017];
+ *
+ * - **None**: no stabilization, i.e., the cutting-plane (Kelley) master;
+ *
+ * - **Trust Region**: the hard box || d ||_inf <= t;
+ *
+ * - **Upper-Lower**: a pair of upper / lower centres, a reserved value that
+ *   the construction of the MP rejects [see stabilization_type].
  *
  * Following the SMS++ distinction between physical and abstract
  * representations, the physical representation of a MasterProblemBlock is the
@@ -115,11 +122,11 @@
  *
  *  http://www.di.unipi.it/~frangio/abstracts.html#SIOPT02
  *
- * \author Antonio Frangioni \n
+ * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Enrico Calandrini \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -127,7 +134,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Enrico Calandrini, Donato Meoli
+ * \copyright &copy; by Enrico Calandrini, Antonio Frangioni, Donato Meoli
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -152,6 +159,7 @@
 #include "OneVarConstraint.h"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <iosfwd>
 #include <list>
@@ -1357,6 +1365,23 @@ class MasterProblemBlock : public Block {
  [[ nodiscard ]] int get_v2_form() const noexcept { return( f_v2_form ); }
 
 /*--------------------------------------------------------------------------*/
+ /// whether the dual MP of #kProximal keeps a fixed quadratic term
+ /** With \p fix, the dual MP of #kProximal has the variable
+  * \f$ z' = \sqrt{t} z \f$ in place of z: its quadratic term
+  * \f$ ( 1 / 2 ) \| z' \|^2 \f$ is that of \f$ ( t / 2 ) \| z \|^2 \f$ and
+  * does not change with t, which is in the coefficient
+  * \f$ 1 / \sqrt{t} \f$ of z'_j in the j-th coupling row instead (and in
+  * the linear coefficient of z'_j, if any, divided by \f$ \sqrt{t} \f$).
+  * The problem, its optimal value and the dual values of its rows are the
+  * same, and so is what get_z_vector(), get_d_vector() and get_z() give;
+  * but a Solver that drops its basis when the quadratic term of the
+  * Objective changes (as GUROBI does) re-optimizes from it when t does.
+  * Any other form of the MP ignores it. Set before configure(); switching
+  * mid-solve is not supported. */
+
+ void set_fixed_curvature( bool fix = true ) noexcept { f_fix_curv = fix; }
+
+/*--------------------------------------------------------------------------*/
  /// set the global lower bound LB on the value of the sum-function
  /** In the dual MP the global lower bound enters as the linear coefficient
   * of the r multiplier in the master Objective (+ r * LB_xbar term, with
@@ -1702,15 +1727,26 @@ class MasterProblemBlock : public Block {
   * be destabilized. The coordinates with \f$ \rho_j = 0 \f$, such as a bias
   * that is not regularised, simply keep the proximal parameter they had.
   *
+  * Under #kTrustRegion and #kNone the master has no quadratic term of its
+  * own, and the component is written as it is: the quadratic coefficient of
+  * coordinate j is \f$ \rho_j / 2 \f$, and in the translated form the
+  * linear one is shifted by \f$ \rho_j \bar{x}_j \f$, so the master is a
+  * quadratic program instead of a linear one. There the part of the
+  * aggregate that belongs to the component is its gradient
+  * \f$ b + \rho \lambda^* \f$ at the solution of the master, and its
+  * linearization error at the centre is
+  * \f$ \frac{1}{2} \sum_j \rho_j ( d^*_j )^2 \f$ [see get_z_vector() and
+  * get_aggregated_alpha()].
+  *
   * With \p rho empty or all-zero, which is the default, nothing at all
   * changes: this is why the quadratic component costs nothing when it is not
   * there. It must have one entry per Variable of the master.
   *
-  * Only the primal MP with #kProximal stabilization supports it: the dual MP
-  * would need the term dualized, and the level ones would need the level
-  * row, which is linear in the model, to carry it. Any stabilization but
-  * #kProximal, the trust region included, throws std::logic_error, and so
-  * does CreatePrimalMP() with any of them once the term is there. */
+  * Only the primal MP with #kProximal, #kTrustRegion or #kNone stabilization
+  * supports it: the dual MP would need the term dualized, and the level ones
+  * would need the level row, which is linear in the model, to carry it. Any
+  * other stabilization throws std::logic_error, and so does CreatePrimalMP()
+  * with any of them once the term is there. */
 
  void set_zeroth_quadratic( const std::vector< double > & rho );
 
@@ -2051,7 +2087,7 @@ class MasterProblemBlock : public Block {
   * must lie in [0, NumVars). Meaningful only after solve_master(). */
 
  [[nodiscard]] double get_z( int j ) const {
-  return( Var_z_idx[ j ]->get_value() );
+  return( Var_z_idx[ j ]->get_value() / z_scale() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2682,6 +2718,18 @@ class MasterProblemBlock : public Block {
                     ///< caller does not have to re-call set_LB
 
  double f_lev;      ///< current value of the level f_lev (level / doubly only)
+
+ bool f_fix_curv = false;  ///< fixed quadratic term [see set_fixed_curvature()]
+
+ /// whether Var_z holds z' = sqrt( t ) z [see set_fixed_curvature()]
+ [[nodiscard]] bool z_scaled( void ) const {
+  return( f_fix_curv && ( ! IsPrimal ) && ( StblType == kProximal ) );
+  }
+
+ /// the factor between Var_z and z, i.e., sqrt( t ) or 1
+ [[nodiscard]] double z_scale( void ) const {
+  return( z_scaled() ? std::sqrt( t_stab ) : 1.0 );
+  }
 
  int f_v2_form = 0; ///< master storage frame: 0 = translated/displacement
                     ///< (default, production; cuts in the lin-error frame,
