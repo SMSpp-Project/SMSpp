@@ -138,21 +138,25 @@ add_library(${modName})
 # declare them by the reflection of C++26 [see ThinComputeInterface.h],
 # with -freflection where the compiler asks for it (GCC 16); a compiler
 # that does not build cmake/reflection-check.cpp does not build the core.
-include(CheckCXXCompilerFlag)
-check_cxx_compiler_flag(-freflection SMSpp_CXX_FREFLECTION)
-if (SMSpp_CXX_FREFLECTION)
-    set(SMSpp_REFLECTION_FLAG -freflection)
-endif ()
-try_compile(SMSpp_CXX_REFLECTION ${CMAKE_CURRENT_BINARY_DIR}/reflection-check
-            ${CMAKE_CURRENT_SOURCE_DIR}/cmake/reflection-check.cpp
-            COMPILE_DEFINITIONS ${SMSpp_REFLECTION_FLAG}
-            CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON
-            OUTPUT_VARIABLE SMSpp_REFLECTION_LOG)
+foreach (SMSpp_REFLECTION_FLAG -freflection "")
+    try_compile(SMSpp_CXX_REFLECTION
+                ${CMAKE_CURRENT_BINARY_DIR}/reflection-check
+                ${CMAKE_CURRENT_SOURCE_DIR}/cmake/reflection-check.cpp
+                COMPILE_DEFINITIONS ${SMSpp_REFLECTION_FLAG}
+                CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON
+                OUTPUT_VARIABLE SMSpp_REFLECTION_LOG)
+    if (SMSpp_CXX_REFLECTION)
+        break ()
+    endif ()
+    if (SMSpp_REFLECTION_FLAG)
+        set(SMSpp_REFLECTION_FLAG_LOG "${SMSpp_REFLECTION_LOG}")
+    endif ()
+endforeach ()
 if (NOT SMSpp_CXX_REFLECTION)
     message(FATAL_ERROR "${CMAKE_CXX_COMPILER_ID} "
             "${CMAKE_CXX_COMPILER_VERSION} does not have the reflection of "
-            "C++26 (P2996) [see cmake/reflection-check.cpp]:\n"
-            "${SMSpp_REFLECTION_LOG}")
+            "C++26 (P2996) [see cmake/reflection-check.cpp], with "
+            "-freflection:\n${SMSpp_REFLECTION_FLAG_LOG}")
 endif ()
 target_compile_features(${modName} PUBLIC cxx_std_26)
 target_compile_options(${modName} PUBLIC ${SMSpp_REFLECTION_FLAG})

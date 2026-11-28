@@ -47,8 +47,10 @@ jobs:
       - name: the last release of LLVM, with libc++
         run: |
           wget -q https://apt.llvm.org/llvm.sh
-          sudo bash llvm.sh > /dev/null
-          V=$(ls /usr/bin/clang++-* | sed 's/.*-//' | sort -n | tail -1)
+          R=https://api.github.com/repos/llvm/llvm-project/releases/latest
+          V=$(curl -s $R | grep -oE '"tag_name": *"llvmorg-[0-9]+' |
+              grep -oE '[0-9]+$')
+          sudo bash llvm.sh $V > /dev/null
           sudo apt-get install -y -qq libc++-$V-dev libc++abi-$V-dev \
                                       > /dev/null
           echo "CXX=clang++-$V" >> $GITHUB_ENV
