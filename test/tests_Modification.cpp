@@ -2742,7 +2742,10 @@ static void test_concern_physical( void )
  assert( ! r.block->issue_mod( eNoBlck , M::ePhysVars ) );
  assert( r.block->issue_mod( eModBlck , M::ePhysVars ) );
 
- clear();
+ // phys is gone: only the two Solver still registered are cleared
+ for( auto s : { abst , data } )
+  s->get_Modification_list().clear();
+ r.clear();
  r.block->unregister_Solver( abst , true );
  r.block->unregister_Solver( data , true );
  r.listen( true );
