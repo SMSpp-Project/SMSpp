@@ -138,17 +138,18 @@ add_library(${modName})
 # declare them by the reflection of C++26 [see ThinComputeInterface.h],
 # with -freflection where the compiler asks for it (GCC 16); a compiler
 # that does not build cmake/reflection-check.cpp does not build the core.
-foreach (SMSpp_REFLECTION_FLAG -freflection "")
+foreach (_flag -freflection "")
     try_compile(SMSpp_CXX_REFLECTION
                 ${CMAKE_CURRENT_BINARY_DIR}/reflection-check
                 ${CMAKE_CURRENT_SOURCE_DIR}/cmake/reflection-check.cpp
-                COMPILE_DEFINITIONS ${SMSpp_REFLECTION_FLAG}
+                COMPILE_DEFINITIONS ${_flag}
                 CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON
                 OUTPUT_VARIABLE SMSpp_REFLECTION_LOG)
     if (SMSpp_CXX_REFLECTION)
+        set(SMSpp_REFLECTION_FLAG ${_flag})
         break ()
     endif ()
-    if (SMSpp_REFLECTION_FLAG)
+    if (_flag)
         set(SMSpp_REFLECTION_FLAG_LOG "${SMSpp_REFLECTION_LOG}")
     endif ()
 endforeach ()
