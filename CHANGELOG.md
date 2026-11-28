@@ -94,8 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the derived classes), and `ThinComputeInterface`, `Solver`, `CDASolver`,
   `BoxSolver`, `Function`, `C05Function`, `BendersBFunction` and
   `LagBFunction` use them in place of the tables of names written by hand,
-  with the same names; the core is built with C++26, and with GCC (16 or
-  later) with `-freflection`
+  with the same names; the core is built with C++26, with `-freflection`
+  where the compiler asks for it (GCC 16), and its configuration stops on a
+  compiler that does not have the reflection [see
+  `cmake/reflection-check.cpp`]
 
 - the name under which the `SMSpp_insert_in_factory_cpp_*` macros register a
   class, stripped of the whitespaces and of the enclosing parentheses, is

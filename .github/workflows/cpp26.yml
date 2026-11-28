@@ -1,0 +1,158 @@
+# The core with the reflection of C++26 (P2996) on every platform and
+# compiler of SMS++, on the branch that uses it: each job first compiles
+# cmake/reflection-check.cpp, the reflection the core uses, and only if its
+# compiler has it builds the core and runs its tests. A red job is a
+# compiler that does not have the reflection yet; when all are green the
+# branch can go to develop. The jobs run at every push of the branch, i.e.,
+# at every merge of develop into it, and by hand.
+
+name: C++26
+
+on:
+  push:
+    branches: [feature/cpp26]
+  workflow_dispatch:
+
+env:
+  CHECK: cmake/reflection-check.cpp
+
+jobs:
+  linux-gcc:
+    runs-on: ubuntu-latest
+    container: gcc:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: the reflection of C++26
+        run: |
+          g++ --version | head -1
+          g++ -std=c++26 -freflection -fsyntax-only $CHECK
+      - name: the dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq cmake libboost-dev libeigen3-dev \
+                                 libnetcdf-c++4-dev > /dev/null
+      - name: the core and its tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+                -DCMAKE_CXX_COMPILER=g++
+          cmake --build build -j$(nproc)
+          ctest --test-dir build -C Release --output-on-failure
+
+  # the reflection of Clang is in its libc++, against which netCDF-C++ is
+  # built here too
+  linux-clang:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: the last release of LLVM, with libc++
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh > /dev/null
+          V=$(ls /usr/bin/clang++-* | sed 's/.*-//' | sort -n | tail -1)
+          sudo apt-get install -y -qq libc++-$V-dev libc++abi-$V-dev \
+                                      > /dev/null
+          echo "CXX=clang++-$V" >> $GITHUB_ENV
+      - name: the reflection of C++26
+        run: |
+          $CXX --version | head -1
+          $CXX -std=c++26 -stdlib=libc++ -freflection -fsyntax-only $CHECK ||
+          $CXX -std=c++26 -stdlib=libc++ -fsyntax-only $CHECK
+      - name: the dependencies
+        run: |
+          sudo apt-get install -y -qq cmake libboost-dev libeigen3-dev \
+                                      libnetcdf-dev > /dev/null
+          git clone -q --depth 1 --branch v4.3.1 \
+              https://github.com/Unidata/netcdf-cxx4.git /tmp/ncxx
+          cmake -S /tmp/ncxx -B /tmp/ncxx/build -DCMAKE_CXX_COMPILER=$CXX \
+                -DCMAKE_CXX_FLAGS=-stdlib=libc++ -DNCXX_ENABLE_TESTS=OFF \
+                -DCMAKE_INSTALL_PREFIX=$HOME/ncxx
+          cmake --build /tmp/ncxx/build -j$(nproc) --target install
+      - name: the core and its tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+                -DCMAKE_CXX_COMPILER=$CXX -DCMAKE_CXX_FLAGS=-stdlib=libc++ \
+                -DCMAKE_PREFIX_PATH=$HOME/ncxx
+          cmake --build build -j$(nproc)
+          ctest --test-dir build -C Release --output-on-failure
+
+  # Apple Clang of the last Xcode, and the Clang of Homebrew
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [apple-clang, llvm]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: the compiler
+        run: |
+          if [ ${{ matrix.compiler }} = llvm ]; then
+           brew install -q llvm
+           echo "CXX=$(brew --prefix llvm)/bin/clang++" >> $GITHUB_ENV
+          else
+           echo "CXX=clang++" >> $GITHUB_ENV
+          fi
+      - name: the reflection of C++26
+        run: |
+          $CXX --version | head -1
+          $CXX -std=c++2c -freflection -fsyntax-only $CHECK ||
+          $CXX -std=c++2c -fsyntax-only $CHECK
+      - name: the dependencies
+        run: brew install -q boost eigen netcdf-cxx
+      - name: the core and its tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+                -DCMAKE_CXX_COMPILER=$CXX
+          cmake --build build -j$(sysctl -n hw.ncpu)
+          ctest --test-dir build -C Release --output-on-failure
+
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: the reflection of C++26
+        shell: cmd
+        run: cl /std:c++latest /EHsc /Zs %CHECK%
+      - name: the dependencies
+        run: |
+          C:\vcpkg\vcpkg install --triplet x64-windows `
+                           boost-headers eigen3 netcdf-cxx4
+      - name: the core and its tests
+        run: |
+          $tc = "C:/vcpkg/scripts/buildsystems/vcpkg.cmake"
+          cmake -S . -B build -DBUILD_TESTING=ON "-DCMAKE_TOOLCHAIN_FILE=$tc"
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure
+
+  # the GCC and the Clang of MSYS2, on its packages
+  windows-msys2:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { msystem: UCRT64 , cc: gcc , cxx: g++ }
+          - { msystem: CLANG64 , cc: clang , cxx: clang++ }
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          pacboy: >-
+            ${{ matrix.cc }}:p cmake:p ninja:p boost:p eigen3:p netcdf:p
+            netcdf-cxx:p
+      - name: the reflection of C++26
+        run: |
+          ${{ matrix.cxx }} --version | head -1
+          ${{ matrix.cxx }} -std=c++26 -freflection -fsyntax-only $CHECK ||
+          ${{ matrix.cxx }} -std=c++26 -fsyntax-only $CHECK
+      - name: the core and its tests
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure

@@ -136,10 +136,26 @@ smspp_install_rpath()
 add_library(${modName})
 # The names of the algorithmic parameters are read off the enums that
 # declare them by the reflection of C++26 [see ThinComputeInterface.h],
-# which GCC 16 has with -freflection.
+# with -freflection where the compiler asks for it (GCC 16); a compiler
+# that does not build cmake/reflection-check.cpp does not build the core.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-freflection SMSpp_CXX_FREFLECTION)
+if (SMSpp_CXX_FREFLECTION)
+    set(SMSpp_REFLECTION_FLAG -freflection)
+endif ()
+try_compile(SMSpp_CXX_REFLECTION ${CMAKE_CURRENT_BINARY_DIR}/reflection-check
+            ${CMAKE_CURRENT_SOURCE_DIR}/cmake/reflection-check.cpp
+            COMPILE_DEFINITIONS ${SMSpp_REFLECTION_FLAG}
+            CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON
+            OUTPUT_VARIABLE SMSpp_REFLECTION_LOG)
+if (NOT SMSpp_CXX_REFLECTION)
+    message(FATAL_ERROR "${CMAKE_CXX_COMPILER_ID} "
+            "${CMAKE_CXX_COMPILER_VERSION} does not have the reflection of "
+            "C++26 (P2996) [see cmake/reflection-check.cpp]:\n"
+            "${SMSpp_REFLECTION_LOG}")
+endif ()
 target_compile_features(${modName} PUBLIC cxx_std_26)
-target_compile_options(${modName} PUBLIC
-        $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-freflection>)
+target_compile_options(${modName} PUBLIC ${SMSpp_REFLECTION_FLAG})
 
 # The name of the shared library carries the version of its binary interface,
 # which any minor release may change while the major version is 0, and then
