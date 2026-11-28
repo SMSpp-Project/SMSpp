@@ -3032,7 +3032,9 @@ class MasterProblemBlock : public Block {
   * cut_index[ k ] need only have the current row of every slot. It is
   * built by find_identical_cut() when cut_index has not one table per hard
   * component, or when cut_index_n[ k ] exceeds twice the rows by more than
-  * a constant, the stale slots being then too many. */
+  * a constant, the stale slots being then too many; it is not kept for a
+  * component with fewer rows than a threshold, whose rows find_identical_cut()
+  * compares one by one. */
  mutable std::vector< std::unordered_map< std::size_t , std::vector< int > ,
 					  RowHashHash > > cut_index;
 

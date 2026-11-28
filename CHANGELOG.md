@@ -102,7 +102,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `MasterProblemBlock::find_identical_cut()` finds the copies of a cut
   among the rows with the same hash, kept in a table updated as the cuts
-  change, rather than comparing it with every row
+  change, rather than comparing it with every row, in a hard component with
+  at least 32 rows; in a smaller one it still compares them one by one, as
+  hashing every new and changed row costs more than the comparisons it saves
 
 - `MasterProblemBlock::remove_cuts()` removes many cuts of a hard component
   with one `delete_rows()` of its `PolyhedralFunction`, hence with one

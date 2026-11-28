@@ -66,6 +66,13 @@ using namespace SMSpp_di_unipi_it;
 
 namespace {
 
+// the rows of a hard component below which find_identical_cut() compares
+// them one by one rather than keeping their table [see cut_index]: on a
+// small bundle hashing every new and changed row costs more than the few
+// comparisons it saves
+
+constexpr std::size_t CutIndexMinRows = 32;
+
 // the hash of a row as it is stored, from seed 1 if it is vertical and 0 if
 // it is not, each value combined as by boost::hash_combine(); -0 hashes as
 // +0, to which it compares equal
@@ -2985,6 +2992,34 @@ int MasterProblemBlock::find_identical_cut(
   cut_index.resize( HardCmps.size() );
   cut_index_n.assign( HardCmps.size() , Inf< std::size_t >() );
   }
+ // with few rows they are compared one by one, which costs less than
+ // keeping their table, which is then not kept [see cut_index]
+ if( A.size() < CutIndexMinRows ) {
+  cut_index[ k ].clear();
+  cut_index_n[ k ] = Inf< std::size_t >();
+  int found = -1;
+  const auto & lts = local_to_slot[ k ];
+  const int nr = std::min( int( lts.size() ) , int( A.size() ) );
+  for( int loc = 0 ; loc < nr ; ++loc ) {
+   const int slot = lts[ loc ];
+   if( ( slot < 0 ) || ( ( found >= 0 ) && ( slot > found ) ) )
+    continue;
+   if( poly.is_row_vertical( PolyhedralFunction::Index( loc ) ) != is_vert )
+    continue;
+   if( A[ loc ].size() != g.size() )
+    continue;
+   bool same = true;
+   for( std::size_t j = 0 ; j < g.size() ; ++j )
+    if( A[ loc ][ j ] != ( IsPrimal ? g[ j ] : - g[ j ] ) ) {
+     same = false;
+     break;
+     }
+   if( same )
+    found = slot;
+   }
+  return( found );
+  }
+
  if( cut_index_n[ k ] > 2 * A.size() + 64 ) {
   cut_index[ k ].clear();
   cut_index_n[ k ] = 0;
