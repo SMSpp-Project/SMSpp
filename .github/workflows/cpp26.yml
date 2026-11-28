@@ -127,7 +127,8 @@ jobs:
           cmake --build build --config Release --parallel
           ctest --test-dir build -C Release --output-on-failure
 
-  # the GCC and the Clang of MSYS2, on its packages
+  # the GCC and the Clang of MSYS2, on its packages, with no C++20 module
+  # as in the workflow Platforms of the umbrella
   windows-msys2:
     strategy:
       fail-fast: false
@@ -155,6 +156,7 @@ jobs:
       - name: the core and its tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-                -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+                -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+                -DSMSpp_BUILD_MODULE=OFF
           cmake --build build --parallel 4
           ctest --test-dir build --output-on-failure
