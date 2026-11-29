@@ -79,7 +79,7 @@ public:
  /** Constructor. Takes and stores all the relevant parameters:
   *
   * @param R3B is (a pointer to) the "other" to which the Modification have
-  *        to be forwarded. If \p forward (see below) is true, then the
+  *        to be forwarded. If bit 0 of \p options (see below) is 0, then the
   *        Block that UpdateSolver is attached to (f_Block) is the original
   *        Block and R3B is the R3 Block produced by f_Block, hence the 
   *        Modification has to be map_forward from f_Block to R3B. Otherwise,
@@ -93,9 +93,9 @@ public:
   *        Modification, coded bit-wise:
   *
   *        - bit 0: if 0 the Modification are map_forward from f_Block to
-  *                 R3B, if 1 the Modification are map_back from R3B to
-  *                 f_Block
- *
+  *                 R3B, if 1 the Modification are map_back from f_Block
+  *                 to R3B
+  *
   *        - bit 1: if 0 Modification are mapped (either _forward or _back),
   *                 if 1 Modification are just passed to the R3B unchanged
   *
@@ -181,7 +181,10 @@ public:
  /** This method is the core of the operation: rather than storing the
   * Modification to v_mod, it immediately invokes either
   * map_forward_Modification() or map_back_Modification() to "forward" it to
-  * the R3 Block (or original Block if the modified one was the R3 one). */
+  * the R3 Block (or original Block if the modified one was the R3 one).
+  * Unless the Modification is passed unchanged (bit 1 of the options), R3B
+  * is lock()-ed for the mapping if f_id does not own it already, and
+  * std::logic_error is thrown if it cannot be. */
 
  void add_Modification( sp_Mod & mod ) override final
  {

@@ -90,6 +90,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
+  active `Variable` of the `Function` by index, with no iterator made on the
+  heap
+
+- `AbstractBlock::sync_linear()` and the dual representation of
+  `PolyhedralFunctionBlock` look many `Variable` up among the active ones of
+  a `LinearFunction` by walking these once, rather than by one linear
+  `is_active()` each
+
+- `BoxSolver` finds the position of a `Variable` in the `LinearFunction` or
+  `DQuadFunction` of an `Objective` by a binary search among its active
+  `Variable` sorted once, rather than by a linear `is_active()` for each
+  `Variable`
+
+- `MasterProblemBlock::find_identical_cut()` finds the copies of a cut
+  among the rows with the same hash, kept in a table updated as the cuts
+  change, rather than comparing it with every row, in a hard component with
+  at least 32 rows; in a smaller one it still compares them one by one, as
+  hashing every new and changed row costs more than the comparisons it saves
+
+- `MasterProblemBlock::remove_cuts()` removes many cuts of a hard component
+  with one `delete_rows()` of its `PolyhedralFunction`, hence with one
+  Modification rather than one per cut
+
+- `MasterProblemBlock` keeps the owner and the row of each slot, and the
+  slot of each row of each hard component, in place of a matrix of the slots
+  times the components: its memory is linear in the slots, a slot is
+  re-claimed in O(1), and removing a cut renumbers only the rows of its
+  component that follow it
+
 - the name under which the `SMSpp_insert_in_factory_cpp_*` macros register a
   class, stripped of the whitespaces and of the enclosing parentheses, is
   computed at compile time [see `SMSFactory.h`].
@@ -119,6 +149,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build modules (e.g., Unix Makefiles), whose configuration goes on
 
 ### Fixed
+
+- `MasterProblemBlock::SetDim()` empties the box of the previous master,
+  which `set_box()` read beyond its end when the new master has more
+  variables
+
+- `LagBFunction::map_active()` with `ordered` true maps each of the given
+  `Variable` to its index among the active ones, as
+  `ThinVarDepInterface::map_active()` does, rather than mapping every active
+  `Variable` to the position where it would be among the given ones, which
+  gave wrong indices, or threw, when they were not all of them
 
 - `SMSppPluginTable.cmake` runs `smspp_plugin_names` with OpenBLAS on one
   thread: a plugin linked to OpenBLAS started one thread per core when the

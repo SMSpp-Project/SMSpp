@@ -5705,9 +5705,10 @@ class Block : public Observer {
   * that the Solution object will be "empty" (un-initialized), so that it
   * will have to read() itself from the object before being significant.
   *
-  * The default implementation of the method works for "extremely lazy" Block
-  * that does not ever want to save any solution information, and/or relies to
-  * "general-purpose" Solution objects that only use the abstract
+  * The default implementation of the method returns nullptr, i.e., the
+  * Block provides no Solution object at all; a :Block whose solution
+  * information has to be saved must override it, possibly returning one of
+  * the "general-purpose" Solution objects that only use the abstract
   * representation of the Variable and Constraint to work. */
 
  virtual Solution * get_Solution( Configuration * solc = nullptr ,
@@ -6072,28 +6073,25 @@ class Block : public Observer {
  * invoked (for instance, to change its data), even if the type of the
  * :Block is not known at compile time.
  *
- * This of course requires fixing the type of the functions. Actually, the
- * mechanism is flexible in that
- *
- *     IN PRINCIPLE ANY NUMBER OF FUNCTION TYPES IS POSSIBLE
- *
- * Indeed,
+ * This of course requires fixing the type of the functions, and the
+ * mechanism supports exactly 18 of them, one methods factory each:
  *
  *      EACH TIME THE (PRIVATE) FUNCTION methods< F >() IS CALLED WITH A
- *      DIFFERENT FUNCTION TYPE F, WHICH IN TURN HAPPENS IF EITHER
+ *      FUNCTION TYPE F, WHICH IN TURN HAPPENS IF EITHER
  *      register_method( , F * ), OR get_method< F >(), OR
- *      get_method_name< F >() ARE CALLED, THE CORRESPONDING METHODS
- *      FACTORY FOR F IS SELECTED.
+ *      get_method_name< F >() ARE CALLED, THE METHODS FACTORY FOR F IS
+ *      SELECTED.
  *
- * For the standard function signatures supported by Block (such as the
- * predefined MS_S and MS_sp_D_S families), methods< F >() returns a
- * reference to a unique, centralized factory owned by the core Block
- * implementation.
- * This avoids having separate copies of the same methods factory in
- * different translation units or shared libraries.
- *
- * Additional signatures can still be supported by extending the internal
- * dispatching machinery used by methods< F >().
+ * The 18 function types are those of the predefined families: the 10
+ * setters MS_S, MS_sp_D_S, MS_sp_dbl2_S, MS_dbl and MS_dbl2, and the 8
+ * getters MS_qry_D_S, MS_qry_dbl2_S, MS_qry_dbl and MS_qry_dbl2 (with S in
+ * { rngd , sbst } and D in { dbl , int }). For each of them methods< F >()
+ * returns a reference to a unique, centralized factory owned by the core
+ * Block implementation, which avoids having separate copies of the same
+ * methods factory in different translation units or shared libraries. Any
+ * other F is a compile error [see methods_factory_accessor]; one more
+ * function type requires one more specialization of
+ * methods_factory_accessor and one more factory in the core Block.
  *
  * However, the issue is that
  *
@@ -9914,7 +9912,7 @@ class BlockConfig : public Configuration {
  /// the Configuration for generate_dynamic_variables()
  Configuration * f_dynamic_variables_Configuration;
 
- /// the Configuration for set_objective()
+ /// the Configuration for generate_objective()
  Configuration * f_objective_Configuration;
 
  /// the Configuration for is_feasible()

@@ -61,6 +61,34 @@
 using namespace SMSpp_di_unipi_it;
 
 /*--------------------------------------------------------------------------*/
+/*------------------------------- FUNCTIONS --------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+// the rows of a hard component below which find_identical_cut() compares
+// them one by one rather than keeping their table [see cut_index]: on a
+// small bundle hashing every new and changed row costs more than the few
+// comparisons it saves
+
+constexpr std::size_t CutIndexMinRows = 32;
+
+// the hash of a row as it is stored, from seed 1 if it is vertical and 0 if
+// it is not, each value combined as by boost::hash_combine(); -0 hashes as
+// +0, to which it compares equal
+
+std::size_t row_hash( const std::vector< double > & row , bool is_vert )
+{
+ std::size_t h = is_vert ? 1 : 0;
+ for( const double x : row )
+  h ^= std::hash< double >()( x == 0 ? 0.0 : x ) + 0x9e3779b9 + ( h << 6 ) +
+       ( h >> 2 );
+ return( h );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
 /*------------------------- FACTORY REGISTRATION ---------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -287,7 +315,10 @@ void MasterProblemBlock::clear()
  Var_s_minus.clear();
  Var_mu_plus.clear();
  Var_mu_minus.clear();
- slot_to_local.clear();
+ slot_owner.clear();
+ slot_local.clear();
+ local_to_slot.clear();
+ cut_index_drop();
 
  /* The containers are empty now, but the Block still has a group registered
   * for each of them, and those groups view storage that is not there any
@@ -458,9 +489,12 @@ void MasterProblemBlock::SetDim( int MxBSz , int NVars ,
  EasyLocal2Global.reserve( NoEasyCmps );
  HardCmps.reserve( NoHardCmps );
 
- // pre-allocate the slot -> local-row mapping: MaxBSize slots per hard
- // component, all initially empty (encoded as -1)
- slot_to_local.assign( NoHardCmps , std::vector< int >( MaxBSize , -1 ) );
+ // pre-allocate the slot <-> local-row mapping: MaxBSize slots, all
+ // initially empty (encoded as -1), and no rows in any hard component
+ slot_owner.assign( MaxBSize , -1 );
+ slot_local.assign( MaxBSize , -1 );
+ local_to_slot.assign( NoHardCmps , std::vector< int >() );
+ cut_index_drop();
 
  // per-hard-component cache of F_k( x_bar ); default 0 until the
  // caller feeds the actual reference values via set_F_at_x_bar
@@ -475,6 +509,11 @@ void MasterProblemBlock::SetDim( int MxBSz , int NVars ,
  // set_reference() translate cuts that were inserted before F(x_bar) became
  // known, instead of mistaking that update for an uninitialised reference.
  f_x_bar.assign( NumVars , 0.0 );
+
+ // the box of the previous master, possibly of another size, does not
+ // apply to this one: empty, it is the infinite box until set_box()
+ f_L.clear();
+ f_U.clear();
 
  // per-hard-component cache of the raw native lower bound LB^k;
  // -INFshift = "no bound" by default until set_LB() is called
@@ -909,6 +948,7 @@ void MasterProblemBlock::CreatePrimalMP( stabilization_type Stbl )
 
  HardCmps.clear();
  HardCmps.reserve( NoHardCmps );
+ cut_index_drop();
  // PFB stvv bits 2 and 3 enable local and global scaling, respectively.
  // Keep bit 0 set so this remains the linearized-primal representation:
  // no scaling / local / global / both map to 1 / 5 / 9 / 13.
@@ -1249,6 +1289,7 @@ void MasterProblemBlock::CreateDualMP( stabilization_type Stbl )
 
  HardCmps.clear();
  HardCmps.reserve( NoHardCmps );
+ cut_index_drop();
  // Keep bits 0 and 1 set so this remains the linearized-dual
  // representation: no scaling / local / global / both map to 3 / 7 / 11 / 15.
  const int scaling_cfg = ( ( HardCmpScaling & 1 ) ? 4 : 0 ) |
@@ -2500,7 +2541,7 @@ int MasterProblemBlock::add_cut( int k , int slot ,
  if( k < 0 || k >= int( HardCmps.size() ) )
   throw( std::invalid_argument(
        "MasterProblemBlock::add_cut: hard-component index out of range" ) );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
+ if( slot < 0 || slot >= int( slot_owner.size() ) )
   throw( std::invalid_argument(
        "MasterProblemBlock::add_cut: slot out of range" ) );
 
@@ -2516,22 +2557,14 @@ int MasterProblemBlock::add_cut( int k , int slot ,
    gj = - gj;
 
  // defensive eviction: the caller may treat `slot` as a *global* pool index
- // (one occupant across all k); MasterPB stores slot_to_local as a 2D
- // matrix [k][slot] for ergonomic access, so a stale entry can survive
- // in row k' != k after the caller reassigns `slot` to a new component
+ // (one occupant across all k), and reassign `slot` to a new component
  // without an explicit remove_cut(k', slot) call. Silently re-claim the
  // slot regardless of who owned it (single-occupancy write-through)
- if( slot_to_local[ k ][ slot ] >= 0 )
-  remove_cut( k , slot );
- else
-  for( int kk = 0 ; kk < int( slot_to_local.size() ) ; ++kk )
-   if( kk != k && slot_to_local[ kk ][ slot ] >= 0 ) {
-    remove_cut( kk , slot );
-    break;  // at most one occupant by invariant
-    }
+ if( slot_owner[ slot ] >= 0 )
+  remove_cut( slot_owner[ slot ] , slot );
 
  // the new cut is appended to the end of v_A/v_b of PolyhedralFunction;
- // record the resulting local index in slot_to_local. No NBModification
+ // record the resulting local index in slot_local. No NBModification
  // reload is needed in linearized-primal rep: the PolyhedralFunctionBlock
  // dispatcher reacts to PolyhedralFunctionModAddd with a single
  // add_dynamic_constraints(f_const, newc, eNoBlck) call, which surfaces
@@ -2544,7 +2577,14 @@ int MasterProblemBlock::add_cut( int k , int slot ,
  const int new_local = int( pfb->get_PolyhedralFunction().get_nrows() );
  pfb->get_PolyhedralFunction().add_row( std::move( g ) , incoming_b ,
                                         eModBlck , is_vert );
- slot_to_local[ k ][ slot ] = new_local;
+ slot_owner[ slot ] = k;
+ slot_local[ slot ] = new_local;
+ auto & lts = local_to_slot[ k ];
+ if( int( lts.size() ) <= new_local )
+  lts.resize( new_local + 1 , -1 );
+ lts[ new_local ] = slot;
+ cut_index_add( k , slot ,
+		pfb->get_PolyhedralFunction().get_A()[ new_local ] , is_vert );
  return( kCutInserted );
  }
 
@@ -2556,10 +2596,9 @@ int MasterProblemBlock::add_cut( int k , std::vector< double > && g ,
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( -1 );
 
- // pick the first free slot of HardCmps[k]
- const auto & st = slot_to_local[ k ];
- for( int slot = 0 ; slot < int( st.size() ) ; ++slot )
-  if( st[ slot ] < 0 ) {
+ // pick the first slot not holding a cut of HardCmps[k]
+ for( int slot = 0 ; slot < int( slot_owner.size() ) ; ++slot )
+  if( slot_owner[ slot ] != k ) {
    add_cut( k , slot , std::move( g ) , alpha , is_vert );
    return( slot );
    }
@@ -2669,23 +2708,78 @@ MasterProblemBlock::pfb_at( const std::vector< Block * > & HardCmps ,
 void MasterProblemBlock::remove_cut( int k , int slot )
 {
  auto pfb = pfb_at( HardCmps , k , "remove_cut" );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
+ if( slot < 0 || slot >= int( slot_owner.size() ) )
   throw( std::invalid_argument(
        "MasterProblemBlock::remove_cut: slot out of range" ) );
 
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return;  // already empty
 
- // remove the row from PolyhedralFunction and patch the slot->local map:
- // every other slot whose local index was past loc shifts down by one,
- // the slot itself becomes empty
+ // remove the row from PolyhedralFunction and patch the slot<->local maps:
+ // every row of HardCmps[k] past loc shifts down by one, the slot itself
+ // becomes empty
  pfb->get_PolyhedralFunction().delete_row(
                                        PolyhedralFunction::Index( loc ) );
- slot_to_local[ k ][ slot ] = -1;
- for( auto & s : slot_to_local[ k ] )
-  if( s > loc )
-   --s;
+ slot_owner[ slot ] = -1;
+ slot_local[ slot ] = -1;
+ auto & lts = local_to_slot[ k ];
+ if( loc < int( lts.size() ) ) {
+  lts.erase( lts.begin() + loc );
+  for( int i = loc ; i < int( lts.size() ) ; ++i )
+   if( lts[ i ] >= 0 )
+    slot_local[ lts[ i ] ] = i;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::remove_cuts( int k ,
+				      const std::vector< int > & slots )
+{
+ auto pfb = pfb_at( HardCmps , k , "remove_cuts" );
+ Subset rows;
+ rows.reserve( slots.size() );
+ for( auto slot : slots ) {
+  if( slot < 0 || slot >= int( slot_owner.size() ) )
+   throw( std::invalid_argument(
+     "MasterProblemBlock::remove_cuts: slot out of range" ) );
+  const int loc = local_of( k , slot );
+  if( loc >= 0 )
+   rows.push_back( Index( loc ) );
+  }
+ std::sort( rows.begin() , rows.end() );
+ rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
+
+ if( rows.size() <= 1 ) {  // one row: the same as remove_cut()
+  for( auto slot : slots )
+   remove_cut( k , slot );
+  return;
+  }
+
+ // the slots become empty, and their rows are marked in local_to_slot
+ auto & lts = local_to_slot[ k ];
+ for( auto slot : slots ) {
+  const int loc = local_of( k , slot );
+  if( loc < 0 )
+   continue;
+  slot_owner[ slot ] = -1;
+  slot_local[ slot ] = -1;
+  if( loc < int( lts.size() ) )
+   lts[ loc ] = -2;
+  }
+
+ pfb->get_PolyhedralFunction().delete_rows( std::move( rows ) , true );
+
+ // compact local_to_slot over the rows that are left, renumbering them
+ int i = 0;
+ for( int j = 0 ; j < int( lts.size() ) ; ++j )
+  if( lts[ j ] != -2 ) {
+   if( ( lts[ i ] = lts[ j ] ) >= 0 )
+    slot_local[ lts[ i ] ] = i;
+   ++i;
+   }
+ lts.resize( i );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2695,14 +2789,13 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
                                      double alpha )
 {
  auto pfb = pfb_at( HardCmps , k , "modify_cut" );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) ||
-     slot_to_local[ k ][ slot ] < 0 )
+ const int loc = local_of( k , slot );
+ if( loc < 0 )
   throw( std::invalid_argument(
        "MasterProblemBlock::modify_cut: slot empty or out of range" ) );
 
  // mirror the on-insert conversion done in add_cut(): callers pass the
  // physical cut (g, alpha), MPB stores the active primal/dual representation.
- const int loc = slot_to_local[ k ][ slot ];
  auto & poly = pfb->get_PolyhedralFunction();
  const bool is_vert = poly.is_row_vertical( PolyhedralFunction::Index( loc ) );
 
@@ -2714,6 +2807,7 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
  poly.modify_row( PolyhedralFunction::Index( loc ),
                  std::move( g ), b_store,
                  eModBlck, is_vert );
+ cut_index_add( k , slot , poly.get_A()[ loc ] , is_vert );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2721,14 +2815,13 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
 void MasterProblemBlock::modify_alpha( int k , int slot , double alpha )
 {
  auto pfb = pfb_at( HardCmps , k , "modify_alpha" );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) ||
-     slot_to_local[ k ][ slot ] < 0 )
+ const int loc = local_of( k , slot );
+ if( loc < 0 )
   throw( std::invalid_argument(
        "MasterProblemBlock::modify_alpha: slot empty or out of range" ) );
 
  // mirror the on-insert conversion. The stored row may be dual-signed, so
  // recover the physical g before converting the new physical alpha.
- const int loc = slot_to_local[ k ][ slot ];
  auto & poly = pfb->get_PolyhedralFunction();
  const bool is_vert = poly.is_row_vertical( PolyhedralFunction::Index( loc ) );
 
@@ -2755,9 +2848,7 @@ void MasterProblemBlock::shift_cuts( int k , const std::vector< int > & slots ,
  auto & poly = pfb->get_PolyhedralFunction();
 
  for( auto slot : slots ) {
-  if( ( slot < 0 ) || ( slot >= int( slot_to_local[ k ].size() ) ) )
-   continue;
-  const int loc = slot_to_local[ k ][ slot ];
+  const int loc = local_of( k , slot );
   if( loc < 0 )
    continue;
 
@@ -2793,6 +2884,7 @@ void MasterProblemBlock::shift_cuts( int k , const std::vector< int > & slots ,
     gj = - gj;
 
   poly.modify_row( li , std::move( g ) , b_store , eModBlck , false );
+  cut_index_add( k , slot , poly.get_A()[ loc ] , false );
   }
  }
 
@@ -2802,9 +2894,7 @@ double MasterProblemBlock::get_theta( int k , int slot ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( 0.0 );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( 0.0 );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( 0.0 );
 
@@ -2862,9 +2952,7 @@ double MasterProblemBlock::get_alpha( int k , int slot ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( 0.0 );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( 0.0 );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( 0.0 );
 
@@ -2896,25 +2984,96 @@ int MasterProblemBlock::find_identical_cut(
  auto & poly = const_cast< PolyhedralFunctionBlock * >( pfb )
                     ->get_PolyhedralFunction();
  const auto & A = poly.get_A();
- for( int slot = 0 ; slot < int( slot_to_local[ k ].size() ) ; ++slot ) {
-  const int loc = slot_to_local[ k ][ slot ];
-  if( loc < 0 || loc >= int( A.size() ) )
+
+ // the table of the rows of HardCmps[ k ], built if it is not there or if
+ // it has too many stale slots
+ if( cut_index.size() != HardCmps.size() ) {
+  cut_index.clear();
+  cut_index.resize( HardCmps.size() );
+  cut_index_n.assign( HardCmps.size() , Inf< std::size_t >() );
+  }
+ // with few rows they are compared one by one, which costs less than
+ // keeping their table, which is then not kept [see cut_index]
+ if( A.size() < CutIndexMinRows ) {
+  cut_index[ k ].clear();
+  cut_index_n[ k ] = Inf< std::size_t >();
+  int found = -1;
+  const auto & lts = local_to_slot[ k ];
+  const int nr = std::min( int( lts.size() ) , int( A.size() ) );
+  for( int loc = 0 ; loc < nr ; ++loc ) {
+   const int slot = lts[ loc ];
+   if( ( slot < 0 ) || ( ( found >= 0 ) && ( slot > found ) ) )
+    continue;
+   if( poly.is_row_vertical( PolyhedralFunction::Index( loc ) ) != is_vert )
+    continue;
+   if( A[ loc ].size() != g.size() )
+    continue;
+   bool same = true;
+   for( std::size_t j = 0 ; j < g.size() ; ++j )
+    if( A[ loc ][ j ] != ( IsPrimal ? g[ j ] : - g[ j ] ) ) {
+     same = false;
+     break;
+     }
+   if( same )
+    found = slot;
+   }
+  return( found );
+  }
+
+ if( cut_index_n[ k ] > 2 * A.size() + 64 ) {
+  cut_index[ k ].clear();
+  cut_index_n[ k ] = 0;
+  const auto & lts = local_to_slot[ k ];
+  const int nr = std::min( int( lts.size() ) , int( A.size() ) );
+  for( int loc = 0 ; loc < nr ; ++loc )
+   if( lts[ loc ] >= 0 )
+    cut_index_add( k , lts[ loc ] , A[ loc ] ,
+		   poly.is_row_vertical( PolyhedralFunction::Index( loc ) ) );
+  }
+
+ // g as it is stored [see add_cut()]
+ std::vector< double > neg;
+ if( ! IsPrimal ) {
+  neg.resize( g.size() );
+  for( std::size_t j = 0 ; j < g.size() ; ++j )
+   neg[ j ] = - g[ j ];
+  }
+ const auto & row = IsPrimal ? g : neg;
+
+ // the rows of the slots with the hash of g are compared with it,
+ // and the smallest slot holding a copy is returned
+ const auto it = cut_index[ k ].find( row_hash( row , is_vert ) );
+ if( it == cut_index[ k ].end() )
+  return( -1 );
+
+ int found = -1;
+ for( const int slot : it->second ) {
+  if( ( found >= 0 ) && ( slot >= found ) )
+   continue;
+  const int loc = local_of( k , slot );
+  if( ( loc < 0 ) || ( loc >= int( A.size() ) ) )
    continue;
   if( poly.is_row_vertical( PolyhedralFunction::Index( loc ) ) != is_vert )
    continue;
-  if( A[ loc ].size() != g.size() )
-   continue;
-  bool same = true;
-  for( std::size_t j = 0 ; j < g.size() ; ++j )
-   if( A[ loc ][ j ] != ( IsPrimal ? g[ j ] : - g[ j ] ) ) {
-    same = false;
-    break;
-    }
-  if( same )
-   return( slot );
+  if( ( A[ loc ].size() == row.size() ) &&
+      std::equal( row.begin() , row.end() , A[ loc ].begin() ) )
+   found = slot;
   }
 
- return( -1 );
+ return( found );
+}
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::cut_index_add( int k , int slot ,
+					const std::vector< double > & row ,
+					bool is_vert ) const
+{
+ if( ( k >= int( cut_index.size() ) ) ||
+     ( cut_index_n[ k ] == Inf< std::size_t >() ) )
+  return;
+ cut_index[ k ][ row_hash( row , is_vert ) ].push_back( slot );
+ ++cut_index_n[ k ];
 }
 
 /*--------------------------------------------------------------------------*/
@@ -3009,9 +3168,7 @@ const std::vector< double > &
 
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( empty_vec );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( empty_vec );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( empty_vec );
 
@@ -3032,9 +3189,7 @@ bool MasterProblemBlock::is_subgradient( int k , int slot ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( false );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( false );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( false );
 
@@ -3687,11 +3842,15 @@ void MasterProblemBlock::set_alphas_bulk( int k ,
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return;
- const auto & st = slot_to_local[ k ];
- const int n = std::min( int( alphas.size() ) , int( st.size() ) );
- for( int slot = 0 ; slot < n ; ++slot )
-  if( st[ slot ] >= 0 )
-   modify_alpha( k , slot , alphas[ slot ] );
+ // the slots of HardCmps[k], in increasing order
+ std::vector< int > slots;
+ slots.reserve( local_to_slot[ k ].size() );
+ for( auto slot : local_to_slot[ k ] )
+  if( ( slot >= 0 ) && ( slot < int( alphas.size() ) ) )
+   slots.push_back( slot );
+ std::sort( slots.begin() , slots.end() );
+ for( auto slot : slots )
+  modify_alpha( k , slot , alphas[ slot ] );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -5543,6 +5702,7 @@ void MasterProblemBlock::add_vars( int n ,
 {
  if( n <= 0 )
   return;
+ cut_index_drop();  // the rows get longer
  if( coefficients.size() != HardCmps.size() )
   throw( std::invalid_argument(
        "MasterProblemBlock::add_vars: wrong number of hard components" ) );
@@ -5552,7 +5712,7 @@ void MasterProblemBlock::add_vars( int n ,
 
  // Validate all caller-owned data before changing the master. The matrices
  // are indexed by persistent cut slot; PolyhedralFunction rows, instead,
- // are compact and are reconstructed below through slot_to_local.
+ // are compact and are reconstructed below through slot_local.
  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
   auto * pfb = pfb_at( HardCmps , k , "MasterProblemBlock::add_vars" );
   auto & pf = pfb->get_PolyhedralFunction();
@@ -5567,10 +5727,10 @@ void MasterProblemBlock::add_vars( int n ,
         "MasterProblemBlock::add_vars: inconsistent PFB dimension" ) );
 
   std::vector< bool > seen( nr , false );
-  const auto & slots = slot_to_local[ k ];
+  const int nslots = int( slot_owner.size() );
   const auto & supplied = coefficients[ k ];
-  for( int slot = 0 ; slot < int( slots.size() ) ; ++slot ) {
-   const int loc = slots[ slot ];
+  for( int slot = 0 ; slot < nslots ; ++slot ) {
+   const int loc = local_of( k , slot );
    if( loc < 0 ) {
     if( slot < int( supplied.size() ) && ! supplied[ slot ].empty() )
      throw( std::invalid_argument(
@@ -5591,8 +5751,7 @@ void MasterProblemBlock::add_vars( int n ,
   if( std::find( seen.begin() , seen.end() , false ) != seen.end() )
    throw( std::logic_error(
         "MasterProblemBlock::add_vars: incomplete slot-to-row map" ) );
-  for( int slot = int( slots.size() ) ; slot < int( supplied.size() ) ;
-       ++slot )
+  for( int slot = nslots ; slot < int( supplied.size() ) ; ++slot )
    if( ! supplied[ slot ].empty() )
     throw( std::invalid_argument(
          "MasterProblemBlock::add_vars: cut slot out of range" ) );
@@ -5612,8 +5771,8 @@ void MasterProblemBlock::add_vars( int n ,
     PolyhedralFunction::MultiVector added(
      pf.get_nrows() , PolyhedralFunction::RealVector( n , 0.0 ) );
 
-    for( int slot = 0 ; slot < int( slot_to_local[ k ].size() ) ; ++slot ) {
-     const int loc = slot_to_local[ k ][ slot ];
+    for( int slot = 0 ; slot < int( slot_owner.size() ) ; ++slot ) {
+     const int loc = local_of( k , slot );
      if( loc >= 0 )
       added[ loc ] = std::move( coefficients[ k ][ slot ] );
      }
@@ -5652,6 +5811,7 @@ void MasterProblemBlock::add_vars( int n ,
 
 void MasterProblemBlock::remove_vars( const int * subset , int sz )
 {
+ cut_index_drop();  // the rows get shorter
  if( sz < 0 || sz > NumVars ||
      ( ! subset && sz != 0 && sz != NumVars ) )
   throw( std::invalid_argument(
