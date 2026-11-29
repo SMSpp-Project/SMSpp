@@ -48,16 +48,6 @@
 	the only such groups having been born this year, so the two orders
 	have been made one instead of keeping both.
 
-2020-08-12 [low] add configuration and vector-of-configuration parameters
-
-	Rather than one single "extra" Configuration, ComputeConfig could have
-	an arbitrary number of Configuration parameters and even
-	vector-of-configuration parameters. This would, I'd say, make it almost
-	infinitely flexible, thereby negating every reasonable need for having
-	:ComputeConfig (of which we have none even now). Since this would break a
-	number of things, it is best left for the future.
-
-
 2020-10-22 [low] add explicit support for non-handled parameters
 
 	Add methods bool is_*_par() to ThinComputeInterface that return true if that
@@ -116,41 +106,14 @@
         if the model turns out to be unexpectedly unfeasible, one should fetch
         the dual ray from the CDASolver (if any) and use it to output an IS.
 
-	The hurdle this entry named, retrieving a significant name for the
-	[Col]Variable, is gone: the groups know their own name and the shape
-	of their grid, so inspection::name_of( block , element ) gives a
-	Variable or a Constraint the name of the group it sits in followed by
-	the indices of its cell and, when the cells are collections, by its
-	position inside its own cell ("x[ 2 ]", "M[ 1 ][ 2 ]", "<2>[ 1 ][ 1 ]"
-	when the group has no name), and inspection::for_each_named_as() walks
-	a whole group handing over each element with its name, reading the
-	shape once rather than once per element. AbstractBlock::print() prints
-	the Variable that way.
-
-	The Constraint are printed with their name too, through
-	inspection::for_each_named_as_any_of(), which runs the same cascade of
-	concrete types for_each_RowConstraint() runs.
-
-	The dual ray is printed too, by write_is(), which print( out , 'I' )
-	dispatches. It takes nothing from any Solver: a CDASolver that has
-	proved a model unfeasible writes the unbounded dual direction into the
-	Block itself, every Constraint holding its own multiplier [see
-	CDASolver::get_dual_direction() and RowConstraint::get_dual()], so the
-	Block reads its own rows. What comes out are the rows whose multiplier
-	is not zero, each with its multiplier, its name and its own side, and
-	the bounds of the columns the same way, a model being able to be
-	unfeasible because of what a column is allowed to be with no row of it
-	saying anything.
-
-	Of course, that is the certificate the Solver has left and not the
-	smallest set of rows with the property: the rows named are unfeasible
-	together, but need not be irreducibly so, and saying otherwise would
-	promise something that is not delivered. An eps leaves out the
-	multipliers that are only numerical noise, and asking for this before
-	a ray has been written says so rather than printing a wrong answer.
-
-	What is left: there is still no way to ask for one part of the model
-	rather than all of it, other than the part a ray names.
+	The names are there [see inspection::name_of() and
+	inspection::for_each_named_as[_any_of]()], AbstractBlock::print()
+	prints the whole model with them, and write_is() prints the rows and
+	the columns of the dual ray that a CDASolver has written into the
+	Block, with their multiplier. What is left: there is no way to ask for
+	one part of the model rather than all of it, other than the part a ray
+	names (print() of a sub-Block prints that sub-Block, but not, say, the
+	groups an AbstractPath selects).
 
 
 2026-07-17 [updated] BendersDecompositionSolver
@@ -182,13 +145,211 @@
 	LagrangianDualBlock is done, BendersDecompositionBlock next.
 	BendersDecompositionSolver exists, but it has no such Block yet: the
 	terms of the complicating Variable are moved out of the coupling
-	Constraint into the BendersBFunction and never given back, so the
-	original :Block is consumed as far as those Constraint are concerned.
+	Constraint into the BendersBFunction, and with int_BDSlv_Restore = 1
+	they are given back to the original :Block after each compute(); what
+	is missing is a BendersDecompositionBlock that leaves the original
+	:Block untouched while its reformulation is solved, as
+	LagrangianDualBlock does.
 
 
-2019-11-01 [medium-high] Block and Solver specify which kinds of Modification
-	   they care about, and Modification expose both their "kind" and
-	   what sort of effect they have on the whole problem
+2019-08-26 [medium] use the methods factory to work with "physical solution"
+
+	A Block may well have a "physical representation of the solution" that
+	is different from the "abstract representation". This may be
+	particularly useful for dual solutions, since it would allow them to
+	exist without the need for having the abstract representation of
+	Constraint constructed; but it would be nice to also have the
+	possibility to avoid to construct the abstract representation of the
+	Variable if nobody is really using it.
+
+	The interfaces for *reading* from the Block are there, the query
+	families of the methods factory [see QueryType and the MS_qry_* types
+	in Block.h], and they are used to read data and sensitivities [e.g.,
+	UCBlock::get_replicate_linearization()]. What is missing is the
+	solution part: no standard name and signature for reading the primal
+	or the dual solution in physical form, and no Solver writing one
+	there; once these are decided, the comments around Block are to be
+	updated.
+
+
+2019-03-17 [medium] Variable[Index]Set
+
+	ThinVarDepInterface and FunctionMod* use std::vector< Variable * > as
+	their standard way to describe sets of (indices) of Variable. We
+	could define a class VariableSet that acts as a repository of indices
+	of Variable. The class would be abstract, with a few obvious
+	implementations like std::vector< Variable * >  (or
+	template< class T> T< Variable * >) and something taking a
+	std::vector< Variable > & (or template< class T > T< Variable > & ) and
+	two iterators in it to represent a range in the vector. Also, some
+	"hybrid" data structure containing any number of the two objects
+	arranged in a container could be possible.
+
+	The class should have the typical STL container interface to be used
+	in for( : ) constructs and the rest.
+
+	An interesting possibility is to extract the relevant part of the
+	ThinVarDepInterface interface (mostly the virtual operators), and to
+	make ThinVarDepInterface itself derive from Variable[Index]Set.
+
+	One then have to use a Variable[Index]Set * everywhere
+	std::vector< Variable * > is currently used, which will be quite some
+	work.
+
+	The obvious disadvantage is that of having to jump through a virtual
+	layer each time one is iterating on some of these objects.
+
+
+2019-04-01 [medium] boost::stable_vector for dynamic stuff
+
+	Allow dynamic stuff to be stored in boost::stable_vector other than in
+	std::list. The IF this entry had, whether one can take a slice of a
+	boost::stable_vector away without changing the address of its
+	elements, no longer holds: Boost 1.94 gives stable_vector the splice()
+	of std::list, and for the versions before it a copy of the header with
+	them and its unit test are on the branch feature/stable-vector-splice.
+	Which container to use (std::list as now, stable_vector, the reserved
+	std::vector of the next entry) is still to be chosen.
+
+
+2019-04-01 [medium] std::vector for dynamic stuff
+
+	Allow dynamic stuff to be stored in a std::vector that has been
+	reserve()-d. Thus, no re-allocation would happen if the std::vector()
+	is resize()-d up until its size() <= capacity(). Dynamic stuff could
+	only be added and removed at the end, but the advantage over std::list
+	may well make it worth.
+
+
+2018-09-08 [low] DenseLinear function
+
+	Make LinearFunction a base class. Transform the current one in
+	SparseLinearFunction or Gen[eric]LinearFunction. Provide more
+	specialized implementations like D[ense]C[onstraint]LinearFunction,
+	where the coefficients are a std::vector< double > and the Variables
+	are a std::vector< Variable * > (with the idea that you don't care if
+	there are or not zeroes in the coefficient vector), a
+	D[oubly]D[ense]LinearFunction
+	where the coefficients are a std::vector< double > and the Variables
+	are a *pointer* to a std::vector< Variable >, and an
+	E[xternalD[oubly]D[ense]LinearFunction which is as the above except
+	that coefficients are a *pointer* to a std::vector< double >
+
+
+2018-08-17 [low] MultiVarConstraint
+
+	We could implement a template class MultiVarConstraint, inspired from
+	OneVarConstraint, that defines "group constraints" on arbitrary
+	containers of ColVariable. For instance, one could do a
+	MultiBoxConstraint that has a container of ColVariable and two
+	parallel containers of double (or a container of pairs) for the LHS
+	and RHS of the boxes. This would be fractionally less expensive than
+	a corresponding container of BoxConstraint, since for instance it
+	would be all-or-nothing in terms of relaxing it. Also, it might
+	perhaps lead to more efficient implementation of, say,
+	LinearConstraint if all the ColVariable you make a linear combination
+	of belong to the same (multi-)array; but I'm not really sure of it.
+	Since the advantage is not likely to be large, this is left for the
+	future (if ever).
+
+
+2019-02-21 [low] MultiVariable, MultiConstraint, MultiObjective, MultiFunction
+
+	We could implement a template class MultiColVariable< T > : ColVariable
+	that corresponds to "a T of ColVariable". Its value would be a
+	T< double >. This may fit in very well with DenseLinear and
+	MultiVarConstraint. The advantage is to avoid replication of the
+	Block pointer and of the f_state field, as well as decreasing a lot
+	the total number of Variable in a Block. The serious disadvantage is
+	that the thing can only be fixed or unfixed whole (which may
+	sometimes be an advantage), and that the MultiColVariable< T >
+	could be active in many Constraint ... unless we have things like
+	MultiVarConstraint that may represent a bunch of constraints in a
+	compact way, doubling down on the advantages.
+
+	Note that it could be left to the Configuration in
+	generate_abstract_variables() and generate_abstract_constraints()
+	[...] if one uses a MultiColVariable< T > or a T< ColVariable >, which
+	may allow to reap the advantages if there is, say, no need to fixing
+	variables individually, while having the standard fallback if this is
+	necessary.
+
+	Similar MultiConstraint< T >, MultiObjective< T > and MultiFunction< T >
+	may make sense, but details should be examined.
+
+	IMPORTANT: THIS DOES NOT CHANGE THE TOP STRUCTURE. These are just new
+	types of Variable, and one can still do a
+	boost::multi_array< MultiColVariable< std::vector > >.
+
+
+2019-02-22 [low] A Function with Col and MultiColVariable
+
+	We could implement a Function that has among its active
+	Variables, for example, both ColVariable and
+	MultiColVariable. Actually, the idea is that a concrete
+	implementation of Function could have a more general type of
+	Variable than ColVariable.
+
+	Let us consider, for instance, the LinearFunction. Currently,
+	LinearFunction is a function of ColVariables. We could create
+	another linear function, say GeneralLinearFunction, that would
+	have, say, GeneralRealVariables as active Variables. (The
+	names are not important now.) ColVariable and MultiColVariable
+	would both inherit from GeneralRealVariable. So, instead of
+	having pairs (ColVariable *, double coefficient) to represent
+	the linear function, as it is done in LinearFunction, we would
+	have pairs (GeneralRealVariable *, Coefficient [*]). For
+	ColVariable, the Coefficient could be a double. For
+	MultiColVariable, the Coefficient would be a more complicated
+	structure (or simply a list of pairs (iterator, double
+	coefficient) depending on how MultiColVariable is implemented
+	and the type of coefficient that is desired).
+
+
+2019-02-22 [low] Name of OneVarConstraint
+
+	OneVarConstraint could be called OneVarBoundConstraint, for
+	example. This would make its meaning clearer and
+	OneVarConstraint could be a more general constraint that
+	involves a single Variable.
+
+
+2019-12-06 [low] Parameter in BendersBFunction to eliminate small values in A
+
+	BendersBFunction could have parameters that could be used to define
+	what a small number is. This could be used, for instance, to eliminate
+	entries of the mapping matrix A whose absolute values are small. There
+	could be two criteria for that: an absolute one and a relative
+	one. The absolute criterion would state that any number whose absolute
+	value is less than or equal to a threshold (parameter) Ta >= 0 would
+	be a small number that should be considered as zero. The relative
+	criterion could state that any number whose absolute value is less
+	than or equal to a fraction 0 <= T_r < 1 of some reference value (for
+	instance, the largest entry (in absolute value) of a row) would be a
+	small number (and therefore should be considered as zero). The default
+	values for these parameters would be zero and a number could be small
+	if it is absolutely small or relatively small.
+
+
+2019-12-06 [low] Variables in Function should be const
+
+	A Function should be dealing with pointers to const Variable, because,
+	in principle, it should only read the Variables, not modify
+	them. This, however, could prevent some unforeseen use of Function and
+	should be carefully thought. Also, it should be verified whether the
+	ThinVarDepInterface would allow this kind of change.
+
+
+
+###############################################################################
+###############################################################################
+#---------------------------------- DONE -------------------------------------#
+###############################################################################
+###############################################################################
+
+2019-11-01 2026-10-06 [medium-high] Block and Solver specify which kinds
+	   of Modification they care about, and Modification expose both
+	   their "kind" and what sort of effect they have on the whole problem
 
 	We introduce in Observer the type
 
@@ -333,238 +494,20 @@
 	means that the fields will have to be set-able even after that
 	the Modification has been constructed, unlike most other ones.
 
+	Done, with bits other than the ones above. A Modification says what it
+	changes and what it may do to the problem by Modification::changes(),
+	a ModConcern whose bits are eModPhys (physical rather than abstract),
+	the kinds eModVarData, eModVarType, eModVarSet, eModCnsSide,
+	eModCnsCoef, eModCnsSet and eModObj, and the effects eRegnShrink,
+	eRegnGrow, eObjUp and eObjDown [see Modification.h]; the Modification
+	of the core say what they know, and FunctionMod sets the effects from
+	shift(). A Solver declares the kinds it reads by
+	Solver::concerned_by(), the Block "or"-s them into Block::concerned(),
+	passes to each Solver only the Modification of its kinds, and
+	Observer::anyone_there_for() tells whether anyone reads a kind, which
+	issue_mod() and issue_pmod() ask before issuing. The untyped
+	anyone_there() is still there, and a few :Block still call it.
 
-2019-08-26 [medium] use the methods factory to work with "physical solution"
-
-        A Block may well have a "physical representation of the solution" that
-	is different from the "abstract representation". This may be
-	particularly useful for dual solutions, since it would allow them to
-	exist without the need for having the abstract representation of
-	Constraint constructed; but it would be nice to also have the
-	possibility to avoid to construct the abstract representation of the
-	Variable if nobody is really using it. This is now made possible by
-	the methods factory by just defining a set of interfaces for
-	*reading* from the Block, other than the existing ones for *writing*
-	into it. This may be used to read both data and solution information.
-	Maybe solution information could need to have a specific signature,
-	maybe not. This is relatively quick to do, but quite some comments
-	around Block will have to be updated.
-
-
-2019-03-17 [medium] Variable[Index]Set
-
-	ThinVarDepInterface and FunctionMod* use std::vector< Variable * > as
-	their standard way to describe sets of (indices) of Variable. We
-	could define a class VariableSet that acts as a repository of indices
-	of Variable. The class would be abstract, with a few obvious
-	implementations like std::vector< Variable * >  (or
-	template< class T> T< Variable * >) and something taking a
-	std::vector< Variable > & (or template< class T > T< Variable > & ) and
-	two iterators in it to represent a range in the vector. Also, some
-	"hybrid" data structure containing any number of the two objects
-	arranged in a container could be possible.
-
-	The class should have the typical STL container interface to be used
-	in for( : ) constructs and the rest.
-
-	An interesting possibility is to extract the relevant part of the
-	ThinVarDepInterface interface (mostly the virtual operators), and to
-	make ThinVarDepInterface itself derive from Variable[Index]Set.
-
-	One then have to use a Variable[Index]Set * everywhere
-	std::vector< Variable * > is currently used, which will be quite some
-	work.
-
-	The obvious disadvantage is that of having to jump through a virtual
-	layer each time one is iterating on some of these objects.
-
-
-2019-04-01 [medium] boost::stable_vector for dynamic stuff
-
-	Allow dynamic stuff to be stored in boost::stable_vector other than in
-	std::list. This has a BIG IF: IT IS NOT CLEAR IF ONE CAN EXTRACT A
-	SLICE OF A boost::stable_vector AND TAKE IT AWAY WITHOUT CHANGING THE
-	ADDRESS OF THE ELEMENTS. This should ideally be possible, but it does
-	not seem that boost::stable_vector supports this operation.
-
-
-2019-04-01 [medium] std::vector for dynamic stuff
-
-	Allow dynamic stuff to be stored in a std::vector that has been
-	reserve()-d. Thus, no re-allocation would happen if the std::vector()
-	is resize()-d up until its size() <= capacity(). Dynamic stuff could
-	only be added and removed at the end, but the advantage over std::list
-	may well make it worth.
-
-
-2018-09-08 [low] DenseLinear function
-
-	Make LinearFunction a base class. Transform the current one in
-	SparseLinearFunction or Gen[eric]LinearFunction. Provide more
-	specialized implementations like D[ense]C[onstraint]LinearFunction,
-	where the coefficients are a std::vector< double > and the Variables
-	are a std::vector< Variable * > (with the idea that you don't care if
-	there are or not zeroes in the coefficient vector), a
-	D[oubly]D[ense]LinearFunction
-	where the coefficients are a std::vector< double > and the Variables
-	are a *pointer* to a std::vector< Variable >, and an
-	E[xternalD[oubly]D[ense]LinearFunction which is as the above except
-	that coefficients are a *pointer* to a std::vector< double >
-
-
-2018-08-17 [low] MultiVarConstraint
-
-	We could implement a template class MultiVarConstraint, inspired from
-	OneVarConstraint, that defines "group constraints" on arbitrary
-	containers of ColVariable. For instance, one could do a
-	MultiBoxConstraint that has a container of ColVariable and two
-	parallel containers of double (or a container of pairs) for the LHS
-	and RHS of the boxes. This would be fractionally less expensive than
-	a corresponding container of BoxConstraint, since for instance it
-	would be all-or-nothing in terms of relaxing it. Also, it might
-	perhaps lead to more efficient implementation of, say,
-	LinearConstraint if all the ColVariable you make a linear combination
-	of belong to the same (multi-)array; but I'm not really sure of it.
-	Since the advantage is not likely to be large, this is left for the
-	future (if ever).
-
-
-2019-02-21 [low] MultiVariable, MultiConstraint, MultiObjective, MultiFunction
-
-	We could implement a template class MultiColVariable< T > : ColVariable
-	that corresponds to "a T of ColVariable". Its value would be a
-	T< double >. This may fit in very well with DenseLinear and
-	MultiVarConstraint. The advantage is to avoid replication of the
-	Block pointer and of the f_state field, as well as decreasing a lot
-	the total number of Variable in a Block. The serious disadvantage is
-	that the thing can only be fixed or unfixed whole (which may
-	sometimes be an advantage), and that the MultiColVariable< T >
-	could be active in many Constraint ... unless we have things like
-	MultiVarConstraint that may represent a bunch of constraints in a
-	compact way, doubling down on the advantages.
-
-	Note that it could be left to the Configuration in
-	generate_abstract_variables() and generate_abstract_constraints()
-	[...] if one uses a MultiColVariable< T > or a T< ColVariable >, which
-	may allow to reap the advantages if there is, say, no need to fixing
-	variables individually, while having the standard fallback if this is
-	necessary.
-
-	Similar MultiConstraint< T >, MultiObjective< T > and MultiFunction< T >
-	may make sense, but details should be examined.
-
-	IMPORTANT: THIS DOES NOT CHANGE THE TOP STRUCTURE. These are just new
-	types of Variable, and one can still do a
-	boost::multi_array< MultiColVariable< std::vector > >.
-
-
-2019-02-22 [low] A Function with Col and MultiColVariable
-
-	We could implement a Function that has among its active
-	Variables, for example, both ColVariable and
-	MultiColVariable. Actually, the idea is that a concrete
-	implementation of Function could have a more general type of
-	Variable than ColVariable.
-
-	Let us consider, for instance, the LinearFunction. Currently,
-	LinearFunction is a function of ColVariables. We could create
-	another linear function, say GeneralLinearFunction, that would
-	have, say, GeneralRealVariables as active Variables. (The
-	names are not important now.) ColVariable and MultiColVariable
-	would both inherit from GeneralRealVariable. So, instead of
-	having pairs (ColVariable *, double coefficient) to represent
-	the linear function, as it is done in LinearFunction, we would
-	have pairs (GeneralRealVariable *, Coefficient [*]). For
-	ColVariable, the Coefficient could be a double. For
-	MultiColVariable, the Coefficient would be a more complicated
-	structure (or simply a list of pairs (iterator, double
-	coefficient) depending on how MultiColVariable is implemented
-	and the type of coefficient that is desired).
-
-
-2019-02-22 [low] Name of OneVarConstraint
-
-	OneVarConstraint could be called OneVarBoundConstraint, for
-	example. This would make its meaning clearer and
-	OneVarConstraint could be a more general constraint that
-	involves a single Variable.
-
-
-2018-04-06 [low at best] Separate the abstract and physical parts of a Block
-
-        It could be useful to have the abstract and physical
-        representations of a Block independent of each other. Some
-        reasons for that are:
-
-        1) Consider, for example, a Block that represents a network
-           flow problem. This problem has, in particular, balance
-           constraints for every node. If one of these constraints is
-           removed (relaxed), the resulting problem is not a network
-           flow problem. In this case, relaxing a balance constraint
-           through the abstract representation of the Block would then
-           lead to an exception when physical representation receives
-           the corresponding modification. However, if the abstract
-           representation is independent of the physical
-           representation, this exception would not be thrown. This
-           would allow a Solver to relax some of its constraints and
-           solve the problem.
-
-        2) When a modification occurs in the abstract part of a Block,
-           the physical part of the Block must be updated so that both
-           representations of the Block represents the same
-           problem. Likewise, when a change is made in the physical
-           part, the abstract part must be updated. If the abstract
-           and physical representations of a Block were separated,
-           there would be no need to keep them synchronized. For
-           example, the abstract part could be an R3 Block and
-           synchronizations, if desired, could be performed by means
-           of the map_forward_modifications() and
-           map_back_modifications() methods.
-
-
-2018-09-07 [low] Solver specifies which kinds of Modifications it cares about
-
-	An even more detailed version of the previous one: both Solver
-	and Block expose a std::set (or std::unoredered_set) of
-	std::type_info of the Modification types they "follow". At the
-	level of the single Block the unknown of the sets of the Solver
-	is computed, then the set of the Block itself is added, then
-	the set of the father is added, and then all this is sent to
-	the sons.
-
-
-2019-12-06 [low] Parameter in BendersBFunction to eliminate small values in A
-
-	BendersBFunction could have parameters that could be used to define
-	what a small number is. This could be used, for instance, to eliminate
-	entries of the mapping matrix A whose absolute values are small. There
-	could be two criteria for that: an absolute one and a relative
-	one. The absolute criterion would state that any number whose absolute
-	value is less than or equal to a threshold (parameter) Ta >= 0 would
-	be a small number that should be considered as zero. The relative
-	criterion could state that any number whose absolute value is less
-	than or equal to a fraction 0 <= T_r < 1 of some reference value (for
-	instance, the largest entry (in absolute value) of a row) would be a
-	small number (and therefore should be considered as zero). The default
-	values for these parameters would be zero and a number could be small
-	if it is absolutely small or relatively small.
-
-
-2019-12-06 [low] Variables in Function should be const
-
-	A Function should be dealing with pointers to const Variable, because,
-	in principle, it should only read the Variables, not modify
-	them. This, however, could prevent some unforeseen use of Function and
-	should be carefully thought. Also, it should be verified whether the
-	ThinVarDepInterface would allow this kind of change.
-
-
-
-###############################################################################
-###############################################################################
-#---------------------------------- DONE -------------------------------------#
-###############################################################################
-###############################################################################
 
 2022-05-26 2026-10-01 [high] avoid that the value of a fixed [Col]Variable be changed
 
@@ -756,7 +699,7 @@
 	constraints on (Col)Variables.
 
 
-2018-03-22 [high] [LagrangianBlock, LagrangianFunction] and Solution
+2018-03-22 2019-02-21 [high] [LagrangianBlock, LagrangianFunction] and Solution
 
 	[...] Doing this in an abstract way (independent of Block)
 	surely requires the definition of a Solution object, which anyway
@@ -918,6 +861,77 @@
 #-------------------------------- DISCARDED ----------------------------------#
 ###############################################################################
 ###############################################################################
+
+2020-08-12 [low] add configuration and vector-of-configuration parameters
+
+	Rather than one single "extra" Configuration, ComputeConfig could have
+	an arbitrary number of Configuration parameters and even
+	vector-of-configuration parameters. This would, I'd say, make it almost
+	infinitely flexible, thereby negating every reasonable need for having
+	:ComputeConfig (of which we have none even now). Since this would break a
+	number of things, it is best left for the future.
+
+	Discarded: the one "extra" Configuration has been enough. It can be a
+	SimpleConfiguration< std::map< std::string , Configuration * > >, the
+	meta-configuration that gives a Configuration to each class by its
+	classname, or a vector of Configuration, and the differential override
+	*file.txt + writes in a file only what differs from another one, a
+	meta-configuration included; nothing has asked for more than that.
+
+
+2018-04-06 [low at best] Separate the abstract and physical parts of a Block
+
+        It could be useful to have the abstract and physical
+        representations of a Block independent of each other. Some
+        reasons for that are:
+
+        1) Consider, for example, a Block that represents a network
+           flow problem. This problem has, in particular, balance
+           constraints for every node. If one of these constraints is
+           removed (relaxed), the resulting problem is not a network
+           flow problem. In this case, relaxing a balance constraint
+           through the abstract representation of the Block would then
+           lead to an exception when physical representation receives
+           the corresponding modification. However, if the abstract
+           representation is independent of the physical
+           representation, this exception would not be thrown. This
+           would allow a Solver to relax some of its constraints and
+           solve the problem.
+
+        2) When a modification occurs in the abstract part of a Block,
+           the physical part of the Block must be updated so that both
+           representations of the Block represents the same
+           problem. Likewise, when a change is made in the physical
+           part, the abstract part must be updated. If the abstract
+           and physical representations of a Block were separated,
+           there would be no need to keep them synchronized. For
+           example, the abstract part could be an R3 Block and
+           synchronizations, if desired, could be performed by means
+           of the map_forward_modifications() and
+           map_back_modifications() methods.
+
+	Discarded: AbstractBlock::mirror() does this. It builds an
+	AbstractBlock as a copy of the abstract representation of any Block,
+	kept in sync by map_forward_Modification() and used as its R3 Block,
+	so that a Solver can relax a Constraint of the copy (say, a balance
+	constraint of a flow Block) without the physical representation of the
+	original ever seeing it.
+
+
+2018-09-07 [low] Solver specifies which kinds of Modifications it cares about
+
+	An even more detailed version of the previous one: both Solver
+	and Block expose a std::set (or std::unoredered_set) of
+	std::type_info of the Modification types they "follow". At the
+	level of the single Block the unknown of the sets of the Solver
+	is computed, then the set of the Block itself is added, then
+	the set of the father is added, and then all this is sent to
+	the sons.
+
+	Discarded: the ModConcern bitmask does this, by kinds of Modification
+	rather than by their type [see the DONE entry on which kinds of
+	Modification Block and Solver care about].
+
 
 2018-03-22 [medium, pre-requisite LagrangianBlock] LagrangianUCBlock
 
