@@ -1415,8 +1415,8 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
 
  // BlockModRmvRngd< FRowConstraint > - - - - - - - - - - - - - - - - - - - -
  // removing a range of dynamic Constraint = rows of PolyhedralFunction
- if( auto tmod = dynamic_cast< const BlockModRmvRngd< FRowConstraint > *
-                               >( mod ) ) {
+ if( auto tmod = memo_cast< const BlockModRmvRngd< FRowConstraint > * >(
+                                                                  mod ) ) {
   if( & tmod->whc() != & f_const )   // if it's not about f_const
    return( false );                  // none of my business
 

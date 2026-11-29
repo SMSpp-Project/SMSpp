@@ -78,8 +78,8 @@
  * - **Level**: an additional level constraint v <= f_lev together with a
  *   non-negative multiplier omega in the dual;
  *
- * - **Doubly-Stabilized**: combines both, see [Astorino, Frangioni,
- *   Fuduli, Gorgone, MP 2017];
+ * - **Doubly-Stabilized**: combines both, see [de Oliveira, Solodov,
+ *   MP 2016];
  *
  * - **None**: no stabilization, i.e., the cutting-plane (Kelley) master;
  *
