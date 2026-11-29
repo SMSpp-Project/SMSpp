@@ -86,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
+  the theta of the row through a vector of pointers to them, rebuilt when
+  the rows change, rather than walking the list up to the row, so that
+  reading all the multipliers is linear in the rows rather than quadratic
+
 - `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
   active `Variable` of the `Function` by index, with no iterator made on the
   heap
