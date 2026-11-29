@@ -146,6 +146,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock::set_global_LB()` of the primal master issues its
+  `MasterProblemLowerBoundMod` only if someone reads the physical
+  representation [see `Observer::anyone_there_for()`], as that of the dual
+  master does, rather than whenever anyone listens
+
 - the factories of `Configuration`, `Solution`, `Change` and `State`, and the
   methods factories of `Block`, are read under the shared lock of the
   factories [see `SMSpp_factory_mutex()`], as those of `Solver` and `Block`

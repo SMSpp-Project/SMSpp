@@ -4712,7 +4712,7 @@ void MasterProblemBlock::set_global_LB( double LB )
                             : - Inf< Function::FunctionValue >();
   if( ( f_abs_rep & k_mpb_built_cnst ) && LevelCns.get_function() )
    LevelCns.set_lhs( finite ? LB : - Inf< double >() , eNoBlck );
-  if( anyone_there() )
+  if( anyone_there_for( Modification::eModPhys ) )
    add_Modification( std::make_shared< MasterProblemLowerBoundMod >(
                      this , MasterProblemLowerBoundMod::GlobalLowerBound ,
                      LB ) );
