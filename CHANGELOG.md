@@ -298,6 +298,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `LagBFunction::is_active()` with more than 16 Lagrangian pairs reads the
+  position of a Variable in a hash index that `set_dual_pairs()`,
+  `add_dual_pairs()` and the `remove_variable[s]()` keep, rather than
+  walking the pairs, so that a batch of k queries over m pairs costs O( k )
+  rather than O( k m ); as it only reads, any number of threads can query
+  the same `LagBFunction` at once
+
 - The Doxygen of `CDASolver::has_dual_solution()`, of `kStopIter` and of
   `kStopTime` gives the contract of a stop: a CDASolver that has a dual
   solution after kStopIter or kStopTime gives it at the dual point of its

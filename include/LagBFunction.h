@@ -35,6 +35,7 @@
 
 #include <limits>
 
+#include <unordered_map>
 #include <utility>
 
 #include "Block.h"
@@ -2764,6 +2765,14 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the position of var among the Lagrangian pairs, Inf< Index >() if none
+ /** Returns the position of var among the Lagrangian pairs, Inf< Index >()
+  * if var is not one of their Variable. With more than LP_IDX_MIN pairs the
+  * position is read in a hash index that the methods changing the pairs
+  * keep, hence a batch of k queries costs O( k ) rather than O( k m ) on m
+  * pairs; since this only reads, any number of threads can call it at once
+  * on the same LagBFunction, as long as none changes the pairs meanwhile
+  * (since SMS++ 0.9.0). */
 
  Index is_active( const Variable * const var ) const override;
 
@@ -2953,6 +2962,7 @@ class LagBFunction : public C05Function , public Block
   for( const auto & dp : LagPairs )
    delete dp.second;
   LagPairs.clear();
+  f_lp_idx.clear();
   for( auto & CMh : CostMatrix )
    for( auto & col : CMh )
     col.second.clear();
@@ -2963,6 +2973,14 @@ class LagBFunction : public C05Function , public Block
 /*--------------------------------------------------------------------------*/
 
  bool flush_v_tmpCP( void );
+
+/*--------------------------------------------------------------------------*/
+
+// writes in f_lp_idx the position of LagPairs[ i ].first for each i >= from,
+// all the positions before from being right; the entries of the removed
+// Variable must have been erased before
+
+ void update_lp_idx( Index from = 0 );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
@@ -3466,12 +3484,24 @@ class LagBFunction : public C05Function , public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  v_dual_pair LagPairs;  ///< vector of Lagrangian dual pairs
+
                         /**< LagPairs has an element j for each active
 			 * ColVariable y[ j ] of the LagBFunction:
   * LagPairs[ j ].first contains (a pointer to) y[ j ], while
   * LagPairs[ j ].second contains (a pointer to) a LinearFunction that
   * contains the Lagrangian term g_i(x) = A_i x + b_i. Note that the
   * LagBFunction is the Observer of all these LinearFunction. */
+
+ std::unordered_map< const Variable * , Index > f_lp_idx;
+                        ///< the position in LagPairs of each Lagrangian
+                        /// Variable, kept by every method that changes
+                        /// LagPairs when it has more than LP_IDX_MIN
+                        /// elements and empty otherwise, so that
+                        /// is_active() only reads it
+
+ static constexpr Index LP_IDX_MIN = 16;
+                        ///< up to this many Lagrangian pairs, is_active()
+                        /// looks through LagPairs and f_lp_idx is empty
 
  std::vector< EventHandler > v_purged_handlers;
  ///< the handlers of eColumnPurged, empty where a handler has been reset

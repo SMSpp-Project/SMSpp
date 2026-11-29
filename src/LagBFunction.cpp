@@ -529,6 +529,8 @@ void LagBFunction::set_dual_pairs( v_dual_pair && dp )
 
  // save the dual pairs in the LagPairs data structure
  LagPairs = std::move( dp );
+ f_lp_idx.clear();
+ update_lp_idx();
 
  // ensure that LagBFunction is the Observer of the LinearFunction
  for( auto & p : LagPairs )
@@ -935,6 +937,7 @@ void LagBFunction::add_dual_pairs( v_dual_pair && dp , ModParam issueMod )
  Index k = LagPairs.size();
  LagPairs.insert( LagPairs.end() , std::make_move_iterator( dp.begin() ) ,
 		                   std::make_move_iterator( dp.end() ) );
+ update_lp_idx( k );
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFVars ) ) )
@@ -1017,7 +1020,9 @@ void LagBFunction::remove_variable( Index i , ModParam issueMod )
 
  // delete the LinearFunction in the to-be-deleted LagPairs[ i ]
  delete itv->second;
+ f_lp_idx.erase( var );
  LagPairs.erase( itv );       // now erase it
+ update_lp_idx( i );
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFVars ) ) )
@@ -1142,10 +1147,13 @@ void LagBFunction::remove_variables( Range range , ModParam issueMod )
    }
 
   // delete the LinearFunction(s) in the to-be-deleted LagPairs[ i ]
-  for( auto LPi = strtit ; LPi < stopit ; ++LPi )
+  for( auto LPi = strtit ; LPi < stopit ; ++LPi ) {
    delete LPi->second;
+   f_lp_idx.erase( LPi->first );
+   }
 
   LagPairs.erase( strtit , stopit );  // now erase them
+  update_lp_idx( range.first );
 
   // a Lagrangian function is strongly quasi-additive: shift() == 0
   f_Observer->add_Modification( std::make_shared< C05FunctionModVarsRngd >(
@@ -1164,10 +1172,13 @@ void LagBFunction::remove_variables( Range range , ModParam issueMod )
     }
 
   // delete the LinearFunction(s) in the to-be-deleted LagPairs[ i ]
-  for( auto LPi = strtit ; LPi < stopit ; ++LPi )
+  for( auto LPi = strtit ; LPi < stopit ; ++LPi ) {
    delete LPi->second;
+   f_lp_idx.erase( LPi->first );
+   }
 
   LagPairs.erase( strtit , stopit );  // now erase them
+  update_lp_idx( range.first );
   }
  }  // end( LagBFunction::remove_variables( range ) )
 
@@ -1282,6 +1293,12 @@ void LagBFunction::remove_variables( Subset && nms , bool ordered ,
  for( auto idx : nms )
   delete LagPairs[ idx ].second;
 
+ // the removed Variable leave the index, which the others keep from the
+ // first removed position on
+ const Index frst = nms.front();
+ for( auto idx : nms )
+  f_lp_idx.erase( LagPairs[ idx ].first );
+
  if( f_Observer && f_Observer->issue_mod( issueMod , Function::eModFVars ) ) {
   // somebody is there: meanwhile, prepare data for the Modification
   // (as it will be destroyed during the process)
@@ -1307,6 +1324,7 @@ void LagBFunction::remove_variables( Subset && nms , bool ordered ,
 	     std::make_move_iterator( LagPairs.end() ) , curr );
 
   LagPairs.resize( LagPairs.size() - nms.size() );  // erase the last part
+  update_lp_idx( frst );
 
   // a Lagrangian function is strongly quasi-additive: shift() == 0
   f_Observer->add_Modification( std::make_shared< C05FunctionModVarsSbst >(
@@ -1315,8 +1333,10 @@ void LagBFunction::remove_variables( Subset && nms , bool ordered ,
                                  Observer::par2concern( issueMod ) ) ,
                                 Observer::par2chnl( issueMod ) );
   }
- else    // noone is there: just do it
+ else {  // noone is there: just do it
   Compact( LagPairs , nms );
+  update_lp_idx( frst );
+  }
 
  }  // end( LagBFunction::remove_variables( subset ) )
 
@@ -3418,14 +3438,41 @@ void LagBFunction::get_MatDesc( int * Abeg , int * Aind , double * Aval ,
 
 ThinVarDepInterface::Index LagBFunction::is_active( const Variable * var )
  const {
- auto idx = std::find_if( LagPairs.begin() , LagPairs.end() ,
-			  [ & var ]( const auto & p )
-			           { return( p.first == var ); } );
+ // few pairs are looked through, many are found by the index that the
+ // methods changing LagPairs keep: this only reads, and hence it can be
+ // called by any number of threads at once
+ if( LagPairs.size() <= LP_IDX_MIN ) {
+  auto idx = std::find_if( LagPairs.begin() , LagPairs.end() ,
+			   [ & var ]( const auto & p )
+			            { return( p.first == var ); } );
 
- return( idx != LagPairs.end() ? std::distance( LagPairs.begin() , idx )
- 	                       : Inf< Index >() );
+  return( idx != LagPairs.end() ? std::distance( LagPairs.begin() , idx )
+                                : Inf< Index >() );
+  }
+
+ const auto it = f_lp_idx.find( var );
+ return( it != f_lp_idx.end() ? it->second : Inf< Index >() );
 
  }  // end( LagBFunction::is_active )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::update_lp_idx( Index from )
+{
+ if( LagPairs.size() <= LP_IDX_MIN ) {
+  f_lp_idx.clear();
+  return;
+  }
+
+ if( f_lp_idx.empty() ) {  // just over LP_IDX_MIN: the whole index is built
+  from = 0;
+  f_lp_idx.reserve( LagPairs.size() );
+  }
+
+ for( Index i = from ; i < LagPairs.size() ; ++i )
+  f_lp_idx.insert_or_assign( LagPairs[ i ].first , i );
+
+ }  // end( LagBFunction::update_lp_idx )
 
 /*--------------------------------------------------------------------------*/
 
