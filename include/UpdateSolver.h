@@ -184,7 +184,8 @@ public:
   * the R3 Block (or original Block if the modified one was the R3 one).
   * Unless the Modification is passed unchanged (bit 1 of the options), R3B
   * is lock()-ed for the mapping if f_id does not own it already, and
-  * std::logic_error is thrown if it cannot be. */
+  * std::logic_error is thrown if it cannot be; the lock is released also
+  * if the mapping throws, the exception being passed on. */
 
  void add_Modification( sp_Mod & mod ) override final
  {
@@ -215,15 +216,24 @@ public:
   bool owned = f_R3B->is_owned_by( f_id );
   if( ( ! owned ) && ( ! f_R3B->lock( f_id ) ) )
    throw( std::logic_error(
-		    "UpdateSolver::add_Modification can't lock the R3B" ) );
+		    "UpdateSolver::add_Modification: can't lock the R3B" ) );
 
-  // now map the Modification
-  if( f_options & 1 )
-   f_R3B->map_back_Modification( f_Block , mod.get() ,
-				 f_R3C , f_iPM , f_iAM );
-  else
-   f_Block->map_forward_Modification( f_R3B , mod.get() ,
-				      f_R3C , f_iPM , f_iAM );
+  // now map the Modification; the R3B is unlocked whatever happens, also
+  // if the mapping throws
+  try {
+   if( f_options & 1 )
+    f_R3B->map_back_Modification( f_Block , mod.get() ,
+				  f_R3C , f_iPM , f_iAM );
+   else
+    f_Block->map_forward_Modification( f_R3B , mod.get() ,
+				       f_R3C , f_iPM , f_iAM );
+   }
+  catch( ... ) {
+   if( ! owned )
+    f_R3B->unlock( f_id );
+   throw;
+   }
+
   // finally, unlock the R3B
   if( ! owned )
    f_R3B->unlock( f_id );

@@ -146,6 +146,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the factories of `Configuration`, `Solution`, `Change` and `State`, and the
+  methods factories of `Block`, are read under the shared lock of the
+  factories [see `SMSpp_factory_mutex()`], as those of `Solver` and `Block`
+  already were, since the loading of a plugin writes them under the
+  exclusive one
+
+- `UpdateSolver::add_Modification()` unlocks the R3 Block also when the
+  mapping of the Modification throws, the exception being passed on
+
 - `MasterProblemBlock::SetDim()` empties the box of the previous master,
   which `set_box()` read beyond its end when the new master has more
   variables

@@ -143,11 +143,17 @@ class Configuration
  static Configuration * new_Configuration( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 						std::string( classname ) ) );
-  const auto it = Configuration::f_factory().find( classname_ );
-  if( it == Configuration::f_factory().end() )
+  ConfigurationFactory f;
+  {
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+   const auto it = Configuration::f_factory().find( classname_ );
+   if( it != Configuration::f_factory().end() )
+    f = it->second;
+   }
+  if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Configuration factory" ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
 /*--------------------------------------------------------------------------*/

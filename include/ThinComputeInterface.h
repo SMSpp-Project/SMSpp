@@ -2983,11 +2983,17 @@ class State {
  static State * new_State( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  const auto it = State::f_factory().find( classname_ );
-  if( it == State::f_factory().end() )
+  StateFactory f;
+  {
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+   const auto it = State::f_factory().find( classname_ );
+   if( it != State::f_factory().end() )
+    f = it->second;
+   }
+  if( ! f )
    throw( std::invalid_argument( classname + " not present in State factory"
 				 ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
 /*--------------------------------------------------------------------------*/

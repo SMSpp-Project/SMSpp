@@ -6617,6 +6617,7 @@ class Block : public Observer {
 
  template< class F >
  static F * get_method( const std::string & name ) {
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
   auto it = methods< F >().left.find( name );
   return( it != methods< F >().left.end() ? it->second : nullptr );
   }
@@ -6759,6 +6760,7 @@ class Block : public Observer {
  template< class F >
  static const std::string & get_method_name( F * fnct ) {
   static const std::string empty;
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
   auto it = methods< F >().right.find( fnct );
   return( it != methods< F >().right.end() ? it->second : empty );
   }
