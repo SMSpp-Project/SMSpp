@@ -258,19 +258,17 @@ Configuration * Configuration::deserialize( std::istream & input )
 
   auto cfg = Configuration::deserialize( tmp );
 
-  // peek for the cascade-override marker `+`. If present, the file
-  // include was just the *base* and the inline body that follows
-  // contains overrides to merge on top via merge_overrides(). This
-  // lets a single config compose external files and only restate
-  // the values that diverge.
+  // a '+' after the file makes it the base of a differential override:
+  // the body that follows says only what differs from the file, and the
+  // merge_overrides() of the Configuration read out of the file applies it
   input >> eatcomments;
   if( ( ! input.eof() ) && ( ! input.fail() ) &&
       ( input.peek() == input.widen( '+' ) ) ) {
    input.get();  // consume '+'
    if( ! cfg )
     throw( std::invalid_argument(
-     "Configuration::deserialize: cascade override `+` after a `*` that "
-     "did not produce a Configuration" ) );
+     "Configuration::deserialize: the differential override + follows a "
+     "file that gives no Configuration" ) );
    try {
     cfg->merge_overrides( input );
     }

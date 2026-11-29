@@ -2397,13 +2397,13 @@ class ComputeConfig : public Configuration
  void serialize( netCDF::NcGroup & group ) const override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// merge inline override values onto a ComputeConfig already filled
- /** Reads the same body format used by ComputeConfig::load — diff/relax
-  * header, the six count-of-entries blocks (int / dbl / str / vint / vdbl
-  * / vstr), and the trailing extra-Configuration slot — but applies each
-  * entry via set_par instead of resizing the vectors. Entries already
-  * present in the ComputeConfig are replaced; new ones are appended;
-  * the rest is preserved.
+ /// change this ComputeConfig by the body of a differential override
+ /** Reads the body of load(), i.e., the differential and relaxed flags, the
+  * six blocks of parameters (int, double, string and vectors of int, double
+  * and string) with the number of their entries, and the slot of the extra
+  * Configuration, but sets each parameter instead of replacing the vectors:
+  * a parameter already in the ComputeConfig is replaced, a new one is
+  * added, and the others are kept.
   *
   * The extra-Configuration slot is optional: if the stream ends, or the
   * next token is neither a '*' nor the name of a Configuration in the
@@ -2413,8 +2413,8 @@ class ComputeConfig : public Configuration
   * (a file or a string); in one that cannot, whatever follows is read as
   * the extra slot.
   *
-  * Used by Configuration::deserialize(std::istream &) to implement the
-  * `*base.txt +` cascade-override syntax, followed by the body. */
+  * It reads the body that follows the '+' of the differential override
+  * "*file.txt +" [see Configuration::deserialize( std::istream & )]. */
 
  void merge_overrides( std::istream & input ) override;
 

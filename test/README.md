@@ -8,9 +8,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   name is found, gives an object of the class asked for and of the same
   `classname()`, and a name that is not there throws.
 - `Configuration_unit_test` covers `SimpleConfiguration`, `ComputeConfig`
-  with its cascade override, `BlockConfig` and `OCRBlockConfig`, and
-  `BlockSolverConfig`: read from text, written and read back in netCDF,
-  cloned, got from a `Block` and applied to another, and cleared; and,
+  and the meta-configuration with their differential override, `BlockConfig`
+  and `OCRBlockConfig`, and `BlockSolverConfig`: read from text, written and
+  read back in netCDF, cloned, got from a `Block` and applied to another,
+  and cleared; and,
   compared field by field, the pairs and the nested `SimpleConfiguration`,
   the meta-configuration with the `*file.txt` and `*file.txt +` entries,
   the `ComputeConfig` applied to a `ThinComputeInterface`, the ten slots of

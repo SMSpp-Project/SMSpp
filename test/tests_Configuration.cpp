@@ -9,8 +9,9 @@
  * cloned, and each of these has to give back what was put in; the text
  * format is also taken through the ways it has to redirect to a file ("*"
  * followed by a filename, with the executable-wide prefix and the "[idx]"
- * position in a netCDF file) and through the cascade override "*file +" of
- * a ComputeConfig, with and without the slot of its extra Configuration. The
+ * position in a netCDF file) and through the differential override "*file +"
+ * of a ComputeConfig, with and without the slot of its extra Configuration,
+ * and of a meta-configuration, whose entries replace or add classes. The
  * Configuration of a Block are got from a Block and applied to another, in
  * both modes, and cleared; the BlockSolverConfig register their Solver, and
  * the cleared ones remove all and only these. The "meta" Configuration that
@@ -924,7 +925,7 @@ static void test_ComputeConfig_set_par_entry_of_new_name( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// the base of the cascade overrides
+/// the base of the differential overrides
 
 static const char * base_ComputeConfig =
  "ComputeConfig 1\n"
@@ -1008,7 +1009,7 @@ static void test_ComputeConfig_override( void )
 	 ( cc->int_pars[ 1 ].second == 20 ) );
  delete c;
 
- std::cout << "ComputeConfig cascade override: OK" << std::endl;
+ std::cout << "ComputeConfig differential override: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1051,7 +1052,7 @@ static void test_ComputeConfig_override_in_a_container( void )
  assert( ! p->f_value.second );
  delete c;
 
- std::cout << "ComputeConfig cascade override in a container: OK"
+ std::cout << "ComputeConfig differential override in a container: OK"
 	   << std::endl;
  }
 
@@ -2542,7 +2543,8 @@ static void test_override_in_a_map( void )
 static void test_map_override( void )
 {
  write_tmp_file( "map.txt" ,
-		 "SimpleConfiguration<std::map<std::string,Configuration*>> 3\n"
+		 "SimpleConfiguration<std::map<std::string,Configuration*>>"
+		 " 3\n"
 		 "A SimpleConfiguration<int> 1\n"
 		 "B SimpleConfiguration<int> 2\n"
 		 "C SimpleConfiguration<int> 3\n" );
