@@ -94,6 +94,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
+  the theta of the row through a vector of pointers to them, rebuilt when
+  the rows change, rather than walking the list up to the row, so that
+  reading all the multipliers is linear in the rows rather than quadratic
+
 - `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
   active `Variable` of the `Function` by index, with no iterator made on the
   heap
@@ -158,6 +163,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MasterProblemLowerBoundMod` only if someone reads the physical
   representation [see `Observer::anyone_there_for()`], as that of the dual
   master does, rather than whenever anyone listens
+
+- `MasterProblemBlock::clear()` forgets the quadratic 0-th component and the
+  integer coordinates, which a master built again after it kept, and which
+  `set_zeroth_quadratic()` and `set_integer()` then took as already given
+  when given the same values again
 
 - the factories of `Configuration`, `Solution`, `Change` and `State`, and the
   methods factories of `Block`, are read under the shared lock of the
