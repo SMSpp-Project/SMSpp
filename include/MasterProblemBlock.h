@@ -342,7 +342,9 @@ class MasterProblemBlock : public Block {
  /// release the abstract representation and any per-component state
  /** clear() resets MasterProblemBlock to an "empty" state: all per-component
   * bookkeeping is forgotten, every size field goes back to 0 and the MP type
-  * information is reset. Non-owning easy-component inner-Block registrations
+  * information is reset, as are the data given per coordinate (the quadratic
+  * 0-th component [see set_zeroth_quadratic()] and the integer coordinates
+  * [see set_integer()]). Non-owning easy-component inner-Block registrations
   * are detached first and restored to the father they had [see configure()].
   * A subsequent SetDim() + CreateEmptyMP() rebuilds the MP. */
 

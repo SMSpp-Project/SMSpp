@@ -264,6 +264,14 @@ void MasterProblemBlock::clear()
  HardCmpScaling = 0;
  t_stab        = 1.0;
  f_lev         = 0.0;
+
+ // the data given per coordinate go with the coordinates, so that the next
+ // master does not start with them [see set_zeroth_quadratic() and
+ // set_integer(), which do nothing if given what they already have]
+ f_rho.clear();
+ f_integer.clear();
+ f_has_integer = false;
+
  d_obj_idx.clear();
  level_d_idx.clear();
  z_obj_idx.clear();

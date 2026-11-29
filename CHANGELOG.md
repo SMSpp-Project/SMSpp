@@ -151,6 +151,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock::clear()` forgets the quadratic 0-th component and the
+  integer coordinates, which a master built again after it kept, and which
+  `set_zeroth_quadratic()` and `set_integer()` then took as already given
+  when given the same values again
+
 - the factories of `Configuration`, `Solution`, `Change` and `State`, and the
   methods factories of `Block`, are read under the shared lock of the
   factories [see `SMSpp_factory_mutex()`], as those of `Solver` and `Block`
