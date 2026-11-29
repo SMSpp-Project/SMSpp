@@ -669,8 +669,8 @@ void BoxSolver::check_sense( Block * blck )
 /*--------------------------------------------------------------------------*/
 
 void BoxSolver::get_box( ColVariable & var , Block * blck ,
-			 ColVariable::VarValue & l , ColVariable::VarValue & u ,
-			 bool zero_duals )
+			 ColVariable::VarValue & l ,
+			 ColVariable::VarValue & u , bool zero_duals )
 {
  // initialize upper and lower bound
  if( var.is_fixed() )
