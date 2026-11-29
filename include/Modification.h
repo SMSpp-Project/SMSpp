@@ -426,7 +426,20 @@ class Modification {
   * direction. The bits are to be read through the static methods below
   * (is_physical(), may_shrink_region(), lower_bound_stays_valid(), ...)
   * rather than tested one by one, so that the encoding can change without
-  * anyone noticing. */
+  * anyone noticing.
+  *
+  * One more bit, eColumnOp, is never set in what a Modification changes: it
+  * only makes sense in what is read [see Solver::concerned_by()], and says
+  * that the reader takes a VariableGroupMod of deleted Variable whole, i.e.,
+  * deleting their columns, and therefore it has no use for the removal of
+  * their coefficients row by row. Since a reader that does not read
+  * eModVarSet does not get the VariableGroupMod at all, eColumnOp implies
+  * it, and it is declared together with it. The row-by-row Modification
+  * inside the VariableGroupMod are dispensed with only if all those
+  * listening to the Block declare eColumnOp [see
+  * Block::columns_taken_whole()], so that a reader that does not keeps
+  * getting them. It is outside eModAll, which is "all the bits" of what a
+  * Modification changes. */
 
  using ModConcern = unsigned short int;
 
@@ -442,6 +455,7 @@ class Modification {
  static constexpr ModConcern eRegnGrow   =  512;  ///< region may grow
  static constexpr ModConcern eObjUp      = 1024;  ///< objective may increase
  static constexpr ModConcern eObjDown    = 2048;  ///< objective may decrease
+ static constexpr ModConcern eColumnOp   = 4096;  ///< takes columns whole
 
  static constexpr ModConcern eModAbst     =  254;  ///< all the abstract kinds
  static constexpr ModConcern eModAnything =  255;  ///< all the kinds
@@ -1098,11 +1112,14 @@ class GroupModification : public AModification {
  * some way to allow the individual Modification to be dispensed with in the
  * knowledge that the enclosing  VariableGroupMod is enough to convey all the
  * necessary information to all the :Solver being currently employed. This
- * should be a non-default behaviour for which currently no general mechanism
- * is provided, so it necessarily needs be :Block-specific. It is not clear
- * if this is general enough to make it effective or if a general mechanism
- * will have to be provided for it to work as intended, but for now we keep
- * it minimal. */
+ * is a non-default behaviour, and for now it only covers deleted Variable:
+ * a Solver that deletes the columns whole declares Modification::eColumnOp
+ * in what it reads [see Solver::concerned_by()], and a :Block that issues a
+ * VariableGroupMod of deleted Variable may leave out the row-by-row
+ * Modification if Block::columns_taken_whole() says that all those
+ * listening to it declare it. Added Variable still carry the individual
+ * Modification, since they are where the coefficients of the new columns
+ * are read from. */
 
 class VariableGroupMod : public GroupModification {
 

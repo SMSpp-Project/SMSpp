@@ -2025,48 +2025,57 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
                  VariableGroupMod::VariableDeleted ) );
    par = make_par( eNoBlck , gchnl );
 
-   // 1) obj_lf: the theta variables sit at positions [strt+1, stop+1)
-   //    (gamma is at position 0)
-   obj_lf->remove_variables( Range( strt + 1 , stop + 1 ) , par );
+   // if anyone listening takes the columns whole, the coefficients go
+   // without a Modification each, the theta being taken out of whatever
+   // they are active in when they are removed [see
+   // Block::columns_taken_whole() and Block::remove_dynamic_variables()]
+   const bool whole = columns_taken_whole();
 
-   // 2) normcns_lf: lookup by pointer (only diagonal thetas are there)
-   {
-    Subset to_rm;
-    to_rm.reserve( rem_ptrs.size() );
-    const ActivePos nrm_pos( nrm_lf , rem_ptrs );
-    for( auto p : rem_ptrs ) {
-     const Index k = nrm_pos( p );
-     if( k < nrm_lf->get_num_active_var() )
-      to_rm.push_back( k );
-     }
-    if( ! to_rm.empty() ) {
-     std::sort( to_rm.begin() , to_rm.end() );
-     nrm_lf->remove_variables( std::move( to_rm ) , true , par );
-     }
-    }
+   if( ! whole ) {
+    // 1) obj_lf: the theta variables sit at positions [strt+1, stop+1)
+    //    (gamma is at position 0)
+    obj_lf->remove_variables( Range( strt + 1 , stop + 1 ) , par );
 
-   // 3) each coupling[j]: lookup by pointer (entries are present only
-   //    for non-zero a_{i,j})
-   if( f_coupling )
-    for( auto & c : *f_coupling ) {
-     auto cf = static_cast< LinearFunction * >( c.get_function() );
+    // 2) normcns_lf: lookup by pointer (only diagonal thetas are there)
+    {
      Subset to_rm;
      to_rm.reserve( rem_ptrs.size() );
-     const ActivePos cf_pos( cf , rem_ptrs );
+     const ActivePos nrm_pos( nrm_lf , rem_ptrs );
      for( auto p : rem_ptrs ) {
-      const Index k = cf_pos( p );
-      if( k < cf->get_num_active_var() )
+      const Index k = nrm_pos( p );
+      if( k < nrm_lf->get_num_active_var() )
        to_rm.push_back( k );
       }
      if( ! to_rm.empty() ) {
       std::sort( to_rm.begin() , to_rm.end() );
-      cf->remove_variables( std::move( to_rm ) , true , par );
+      nrm_lf->remove_variables( std::move( to_rm ) , true , par );
       }
      }
 
+    // 3) each coupling[j]: lookup by pointer (entries are present only
+    //    for non-zero a_{i,j})
+    if( f_coupling )
+     for( auto & c : *f_coupling ) {
+      auto cf = static_cast< LinearFunction * >( c.get_function() );
+      Subset to_rm;
+      to_rm.reserve( rem_ptrs.size() );
+      const ActivePos cf_pos( cf , rem_ptrs );
+      for( auto p : rem_ptrs ) {
+       const Index k = cf_pos( p );
+       if( k < cf->get_num_active_var() )
+        to_rm.push_back( k );
+       }
+      if( ! to_rm.empty() ) {
+       std::sort( to_rm.begin() , to_rm.end() );
+       cf->remove_variables( std::move( to_rm ) , true , par );
+       }
+      }
+    }
+
    // 4) finally remove the theta variables themselves from the dynamic
    //    list (this delivers a BlockModRmv<ColVariable> to the Solver)
-   remove_dynamic_variables( f_theta , Range( strt , stop ) , par );
+   remove_dynamic_variables( f_theta , Range( strt , stop ) , par ,
+                             whole ? eNoMod : eModBlck );
 
    gowner->close_channel( gchnl );
    par = make_par( eNoBlck , chnl );
@@ -2202,50 +2211,67 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
 
   if( sbst_mod->PFtype() == PolyhedralFunctionMod::DeleteRows ) {
 
-   // 1) obj_lf: positions are rows[i]+1, already sorted
-   {
-    Subset to_rm( rows.size() );
-    for( Index i = 0 ; i < rows.size() ; ++i )
-     to_rm[ i ] = rows[ i ] + 1;
-    obj_lf->remove_variables( std::move( to_rm ) , true , par );
-    }
+   // as with a Range, the whole cascade is issued inside a
+   // VariableGroupMod, and if anyone listening takes the columns whole
+   // the coefficients go without a Modification each [see
+   // Block::columns_taken_whole()]
+   auto gowner = group_owner( this , chnl );
+   auto gchnl = gowner->open_channel( chnl , new VariableGroupMod(
+                 std::vector< Variable * >( sub_ptrs.begin() ,
+                                            sub_ptrs.end() ) ,
+                 VariableGroupMod::VariableDeleted ) );
+   par = make_par( eNoBlck , gchnl );
+   const bool whole = columns_taken_whole();
 
-   // 2) normcns_lf: lookup by pointer
-   {
-    Subset to_rm;
-    to_rm.reserve( sub_ptrs.size() );
-    const ActivePos nrm_pos( nrm_lf , sub_ptrs );
-    for( auto p : sub_ptrs ) {
-     const Index k = nrm_pos( p );
-     if( k < nrm_lf->get_num_active_var() )
-      to_rm.push_back( k );
+   if( ! whole ) {
+    // 1) obj_lf: positions are rows[i]+1, already sorted
+    {
+     Subset to_rm( rows.size() );
+     for( Index i = 0 ; i < rows.size() ; ++i )
+      to_rm[ i ] = rows[ i ] + 1;
+     obj_lf->remove_variables( std::move( to_rm ) , true , par );
      }
-    if( ! to_rm.empty() ) {
-     std::sort( to_rm.begin() , to_rm.end() );
-     nrm_lf->remove_variables( std::move( to_rm ) , true , par );
-     }
-    }
 
-   // 3) each coupling[j]: lookup by pointer
-   if( f_coupling )
-    for( auto & c : *f_coupling ) {
-     auto cf = static_cast< LinearFunction * >( c.get_function() );
+    // 2) normcns_lf: lookup by pointer
+    {
      Subset to_rm;
      to_rm.reserve( sub_ptrs.size() );
-     const ActivePos cf_pos( cf , sub_ptrs );
+     const ActivePos nrm_pos( nrm_lf , sub_ptrs );
      for( auto p : sub_ptrs ) {
-      const Index k = cf_pos( p );
-      if( k < cf->get_num_active_var() )
+      const Index k = nrm_pos( p );
+      if( k < nrm_lf->get_num_active_var() )
        to_rm.push_back( k );
       }
      if( ! to_rm.empty() ) {
       std::sort( to_rm.begin() , to_rm.end() );
-      cf->remove_variables( std::move( to_rm ) , true , par );
+      nrm_lf->remove_variables( std::move( to_rm ) , true , par );
       }
      }
 
+    // 3) each coupling[j]: lookup by pointer
+    if( f_coupling )
+     for( auto & c : *f_coupling ) {
+      auto cf = static_cast< LinearFunction * >( c.get_function() );
+      Subset to_rm;
+      to_rm.reserve( sub_ptrs.size() );
+      const ActivePos cf_pos( cf , sub_ptrs );
+      for( auto p : sub_ptrs ) {
+       const Index k = cf_pos( p );
+       if( k < cf->get_num_active_var() )
+        to_rm.push_back( k );
+       }
+      if( ! to_rm.empty() ) {
+       std::sort( to_rm.begin() , to_rm.end() );
+       cf->remove_variables( std::move( to_rm ) , true , par );
+       }
+      }
+    }
+
    // 4) finally remove from f_theta
-   remove_dynamic_variables( f_theta , Subset( rows ) , true , par );
+   remove_dynamic_variables( f_theta , Subset( rows ) , true , par ,
+                             whole ? eNoMod : eModBlck );
+
+   gowner->close_channel( gchnl );
    RescaleGlobalIfNeeded( chnl );
 
    return( false );

@@ -2284,6 +2284,21 @@ class MasterProblemBlock : public Block {
   }
 
 /*--------------------------------------------------------------------------*/
+ /// true if all those listening to the Block take a deleted column whole
+ /** As concerned(), it asks also the father each easy inner Block and the
+  * host had when they were registered, since the Modification go there too
+  * [see Block::columns_taken_whole()]. */
+
+ [[nodiscard]] bool columns_taken_whole( void ) const override {
+  if( ! Block::columns_taken_whole() )
+   return( false );
+  for( auto * owner : EasyCmps_Father )
+   if( owner && ( ! owner->columns_taken_whole() ) )
+    return( false );
+  return( ( ! f_host_father ) || f_host_father->columns_taken_whole() );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// load a MasterProblemBlock out of an istream
  /** Required by the abstract interface of Block, but currently not
   * implemented (a MasterProblemBlock is always built programmatically by its

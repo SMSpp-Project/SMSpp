@@ -67,7 +67,12 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   netCDF round trip of the vertical flags.
 - `PolyhedralFunctionBlock_unit_test` covers the size variable of a
   `PolyhedralFunctionBlock`, given before or after its abstract
-  representation exists and kept in step by a change of the global scale.
+  representation exists and kept in step by a change of the global scale,
+  and the deletion of the rows of its dual representation, i.e., of its
+  columns: the removal of their coefficients row by row is left out of the
+  `VariableGroupMod` only if all the `Solver` reading the deletion of
+  `Variable` declare `Modification::eColumnOp`, and the model is the same
+  either way.
 - `Group_test` covers the groups of `Variable` and `Constraint` of a `Block`,
   and the two consumers that copy them, the `Solution` and the abstract copy
   of a `Block`; also grids of rank 3 and with a zero extent, indices and

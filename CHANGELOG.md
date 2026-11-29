@@ -84,6 +84,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Block (both for a Reformulation, the dual one for a Relaxation, the primal
   one for a Restriction)
 
+- `Modification::eColumnOp`, a bit of what a `Solver` reads
+  [see `Solver::concerned_by()`] that is never in what a `Modification`
+  changes: the `Solver` deletes the columns of the `Variable` of a
+  `VariableGroupMod` whole, and has no use for the removal of their
+  coefficients row by row; it implies `eModVarSet`. With it,
+  `Block::columns_taken_whole()` (redefined by `MasterProblemBlock` as
+  `concerned()`) tells whether all those who read the deletion of `Variable`
+  among the `Block`, its `Solver` and those listening to its father declare
+  it, and the dual representation of `PolyhedralFunctionBlock` then deletes
+  its rows, i.e., its columns, without the removal of the coefficients from
+  each row and from the `Objective`, a `Solver` that does not declare the
+  bit getting them all as before; the deletion of a subset of rows is
+  issued inside a `VariableGroupMod`, as that of a range already was
+
 ### Changed
 
 - `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
