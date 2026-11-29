@@ -744,6 +744,114 @@ class AbstractBlock : public Block
   }
 
 /** @} ---------------------------------------------------------------------*/
+/*------------------ The dual of the abstract representation ---------------*/
+/*--------------------------------------------------------------------------*/
+/** @name The LP dual of the AbstractBlock as one of its R3 Block
+ *
+ * An AbstractBlock whose abstract representation, together with that of
+ * its sub-Block, is a Linear Program produces the dual of that Linear
+ * Program as an R3 Block of its own, a Reformulation of it, which is asked
+ * to get_R3_Block() by a SimpleConfiguration< int > whose value is
+ * kDualR3B. Since any Block has a mirror [see mirror()], this gives the
+ * dual of the abstract representation of any Block. The dual is made from
+ * the current state of the AbstractBlock and does not follow its changes:
+ * no Modification is mapped to it [see Block::map_forward_Modification()],
+ * and after a change it has to be made again.
+ *  @{ */
+
+ /// the value of the SimpleConfiguration< int > that asks for the dual
+ static constexpr int kDualR3B = 1;
+
+/*--------------------------------------------------------------------------*/
+ /// produces the LP dual of this AbstractBlock, or what Block produces
+ /** If \p r3bc is a SimpleConfiguration< int > whose value is kDualR3B,
+  * returns the LP dual of the problem that this AbstractBlock and its
+  * sub-Block encode, an AbstractBlock with no sub-Block; otherwise, it
+  * returns what Block::get_R3_Block() does. The dual is written into \p
+  * base if this is not nullptr, which must then be an empty AbstractBlock
+  * (std::invalid_argument is thrown otherwise), or into a new AbstractBlock
+  * whose father is \p father.
+  *
+  * The problem is that of the whole subtree, as a Solver attached to this
+  * AbstractBlock sees it: the Objective of each Block is multiplied by its
+  * weight [see Block::get_objective_weight( const Block * )], the
+  * coefficient of a Variable in a Constraint of another Block by the weight
+  * of the Variable [see Block::get_variable_weight( const Block * )], and
+  * the relaxed Constraint are not there. Writing it as
+  * \f[
+  *   (P) \quad \min \{ c x + c_0 : l_i \le a_i x \le u_i \;
+  *                     i \in I \}
+  * \f]
+  * where the rows \f$ I \f$ are the FRowConstraint, the OneVarConstraint
+  * (as \f$ a_i x = x_j \f$) and, for each ColVariable \f$ x_j \f$ whose
+  * type has a finite bound [see ColVariable::get_lb() and
+  * ColVariable::get_ub()] or that is fixed at \f$ v \f$, the row
+  * \f$ lb_j \le x_j \le ub_j \f$, respectively \f$ v \le x_j \le v \f$,
+  * which belongs to no Constraint, the dual is
+  * \f[
+  *   (D) \quad \max \{ \sum_{i \in I} ( l_i w_i + u_i z_i ) + c_0 :
+  *                     \sum_{i \in I} a_{ij} ( w_i + z_i ) = c_j \;
+  *                     \forall j \,,\, w \ge 0 \,,\, z \le 0 \}
+  * \f]
+  * with \f$ w_i \f$ only for a finite \f$ l_i \f$, \f$ z_i \f$ only for a
+  * finite \f$ u_i \f$, and a single free \f$ w_i \f$ for an equality row
+  * (\f$ l_i = u_i \f$), so that a row with no finite side has no dual
+  * Variable. A maximization (P) has the minimization (D) with the signs
+  * \f$ w \le 0 \f$ and \f$ z \ge 0 \f$. The dual AbstractBlock has one
+  * static group of ColVariable, those of (D) in the order of the rows of
+  * (P) (the FRowConstraint and the OneVarConstraint of each Block, the Block
+  * in breadth-first order from this one, then the rows of the ColVariable),
+  * one static group of FRowConstraint, the row of (D) of each ColVariable of
+  * (P) in the same order, and an FRealObjective; it knows what it is the
+  * dual of [see get_dualized()].
+  *
+  * std::logic_error is thrown, and nothing is made, if (P) is not a Linear
+  * Program: an integer ColVariable, a Variable group that is not of
+  * ColVariable, a Constraint group that is neither of FRowConstraint nor of
+  * OneVarConstraint, a FRowConstraint or an Objective whose Function is not
+  * a LinearFunction, an Objective that is not a FRealObjective, two
+  * Objective of opposite sense, or a Constraint or an Objective written on a
+  * Variable that is outside of the subtree. */
+
+ Block * get_R3_Block( Configuration * r3bc = nullptr ,
+                       Block * base = nullptr ,
+                       Block * father = nullptr ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// maps back the solution of the dual, or what Block does
+ /** If \p R3B is the dual of this AbstractBlock [see get_R3_Block()],
+  * writes into each RowConstraint of (P) the dual value that the solution
+  * of (D) gives it, \f$ - ( w_i + z_i ) \f$ with the sign convention of
+  * RowConstraint, and into each ColVariable \f$ x_j \f$ that is not fixed
+  * minus the dual value of its row in (D), the two problems being each the
+  * dual of the other; a RowConstraint with no finite side has dual value 0.
+  * Otherwise, it does what Block::map_back_solution() does. \p r3bc and
+  * \p solc are not used for the dual, which is told by \p R3B alone. */
+
+ void map_back_solution( Block * R3B , Configuration * r3bc = nullptr ,
+                         Configuration * solc = nullptr ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// maps forward the solution to the dual, or what Block does
+ /** If \p R3B is the dual of this AbstractBlock [see get_R3_Block()], it is
+  * the reverse of map_back_solution(): the value \f$ y_i \f$ minus the dual
+  * value of the RowConstraint goes to the dual Variable of its row whose
+  * sign admits it (\f$ w_i \f$ or \f$ z_i \f$, the other one being 0, or 0
+  * for both if neither does), the rows of the ColVariable take what is left
+  * of the equality of (D), and the dual value of the row of (D) of each
+  * \f$ x_j \f$ is \f$ - x_j \f$. Otherwise, it does what
+  * Block::map_forward_solution() does. \p r3bc and \p solc are not used for
+  * the dual. */
+
+ void map_forward_solution( Block * R3B , Configuration * r3bc = nullptr ,
+                            Configuration * solc = nullptr ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// the Block this AbstractBlock is the dual of, nullptr if none
+
+ [[nodiscard]] Block * get_dualized( void ) const { return( f_dualized ); }
+
+/** @} ---------------------------------------------------------------------*/
 /*----------------- Methods for checking the AbstractBlock -----------------*/
 /*--------------------------------------------------------------------------*/
 /** @name Methods for checking solution information in the AbstractBlock
@@ -1101,6 +1209,16 @@ class AbstractBlock : public Block
  bool mirror_added( const BlockModAD * mod , ModParam par );
 
 /*--------------------------------------------------------------------------*/
+ /// writes the solution of this dual into the Block it is the dual of
+
+ void dual_write( void );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes the solution of the Block this one is the dual of into this one
+
+ void dual_read( void );
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------- PROTECTED FIELDS  ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1158,6 +1276,26 @@ class AbstractBlock : public Block
  std::set< const void * > f_size_onx;
 
  std::vector< std::string > v_issues;  ///< what mirror() could not reproduce
+
+ Block * f_dualized = nullptr;  ///< the Block this one is the dual of, if any
+
+ /// a row of the Block this one is the dual of [see get_R3_Block()]
+ struct dual_row {
+  RowConstraint * f_cns;  ///< its RowConstraint, nullptr for that of a column
+  Index f_first;          ///< the first of its dual Variable
+  Index f_col;            ///< the column of a row that has no RowConstraint
+  };
+
+ /// the rows of the Block this one is the dual of, in the order of the dual
+ /// Variable, which those of each row are f_first to the next one's f_first
+ std::vector< dual_row > f_dual_rows;
+
+ /// the ColVariable of the Block this one is the dual of, one per row here
+ std::vector< ColVariable * > f_dual_cols;
+
+ std::vector< ColVariable > * f_dual_y = nullptr;  ///< the dual Variable
+
+ std::vector< FRowConstraint > * f_dual_c = nullptr;  ///< the dual rows
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/

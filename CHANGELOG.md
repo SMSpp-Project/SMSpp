@@ -84,6 +84,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Block (both for a Reformulation, the dual one for a Relaxation, the primal
   one for a Restriction)
 
+- the LP dual of an `AbstractBlock` as one of its R3 Block, asked to
+  `AbstractBlock::get_R3_Block()` by a `SimpleConfiguration< int >` of value
+  `AbstractBlock::kDualR3B`: the dual of the problem of the whole subtree,
+  with the weights of its Objective and Variable, as an `AbstractBlock` with
+  one dual Variable per finite side of each row (a free one for an equality)
+  and one row per column, the bounds of the ColVariable and their fixing
+  being rows as well; `map_back_solution()` writes the dual values of the
+  RowConstraint and the values of the ColVariable that the solution of the
+  dual gives, `map_forward_solution()` the reverse, and anything that is not
+  a Linear Program throws `std::logic_error`; since a mirror is an
+  `AbstractBlock`, this is the dual of the abstract representation of any
+  Block
+
 ### Changed
 
 - `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
