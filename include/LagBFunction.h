@@ -35,6 +35,7 @@
 
 #include <limits>
 
+#include <unordered_map>
 #include <utility>
 
 #include "Block.h"
@@ -2874,6 +2875,7 @@ class LagBFunction : public C05Function , public Block
   for( const auto & dp : LagPairs )
    delete dp.second;
   LagPairs.clear();
+  f_lp_idx_ok = false;
   for( auto & CMh : CostMatrix )
    for( auto & col : CMh )
     col.second.clear();
@@ -3321,6 +3323,16 @@ class LagBFunction : public C05Function , public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  v_dual_pair LagPairs;  ///< vector of Lagrangian dual pairs
+
+ mutable std::unordered_map< const Variable * , Index > f_lp_idx;
+                        ///< the position in LagPairs of each Lagrangian
+                        /// Variable, built by is_active() when needed;
+                        /// hence is_active() must not be called by two
+                        /// threads at once on the same LagBFunction
+
+ mutable bool f_lp_idx_ok = false;
+                        ///< true if f_lp_idx is the one of LagPairs; every
+                        /// change of LagPairs sets it to false
                         /**< LagPairs has an element j for each active
 			 * ColVariable y[ j ] of the LagBFunction:
   * LagPairs[ j ].first contains (a pointer to) y[ j ], while

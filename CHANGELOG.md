@@ -86,6 +86,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `LagBFunction::is_active()` with more than 16 Lagrangian pairs finds the
+  position of a Variable by an index that it builds at the first query
+  after a change of the pairs, so that a batch of k queries over m pairs
+  costs O( m + k ) rather than O( k m ); as the index is built inside a const
+  method, two threads must not query the same LagBFunction at once
+
 - `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
   active `Variable` of the `Function` by index, with no iterator made on the
   heap
