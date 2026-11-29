@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `dblAZeroAbs` and `dblAZeroRel` of `BendersBFunction`, an
+  absolute threshold and one relative to the largest entry (in absolute
+  value) of the row, under which (or at which) an entry of the matrix A of
+  the mapping is set to 0 when it enters A and when either is set, the rows
+  that change issuing the `BendersBFunctionMod` of `modify_rows()`; both are
+  0 by default, which takes A as it is given
+  [see `BendersBFunction::dbl_par_type_BendersBF`].
+
 - `SMSpp_load_plugin()`, by which `Solver::new_Solver()`,
   `Solver::has_Solver()` and `Block::new_Block()` load the shared library
   that registers a class that the program is not linked to, a plugin, and
