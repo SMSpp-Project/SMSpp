@@ -143,7 +143,9 @@ namespace SMSpp_di_unipi_it
  * destroyed in the AbstractBlock destructor.
  *
  * Among other things, AbstractBlock can be a useful target for the
- * construction of some R3Block for some "concrete" Block.
+ * construction of some R3Block for some "concrete" Block, and when its
+ * abstract representation is a Linear Program it gives the LP dual of it as
+ * an R3 Block of its own [see get_R3_Block()].
  *
  * However, AbstractBlock also has a mechanism that allows to indicate that
  * some static/dynamic Variable/Constraint, inner Block, and the (only)
