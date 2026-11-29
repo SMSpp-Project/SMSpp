@@ -12,8 +12,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni,
- *                      Donato Meoli
+ * \copyright &copy; by Antonio Frangioni, Donato Meoli
  */
 /*--------------------------------------------------------------------------*/
 /*---------------------------- IMPLEMENTATION ------------------------------*/
@@ -84,6 +83,60 @@ static constexpr int k_cfg_no_objective = 0x10; // bit 4
 // abstract representation. Keep a wide hysteresis band so that this
 // remains an occasional batch operation.
 static constexpr double k_global_rescale_ratio = 100.0;
+
+/*--------------------------------------------------------------------------*/
+// the positions of some Variable among the active ones of a LinearFunction,
+// as LinearFunction::is_active() gives them: with few of them each is looked
+// up by is_active(), with many the active Variable are walked once, each
+// being searched among those sought, sorted, in O( log ) time
+
+namespace
+{
+
+class ActivePos
+{
+ public:
+ template< class Ptr >
+ ActivePos( const LinearFunction * lf , const std::vector< Ptr > & keys )
+     : f_lf( lf ) , f_walk( keys.size() > k_few ) {
+  if( ! f_walk )
+   return;
+  f_keys.assign( keys.begin() , keys.end() );
+  std::sort( f_keys.begin() , f_keys.end() );
+  f_keys.erase( std::unique( f_keys.begin() , f_keys.end() ) , f_keys.end() );
+  f_pos.assign( f_keys.size() , Inf< Block::Index >() );
+  const auto n = lf->get_num_active_var();
+  for( Block::Index i = 0 ; i < n ; ++i ) {
+   const auto k = find( lf->get_active_var( i ) );
+   if( ( k < f_keys.size() ) && ( f_pos[ k ] == Inf< Block::Index >() ) )
+    f_pos[ k ] = i;  // the first position, as is_active() gives it
+   }
+  }
+
+ Block::Index operator()( const Variable * var ) const {
+  if( ! f_walk )
+   return( f_lf->is_active( var ) );
+  const auto k = find( var );
+  return( k < f_keys.size() ? f_pos[ k ] : Inf< Block::Index >() );
+  }
+
+ private:
+ static constexpr std::size_t k_few = 8;
+
+ std::size_t find( const Variable * var ) const {
+  const auto it = std::lower_bound( f_keys.begin() , f_keys.end() , var );
+  return( ( it != f_keys.end() ) && ( *it == var )
+	     ? std::size_t( it - f_keys.begin() )
+	     : f_keys.size() );
+  }
+
+ const LinearFunction * f_lf;
+ bool f_walk;
+ std::vector< const Variable * > f_keys;
+ std::vector< Block::Index > f_pos;
+ };
+
+}  // end( namespace )
 
 /*--------------------------------------------------------------------------*/
 /*----------------- METHODS of PolyhedralFunctionBlock ---------------------*/
@@ -325,8 +378,9 @@ void PolyhedralFunctionBlock::set_lambda( ColVariable * lambda )
   throw( std::logic_error( "PolyhedralFunctionBlock::set_lambda: it "
 			   "requires the dual representation" ) );
  if( ! ( f_rep & k_built_cnst ) )
-  throw( std::logic_error( "PolyhedralFunctionBlock::set_lambda: it has to "
-			   "be called after generate_abstract_constraints()" ) );
+  throw( std::logic_error(
+    "PolyhedralFunctionBlock::set_lambda: it has to "
+    "be called after generate_abstract_constraints()" ) );
  if( ! lambda )
   throw( std::invalid_argument( "PolyhedralFunctionBlock::set_lambda: "
 				"nullptr lambda" ) );
@@ -340,7 +394,7 @@ void PolyhedralFunctionBlock::set_lambda( ColVariable * lambda )
 bool PolyhedralFunctionBlock::set_size_variable( Variable * size_var ,
 						 c_ModParam issueAMod )
 {
- auto lambda = dynamic_cast< ColVariable * >( size_var );
+ auto lambda = memo_cast< ColVariable * >( size_var );
  if( ! lambda )
   return( false );
 
@@ -528,7 +582,7 @@ Block * PolyhedralFunctionBlock::get_R3_Block( Configuration *r3bc ,
 
  PolyhedralFunctionBlock *PFB;
  if( base ) {
-  PFB = dynamic_cast< PolyhedralFunctionBlock * >( base );
+  PFB = memo_cast< PolyhedralFunctionBlock * >( base );
   if( ! PFB )
    throw( std::invalid_argument( "base is not a PolyhedralFunctionBlock" ) );
   }
@@ -554,7 +608,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
  if( mod->concerns_Block() )  // an abstract Modification
   return( false );            // none of my business
 
- auto PFB = dynamic_cast< PolyhedralFunctionBlock * >( R3B );
+ auto PFB = memo_cast< PolyhedralFunctionBlock * >( R3B );
  if( ! PFB )
   throw( std::invalid_argument( "R3B is not a PolyhedralFunctionBlock" ) );
  if( r3bc != nullptr )
@@ -581,7 +635,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
      method changing the "physical representation" of PFB. */
 
   // GroupModification - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const GroupModification * >( mod ) ) {
+  if( auto tmod = memo_cast< const GroupModification * >( mod ) ) {
    auto niPM = make_par( par2mod( iPM ) ,
 			 PFB->open_channel( par2chnl( iPM ) ) );
    bool ok = true;
@@ -594,7 +648,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // PolyhedralFunctionModAddd - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
+  if( auto tmod = memo_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
     return( false );                    // none of my business
 
@@ -619,7 +673,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // PolyhedralFunctionModRngd - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const PolyhedralFunctionModRngd * >( mod ) ) {
+  if( auto tmod = memo_cast< const PolyhedralFunctionModRngd * >( mod ) ) {
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
     return( false );                    // none of my business
 
@@ -685,7 +739,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // PolyhedralFunctionModSbst - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const PolyhedralFunctionModSbst * >( mod ) ) {
+  if( auto tmod = memo_cast< const PolyhedralFunctionModSbst * >( mod ) ) {
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
     return( false );                    // none of my business
 
@@ -748,7 +802,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // C05FunctionModVarsAddd- - - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const C05FunctionModVarsAddd * >( mod ) ) {
+  if( auto tmod = memo_cast< const C05FunctionModVarsAddd * >( mod ) ) {
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
     return( false );                    // none of my business
 
@@ -757,7 +811,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // C05FunctionModVarsRngd- - - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const C05FunctionModVarsRngd * >( mod ) ) {
+  if( auto tmod = memo_cast< const C05FunctionModVarsRngd * >( mod ) ) {
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
     return( false );                    // none of my business
 
@@ -770,7 +824,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // C05FunctionModVarsSbst- - - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const C05FunctionModVarsSbst * >( mod ) ) {
+  if( auto tmod = memo_cast< const C05FunctionModVarsSbst * >( mod ) ) {
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
     return( false );                    // none of my business
 
@@ -779,7 +833,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // PolyhedralFunctionMod - - - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const PolyhedralFunctionMod * >( mod ) ) {
+  if( auto tmod = memo_cast< const PolyhedralFunctionMod * >( mod ) ) {
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
     return( false );                    // none of my business
 
@@ -792,7 +846,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    }
 
   // FunctionMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-  if( auto tmod = dynamic_cast< const FunctionMod * >( mod ) ) {
+  if( auto tmod = memo_cast< const FunctionMod * >( mod ) ) {
    // "nuclear Modification for Function": everything changed
 
    if( tmod->function() != & PF() )  // not my PolyhedralFunction
@@ -830,7 +884,7 @@ bool PolyhedralFunctionBlock::map_back_Modification(
     back a Modification to this from R3B is the same as mapping forward a
     Modification from R3B to this. */
 
- auto PFB = dynamic_cast< PolyhedralFunctionBlock * >( R3B );
+ auto PFB = memo_cast< PolyhedralFunctionBlock * >( R3B );
  if( ! PFB )
   throw( std::invalid_argument( "R3B is not a PolyhedralFunctionBlock" ) );
 
@@ -961,7 +1015,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   * "abstract" one, i.e., performing the corresponding changes on the LP. */
 
  // C05FunctionModVarsAddd- - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod =  dynamic_cast< const C05FunctionModVarsAddd * >( mod ) ) {
+ if( auto tmod =  memo_cast< const C05FunctionModVarsAddd * >( mod ) ) {
   c_Index frst = tmod->first();
   c_Index nav = PF().get_num_active_var();
 
@@ -987,7 +1041,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   }
 
  // C05FunctionModVarsRngd- - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const C05FunctionModVarsRngd * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionModVarsRngd * >( mod ) ) {
   // this is "remove Variables, ranged"
   auto rng = tmod->range();
   rng.first++;   // variables names in the constraints are +1 w.r.t. those
@@ -1004,7 +1058,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   }
 
  // C05FunctionModVarsSbst- - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const C05FunctionModVarsSbst * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionModVarsSbst * >( mod ) ) {
   // this is "remove Variables, subset"
   Subset sbst( tmod->subset() );
   for( auto & si : sbst )  // variables names in the constraints are +1
@@ -1022,7 +1076,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   }
 
  // PolyhedralFunctionModRngd - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const PolyhedralFunctionModRngd * >( mod ) ) {
+ if( auto tmod = memo_cast< const PolyhedralFunctionModRngd * >( mod ) ) {
   // this is "modify/delete a range of rows"
   Index strt = tmod->range().first;
   Index stop = tmod->range().second;
@@ -1098,7 +1152,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   }
 
  // PolyhedralFunctionModSbst - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const PolyhedralFunctionModSbst * >( mod ) ) {
+ if( auto tmod = memo_cast< const PolyhedralFunctionModSbst * >( mod ) ) {
   // this is "modify/delete a subset of rows"
   // open a new GroupModification, not concerning PolyhedralFunctionBlock
   // unless it's deleting or only one row and *not* also its constant
@@ -1165,7 +1219,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   }
 
  // PolyhedralFunctionModAddd - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
+ if( auto tmod = memo_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
   // this is "add new rows"
   Index nr = PF().get_A().size();
   AppendRowScaling( nr - tmod->addedrows() );
@@ -1180,7 +1234,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   }
 
  // C05FunctionMod- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const C05FunctionMod * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionMod * >( mod ) ) {
   // this is a change of the "verse" of the PolyhedralFunction
   if( tmod->type() != C05FunctionMod::NothingChanged )
    throw( std::logic_error( "wrong C05FunctionMod in PolyhedralFunction" ) );
@@ -1230,7 +1284,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
  // if all else fails, this must be a "simple" FunctionMod, whose
  // meaning is "everything is changed", hence change everything
 
- const auto fmod = dynamic_cast< const FunctionMod * >( mod );
+ const auto fmod = memo_cast< const FunctionMod * >( mod );
  if( ! fmod )
   throw( std::logic_error(
        "PolyhedralFunctionBlock::guts_of_add_Modification_PF: "
@@ -1271,7 +1325,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
 
  // BlockModAdd< FRowConstraint > - - - - - - - - - - - - - - - - - - - - - -
  // adding a dynamic constraint
- if( auto tmod = dynamic_cast< const BlockModAdd< FRowConstraint > * >( mod )
+ if( auto tmod = memo_cast< const BlockModAdd< FRowConstraint > * >( mod )
      ) {
   if( & tmod->whc() != & f_const )   // if it's not about f_const
    return( false );                  // none of my business
@@ -1291,7 +1345,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
   Index i = 0;
   for( auto ci : arr ) {
    // now the though part: recover the linearization
-   auto lf = dynamic_cast< LinearFunction * >( ci->get_function() );
+   auto lf = memo_cast< LinearFunction * >( ci->get_function() );
    if( ! lf )
     throw( std::logic_error( "FRowConstraint with no LinearFunction" ) );
 
@@ -1361,8 +1415,8 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
 
  // BlockModRmvRngd< FRowConstraint > - - - - - - - - - - - - - - - - - - - -
  // removing a range of dynamic Constraint = rows of PolyhedralFunction
- if( auto tmod = dynamic_cast< const BlockModRmvRngd< FRowConstraint > *
-                               >( mod ) ) {
+ if( auto tmod = memo_cast< const BlockModRmvRngd< FRowConstraint > * >(
+                                                                  mod ) ) {
   if( & tmod->whc() != & f_const )   // if it's not about f_const
    return( false );                  // none of my business
 
@@ -1375,7 +1429,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
  // BlockModRmvSbst< FRowConstraint > - - - - - - - - - - - - - - - - - - - -
  // removing a subset of dynamic Constraint = rows of PolyhedralFunction
  if( const auto tmod =
-     dynamic_cast< BlockModRmvSbst< FRowConstraint > * const >( mod ) ) {
+     memo_cast< BlockModRmvSbst< FRowConstraint > * const >( mod ) ) {
   if( & tmod->whc() != & f_const )   // if it's not about f_const
    return( false );                  // none of my business
 
@@ -1387,12 +1441,12 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
   }
 
  // ObjectiveMod- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( dynamic_cast< const ObjectiveMod * >( mod ) )
+ if( memo_cast< const ObjectiveMod * >( mod ) )
   throw( std::logic_error(
 		   "ObjectiveMod not allowed in PolyhedralFunctionBlock" ) );
 
  // RowConstraintMod- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( const auto tmod = dynamic_cast< RowConstraintMod * const >( mod ) ) {
+ if( const auto tmod = memo_cast< RowConstraintMod * const >( mod ) ) {
   if( & f_scale_cns == tmod->constraint() )
    throw( std::logic_error(
              "PolyhedralFunctionBlock::guts_of_add_Modification_LR: cannot "
@@ -1442,7 +1496,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
   }
 
  // VariableMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const VariableMod * >( mod ) ) {
+ if( auto tmod = memo_cast< const VariableMod * >( mod ) ) {
   if( ( tmod->variable() == & f_v ) ||
       ( tmod->variable() == & f_scaled_v ) )
    throw( std::logic_error(
@@ -1451,7 +1505,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
   }
 
  // C05FunctionModLinRngd - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const C05FunctionModLinRngd * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionModLinRngd * >( mod ) ) {
   Index i = 0;
   auto ci = f_const.begin();
   for( ; ci != f_const.end() ; ++ci , ++i )
@@ -1505,7 +1559,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
   }
 
  // C05FunctionModLinSbst - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( auto tmod = dynamic_cast< const C05FunctionModLinSbst * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionModLinSbst * >( mod ) ) {
   Index i = 0;
   auto ci = f_const.begin();
   for( ; ci != f_const.end() ; ++ci , ++i )
@@ -1552,7 +1606,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
 
  // FunctionModVars - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // any addition/removal of Variables in the linearized representation is bad
- if( auto tmod = dynamic_cast< const FunctionModVars * >( mod ) ) {
+ if( auto tmod = memo_cast< const FunctionModVars * >( mod ) ) {
   auto ci = f_const.begin();
   for( ; ci != f_const.end() ; ++ci )
    if( ci->get_function() == tmod->function() )
@@ -1567,7 +1621,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
 
  // C05FunctionMod- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // that's changing the constant, not good either
- if( auto tmod = dynamic_cast< const C05FunctionMod * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionMod * >( mod ) ) {
   auto ci = f_const.begin();
   for( ; ci != f_const.end() ; ++ci )
    if( ci->get_function() == tmod->function() )
@@ -1652,7 +1706,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
  // create those rows first; here we only append the existing theta
  // coefficients carried by each new column. No theta, objective or
  // normalization term is added, since those objects correspond to rows of A.
- if( auto tmod = dynamic_cast< const C05FunctionModVarsAddd * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionModVarsAddd * >( mod ) ) {
   const Index first = tmod->first();
   const Index nadd = tmod->vars().size();
   if( nadd == 0 || ! f_coupling )
@@ -1687,7 +1741,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
   Index nmods = 0;
   auto coupling = std::next( f_coupling->begin() , first );
   for( Index h = 0 ; h < nadd ; ++h , ++coupling ) {
-   auto * lf = dynamic_cast< LinearFunction * >( coupling->get_function() );
+   auto * lf = memo_cast< LinearFunction * >( coupling->get_function() );
    if( ! lf || lf->get_num_active_var() == 0 ||
        lf->get_active_var( 0 ) != tmod->vars()[ h ] )
     throw( std::logic_error(
@@ -1730,8 +1784,8 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
  // theta column. The owner must remove those rows before changing PF(); the
  // surviving rows already retain their theta coefficients. Thus neither
  // f_theta nor the objective and normalization functions change here.
- if( dynamic_cast< const C05FunctionModVarsRngd * >( mod ) ||
-     dynamic_cast< const C05FunctionModVarsSbst * >( mod ) ) {
+ if( memo_cast< const C05FunctionModVarsRngd * >( mod ) ||
+     memo_cast< const C05FunctionModVarsSbst * >( mod ) ) {
   const Index nv = PF().get_num_active_var();
   if( f_coupling && f_coupling->size() != nv )
    throw( std::logic_error(
@@ -1756,8 +1810,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
  // falling through to the rebuild path.
 
  // ModifyCnst is cheap: only b_i changes -> only obj coefficients
- const auto rng_mod = dynamic_cast< const PolyhedralFunctionModRngd * >( mod );
- const auto sbst_mod = dynamic_cast< const PolyhedralFunctionModSbst * >( mod );
+ const auto rng_mod = memo_cast< const PolyhedralFunctionModRngd * >( mod );
+ const auto sbst_mod =
+   memo_cast< const PolyhedralFunctionModSbst * >( mod );
 
  // bound change is encoded as PolyhedralFunctionModRngd with empty range
  if( rng_mod && rng_mod->range().first == rng_mod->range().second ) {
@@ -1817,9 +1872,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
 
  // C05FunctionMod (NothingChanged): convex/concave flip; just flip the
  // sense of the dual objective (dual sense = opposite of primal)
- if( auto tmod = dynamic_cast< const C05FunctionMod * >( mod ) ) {
+ if( auto tmod = memo_cast< const C05FunctionMod * >( mod ) ) {
   if( ! rng_mod && ! sbst_mod &&
-      ! dynamic_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
+      ! memo_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
    if( tmod->type() != C05FunctionMod::NothingChanged )
     throw( std::logic_error(
                        "wrong C05FunctionMod in PolyhedralFunction" ) );
@@ -1842,7 +1897,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
  // constraint_function_modification / constraint_fvars_modification.
 
  // PolyhedralFunctionModAddd: append `nadd` rows at the end of PF()
- if( auto tmod = dynamic_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
+ if( auto tmod = memo_cast< const PolyhedralFunctionModAddd * >( mod ) ) {
   const Index nadd = tmod->addedrows();
   if( nadd == 0 )
    return( false );
@@ -1978,8 +2033,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     Subset to_rm;
     to_rm.reserve( rem_ptrs.size() );
+    const ActivePos nrm_pos( nrm_lf , rem_ptrs );
     for( auto p : rem_ptrs ) {
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      if( k < nrm_lf->get_num_active_var() )
       to_rm.push_back( k );
      }
@@ -1996,8 +2052,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset to_rm;
      to_rm.reserve( rem_ptrs.size() );
+     const ActivePos cf_pos( cf , rem_ptrs );
      for( auto p : rem_ptrs ) {
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() )
        to_rm.push_back( k );
       }
@@ -2034,6 +2091,13 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
 
    const auto & A = PF().get_A();
 
+   // the theta of the rows [strt, stop)
+   std::vector< ColVariable * > mod_ptrs;
+   mod_ptrs.reserve( stop - strt );
+   for( auto thit = std::next( f_theta.begin() , strt ) ;
+	mod_ptrs.size() < stop - strt ; ++thit )
+    mod_ptrs.push_back( &*thit );
+
    // 1) obj_lf: update b for rows [strt, stop) at positions [strt+1, stop+1)
    {
     LinearFunction::Vec_FunctionValue nb( stop - strt );
@@ -2049,10 +2113,11 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     LinearFunction::v_coeff_pair to_add;
     Subset to_rm;
+    const ActivePos nrm_pos( nrm_lf , mod_ptrs );
     auto thit = std::next( f_theta.begin() , strt );
     for( Index i = strt ; i < stop ; ++i , ++thit ) {
      ColVariable * p = & *thit;
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      const bool in_nrm = ( k < nrm_lf->get_num_active_var() );
      const bool should_in = ! PF().is_row_vertical( i );
      if( in_nrm && ! should_in )
@@ -2075,10 +2140,12 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset nms;
      LinearFunction::Vec_FunctionValue ncoef;
+     // the Variable added in the loop are not looked up again
+     const ActivePos cf_pos( cf , mod_ptrs );
      auto thit = std::next( f_theta.begin() , strt );
      for( Index i = strt ; i < stop ; ++i , ++thit ) {
       ColVariable * p = & *thit;
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() ) {
        nms.push_back( k );
        ncoef.push_back( ScaledRowFactor( i ) * A[ i ][ j ] );
@@ -2147,8 +2214,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     Subset to_rm;
     to_rm.reserve( sub_ptrs.size() );
+    const ActivePos nrm_pos( nrm_lf , sub_ptrs );
     for( auto p : sub_ptrs ) {
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      if( k < nrm_lf->get_num_active_var() )
       to_rm.push_back( k );
      }
@@ -2164,8 +2232,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset to_rm;
      to_rm.reserve( sub_ptrs.size() );
+     const ActivePos cf_pos( cf , sub_ptrs );
      for( auto p : sub_ptrs ) {
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() )
        to_rm.push_back( k );
       }
@@ -2202,9 +2271,10 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     LinearFunction::v_coeff_pair to_add;
     Subset to_rm;
+    const ActivePos nrm_pos( nrm_lf , sub_ptrs );
     for( Index i = 0 ; i < rows.size() ; ++i ) {
      ColVariable * p = sub_ptrs[ i ];
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      const bool in_nrm = ( k < nrm_lf->get_num_active_var() );
      const bool should_in = ! PF().is_row_vertical( rows[ i ] );
      if( in_nrm && ! should_in )
@@ -2227,9 +2297,11 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset nms;
      LinearFunction::Vec_FunctionValue ncoef;
+     // the Variable added in the loop are not looked up again
+     const ActivePos cf_pos( cf , sub_ptrs );
      for( Index i = 0 ; i < rows.size() ; ++i ) {
       ColVariable * p = sub_ptrs[ i ];
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() ) {
        nms.push_back( k );
        ncoef.push_back( ScaledRowFactor( rows[ i ] ) *
@@ -2260,7 +2332,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
  // this point means the modification is the bare FunctionMod variant
  // with no incremental info.
 
- const auto fmod = dynamic_cast< const FunctionMod * >( mod );
+ const auto fmod = memo_cast< const FunctionMod * >( mod );
  if( ! fmod )
   throw( std::logic_error(
        "PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual: "
@@ -2311,7 +2383,7 @@ void PolyhedralFunctionBlock::guts_of_add_Modification_LR_dual( c_p_Mod mod ,
  // f_theta.
 
  // BlockModAdd / Rmv on f_theta -> internal
- if( auto tmod = dynamic_cast< const BlockModAdd< ColVariable > * >( mod ) ) {
+ if( auto tmod = memo_cast< const BlockModAdd< ColVariable > * >( mod ) ) {
   if( & tmod->whc() == & f_theta )
    return;
   }
@@ -2321,18 +2393,18 @@ void PolyhedralFunctionBlock::guts_of_add_Modification_LR_dual( c_p_Mod mod ,
  // the higher-level coordination appends the rows before PF() emits the
  // C05FunctionModVarsAddd that fills them with the theta coefficients.
  if( auto tmod =
-       dynamic_cast< const BlockModAdd< FRowConstraint > * >( mod ) ) {
+       memo_cast< const BlockModAdd< FRowConstraint > * >( mod ) ) {
   if( f_coupling && ( & tmod->whc() == f_coupling ) )
    return;
   }
 
- if( dynamic_cast< const BlockModRmvRngd< ColVariable > * >( mod ) )
+ if( memo_cast< const BlockModRmvRngd< ColVariable > * >( mod ) )
   return;
- if( dynamic_cast< const BlockModRmvSbst< ColVariable > * >( mod ) )
+ if( memo_cast< const BlockModRmvSbst< ColVariable > * >( mod ) )
   return;
 
  // VariableMod on f_gamma (fix/unfix) -> internal
- if( auto tmod = dynamic_cast< const VariableMod * >( mod ) ) {
+ if( auto tmod = memo_cast< const VariableMod * >( mod ) ) {
   if( tmod->variable() == & f_gamma )
    return;
   // any other VariableMod is not our business
@@ -2354,13 +2426,13 @@ void PolyhedralFunctionBlock::guts_of_add_Modification_LR_dual( c_p_Mod mod ,
   return( false );
   };
 
- if( auto tmod = dynamic_cast< const FunctionMod * >( mod ) )
+ if( auto tmod = memo_cast< const FunctionMod * >( mod ) )
   if( matches_internal_LF( tmod->function() ) )
    return;
 
  // RowConstraintMod on f_normcns (e.g. set_lhs/set_rhs from set_lambda)
  // or on any f_coupling constraint -> internal
- if( auto tmod = dynamic_cast< const RowConstraintMod * >( mod ) ) {
+ if( auto tmod = memo_cast< const RowConstraintMod * >( mod ) ) {
   if( tmod->constraint() == & f_normcns )
    return;
   if( f_coupling )
@@ -2372,7 +2444,7 @@ void PolyhedralFunctionBlock::guts_of_add_Modification_LR_dual( c_p_Mod mod ,
   }
 
  // ObjectiveMod (e.g. set_sense from convex/concave flip) -> internal
- if( dynamic_cast< const ObjectiveMod * >( mod ) )
+ if( memo_cast< const ObjectiveMod * >( mod ) )
   return;
 
  // anything else from somewhere in the dual abstract representation:

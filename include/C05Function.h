@@ -7,15 +7,15 @@
  * the linearizations need not be a continuous function, which means that
  * the Function may be non-smooth.
  *
- * \author Antonio Frangioni \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \author Antonio Frangioni \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -413,7 +413,7 @@ class C05Function : public Function {
   intGPMaxSz,  ///< maximum size of the "global pool"
                /**< The algorithmic parameter for setting the size of the 
                 * "global pool", that is, the maximum number of
-   * linearizations that should be stored in the local pool. The default is 0,
+   * linearizations that should be stored in the global pool. The default is 0,
    * which corresponds to the fact that the Function cannot store any
    * linearization (for it is, say, smooth and therefore there is no need to).
    */
@@ -2398,7 +2398,8 @@ class C05FunctionModVarsRngd : public FunctionModVarsRngd
   : FunctionModVarsRngd( f , std::move( vars ) , range , shift , cB ) ,
     v_linear_delta( std::move( delta ) ) , f_has_linear_delta( true ) {
   if( v_linear_delta.size() != v_vars.size() )
-   throw( std::invalid_argument( "vars and linear delta sizes do not match" ) );
+   throw( std::invalid_argument(
+     "vars and linear delta sizes do not match" ) );
   }
 
 /*------------------------------ DESTRUCTOR --------------------------------*/
@@ -2600,7 +2601,8 @@ class C05FunctionModVarsSbst : public FunctionModVarsSbst
        Subset && subset , bool ordered , Vec_FunctionValue && delta ,
        FunctionValue shift , bool cB ) {
   if( vars.size() != delta.size() )
-   throw( std::invalid_argument( "vars and linear delta sizes do not match" ) );
+   throw( std::invalid_argument(
+     "vars and linear delta sizes do not match" ) );
   if( ( ! subset.empty() ) && ( vars.size() != subset.size() ) )
    throw( std::invalid_argument( "vars and subset sizes do not match" ) );
   if( ( ! ordered ) && ( ! subset.empty() ) && ( vars.size() > 1 ) ) {

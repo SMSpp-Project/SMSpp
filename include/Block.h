@@ -84,11 +84,11 @@
  * specific for each Block and R3 Block of its, and the base class provides
  * no general mechanism for it (besides the interface).
  *
- * \author Antonio Frangioni \n
+ * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Rafael Durbano Lobato \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -96,7 +96,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -206,11 +206,11 @@ typedef Vec_Block::iterator Vec_Block_it;
  * dimensions. For dynamic Variable/Constraint, only the last dimension can
  * by varying. A group is a typed view over the container the :Block holds
  * [see BaseGroup], which is what lets a vector of Variable with an arbitrary
- * number of indices be handled; boost::multi_array implements them. Tools are provided so that both (multi-dimensional
- * vectors of lists of) *any possible derived class* from
- * Variable/Constraint, as well as (multi-dimensional vectors of lists of)
- * *pointers* to *any possible derived class* from Variable/Constraint, can
- * be handled.
+ * number of indices be handled; boost::multi_array implements them. Tools are
+ * provided so that both (multi-dimensional vectors of lists of) *any possible
+ * derived class* from Variable/Constraint, as well as (multi-dimensional
+ * vectors of lists of) *pointers* to *any possible derived class* from
+ * Variable/Constraint, can be handled.
  *
  * Block is a *base* class for representing the general concept of "a part of
  * a mathematical model with a well-understood identity"; in other words, it
@@ -590,8 +590,7 @@ class Block : public Observer {
  *   left-closed, right-open range { i : start <= i < stop };
  *
  * - Subset, an arbitrary subset of indices (currently a simple
- *   std::vector< Index >, although this may change) together with a
- *   [const] iterator [c_]Subset_it in it;
+ *   std::vector< Index >, although this may change);
  *
  * - MF_dbl_sp, a std::span< const double >;
  *
@@ -992,7 +991,7 @@ class Block : public Observer {
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyBlock< int > one could
-  * pass "MyBlock< int >" or "MyBlock< int >" (even " M y B l o c k < int > "
+  * pass "MyBlock<int>" or "MyBlock< int >" (even " M y B l o c k < int > "
   * would work).
   *
   * @param classname The name of the :Block class that must be constructed.
@@ -1004,11 +1003,32 @@ class Block : public Observer {
                            Block * father = nullptr ) {
   const std::string classname_( SMSpp_classname_normalise(
 						std::string( classname ) ) );
-  const auto it = Block::f_factory().find( classname_ );
-  if( it == Block::f_factory().end() )
+  auto f = find_in_factory( classname_ );
+  // not linked: the plugin that registers it, if any [see SMSFactory.h],
+  // which another thread may have just loaded
+  if( ! f ) {
+   SMSpp_load_plugin( classname_ );
+   f = find_in_factory( classname_ );
+   }
+  if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Block factory" ) );
-  return( ( it->second )( father ) );
+  return( f( father ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the names of the :Block in the factory, in alphabetical order
+ /** The names of the :Block classes that the factory holds now, i.e., of
+  * those linked into the program and of those of the plugins loaded so far
+  * [see SMSpp_load_plugin()]. */
+
+ static std::vector< std::string > get_factory_names( void ) {
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+  std::vector< std::string > names;
+  names.reserve( Block::f_factory().size() );
+  for( const auto & el : Block::f_factory() )
+   names.push_back( el.first );
+  return( names );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1169,14 +1189,14 @@ class Block : public Observer {
   *
   * The :Block extracted from the file is specified by the parameter idx: for
   * an eProbFile it is extracted out of the netCDF::NcGroup "Block" inside
-  * the netCDF::NcGroup "Prob_< idx >", while for an eBlockFile it is extracted
-  * out of the netCDF::NcGroup "Block_< idx >".
+  * the netCDF::NcGroup "Prob_<idx>", while for an eBlockFile it is extracted
+  * out of the netCDF::NcGroup "Block_<idx>".
   *
   * Once the appropriate group is selected, the :Block is loaded from it with
   * a call to new_Block( netCDF::NcGroup & ); see the corresponding comments
   * for the format options. Anything going wrong with the entire operation
   * (the file is not there, the "SMS++_file_type" attribute is not there,
-  * there is no required "Prob_< idx >" or "Block_< idx >" child group, there
+  * there is no required "Prob_<idx>" or "Block_<idx>" child group, there
   * is any fatal error during the process, ...) results in nullptr being
   * returned.
   *
@@ -1429,11 +1449,11 @@ class Block : public Observer {
   * Block1::deserialize() it would return Block2::classname(), and therefore
   * the check would pass.
   *
-  * So, what the method currently does is just to handle the optional "name"
-  * and "ObjectiveWeight" attributes. It does *not* handle the sub-Block,
-  * because there can hardly be any reasonably general way in which they can
-  * be structured (there can be different groups of sub-Block with different
-  * properties).
+  * So, what the method currently does is just to handle the optional
+  * "name", "ObjectiveWeight" and "VariableWeight" attributes. It does *not*
+  * handle the sub-Block, because there can hardly be any reasonably general
+  * way in which they can be structured (there can be different groups of
+  * sub-Block with different properties).
   * By not even trying, we can leave in this method only things that are
   * sensible for each and every :Block. Because of this
   *
@@ -2218,7 +2238,8 @@ class Block : public Observer {
 
  virtual void read_unlock( void ) {
   if( ( f_owner != ReadOnlyLock() ) && ( f_owner != v_ownersLock() ) )
-   throw( std::logic_error( "trying to read-unlock a non-read-locked Block" ) );
+   throw( std::logic_error(
+     "trying to read-unlock a non-read-locked Block" ) );
 
   // read-unlock all the sub-Block
   for( auto sb = v_Block.end() ; sb != v_Block.begin() ; )
@@ -2769,9 +2790,9 @@ class Block : public Observer {
   * object for each of these.
   *
   * Note that not all "groups" (families) of "abstract" dynamic Constraint may
-  * have been constructed [see generate_abstract_constraints()]. This does *not*
-  * mean that those that have not been constructed may not be generated: if
-  * this is done, only the "physical representation" of these is generated,
+  * have been constructed [see generate_abstract_constraints()]. This does
+  * *not* mean that those that have not been constructed may not be generated:
+  * if this is done, only the "physical representation" of these is generated,
   * and the "abstract" one is not.
   *
   * Note that the dycc parameter is meant as an *override* of the default
@@ -3308,9 +3329,9 @@ class Block : public Observer {
  /// the groups of static Constraint of the Block
  /** One group for each group of static Constraint the :Block has registered,
   * in the order they were registered. A group is nullptr when that group
-  * has not been constructed yet [see generate_abstract_constraints()]; otherwise it
-  * says the type of its elements, its shape and its name, and gives
-  * access to the elements without knowing the type of the container that
+  * has not been constructed yet [see generate_abstract_constraints()];
+  * otherwise it says the type of its elements, its shape and its name, and
+  * gives access to the elements without knowing the type of the container that
   * holds them [see BaseGroup].
   *
   * Note that this is the "abstract representation" of the Block, which is
@@ -3397,7 +3418,8 @@ class Block : public Observer {
  template< class Const >
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   std::vector< Const > * > get_static_constraint_v( Index i ) const {
-  return( group_container< std::vector< Const > >( v_s_Constraint_groups , i ) );
+  return( group_container< std::vector< Const > >( v_s_Constraint_groups ,
+						   i ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3411,7 +3433,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   std::vector< Const > * >
  get_static_constraint_v( const std::string & name ) const {
-  return( group_container< std::vector< Const > >( v_s_Constraint_groups , name ) );
+  return( group_container< std::vector< Const > >( v_s_Constraint_groups ,
+						   name ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3424,7 +3447,8 @@ class Block : public Observer {
  template< class Const , unsigned short K >
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   boost::multi_array< Const , K > * > get_static_constraint( Index i ) const {
-  return( group_container< boost::multi_array< Const , K > >( v_s_Constraint_groups , i ) );
+  return( group_container< boost::multi_array< Const , K > >(
+                                                 v_s_Constraint_groups , i ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3438,15 +3462,16 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   boost::multi_array< Const , K > * >
  get_static_constraint( const std::string & name ) const {
-  return( group_container< boost::multi_array< Const , K > >( v_s_Constraint_groups , name ) );
+  return( group_container< boost::multi_array< Const , K > >(
+                                              v_s_Constraint_groups , name ) );
   }
 
 /*--------------------------------------------------------------------------*/
  /// the groups of static Variable of the Block
  /** One group for each group of static Variable the :Block has registered,
   * in the order they were registered. A group is nullptr when that group
-  * has not been constructed yet [see generate_abstract_variables()]; otherwise it
-  * says the type of its elements, its shape and its name, and gives
+  * has not been constructed yet [see generate_abstract_variables()]; otherwise
+  * it says the type of its elements, its shape and its name, and gives
   * access to the elements without knowing the type of the container that
   * holds them [see BaseGroup].
   *
@@ -3550,7 +3575,8 @@ class Block : public Observer {
  template< class Var >
  std::enable_if_t< std::is_base_of_v< Variable , Var > , std::vector< Var > * >
  get_static_variable_v( const std::string & name ) const {
-  return( group_container< std::vector< Var > >( v_s_Variable_groups , name ) );
+  return( group_container< std::vector< Var > >( v_s_Variable_groups ,
+						 name ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3564,7 +3590,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Variable , Var > ,
   boost::multi_array< Var , K > * >
  get_static_variable( Index i ) const {
-  return( group_container< boost::multi_array< Var, K > >( v_s_Variable_groups , i ) );
+  return( group_container< boost::multi_array< Var, K > >(
+                                                   v_s_Variable_groups , i ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3578,16 +3605,17 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Variable, Var > ,
   boost::multi_array< Var , K > * >
  get_static_variable( const std::string & name ) const {
-  return( group_container< boost::multi_array< Var, K > >( v_s_Variable_groups , name ) );
+  return( group_container< boost::multi_array< Var, K > >(
+                                                v_s_Variable_groups , name ) );
   }
 
 /*--------------------------------------------------------------------------*/
  /// the groups of dynamic Constraint of the Block
  /** One group for each group of dynamic Constraint the :Block has registered,
   * in the order they were registered. A group is nullptr when that group
-  * has not been constructed yet [see generate_abstract_constraints()]; otherwise it
-  * says the type of its elements, its shape and its name, and gives
-  * access to the elements without knowing the type of the container that
+  * has not been constructed yet [see generate_abstract_constraints()];
+  * otherwise it says the type of its elements, its shape and its name, and
+  * gives access to the elements without knowing the type of the container that
   * holds them [see BaseGroup].
   *
   * Note that this is the "abstract representation" of the Block, which is
@@ -3691,7 +3719,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   std::list< Const > * >
  get_dynamic_constraint( const std::string & name ) const {
-  return( group_container< std::list< Const > >( v_d_Constraint_groups , name ) );
+  return( group_container< std::list< Const > >( v_d_Constraint_groups ,
+						 name ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3705,7 +3734,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   std::vector< std::list< Const > > * >
  get_dynamic_constraint_v( Index i ) const {
-  return( group_container< std::vector< std::list< Const > > >( v_d_Constraint_groups , i ) );
+  return( group_container< std::vector< std::list< Const > > >(
+                                                 v_d_Constraint_groups , i ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3719,7 +3749,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   std::vector< std::list< Const > > * >
  get_dynamic_constraint_v( const std::string & name ) const {
-  return( group_container< std::vector< std::list< Const > > >( v_d_Constraint_groups , name ) );
+  return( group_container< std::vector< std::list< Const > > >(
+                                              v_d_Constraint_groups , name ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3733,7 +3764,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   boost::multi_array< std::list< Const > , K > * >
  get_dynamic_constraint( Index i ) const {
-  return( group_container< boost::multi_array< std::list< Const > , K > >( v_d_Constraint_groups , i ) );
+  return( group_container< boost::multi_array< std::list< Const > , K > >(
+                                                 v_d_Constraint_groups , i ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3748,15 +3780,16 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Constraint , Const > ,
   boost::multi_array< std::list< Const > , K > * >
  get_dynamic_constraint( const std::string & name ) const {
-  return( group_container< boost::multi_array< std::list< Const > , K > >( v_d_Constraint_groups , name ) );
+  return( group_container< boost::multi_array< std::list< Const > , K > >(
+                                              v_d_Constraint_groups , name ) );
   }
 
 /*--------------------------------------------------------------------------*/
  /// the groups of dynamic Variable of the Block
  /** One group for each group of dynamic Variable the :Block has registered,
   * in the order they were registered. A group is nullptr when that group
-  * has not been constructed yet [see generate_abstract_variables()]; otherwise it
-  * says the type of its elements, its shape and its name, and gives
+  * has not been constructed yet [see generate_abstract_variables()]; otherwise
+  * it says the type of its elements, its shape and its name, and gives
   * access to the elements without knowing the type of the container that
   * holds them [see BaseGroup].
   *
@@ -3904,7 +3937,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Variable , Var > ,
   std::vector< std::list< Var > > * >
  get_dynamic_variable_v( Index i ) const {
-  return( group_container< std::vector< std::list< Var > > >( v_d_Variable_groups , i ) );
+  return( group_container< std::vector< std::list< Var > > >(
+                                                   v_d_Variable_groups , i ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3918,7 +3952,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Variable , Var > ,
   std::vector< std::list< Var > > * >
  get_dynamic_variable_v( const std::string & name ) const {
-  return( group_container< std::vector< std::list< Var > > >( v_d_Variable_groups , name ) );
+  return( group_container< std::vector< std::list< Var > > >(
+                                                v_d_Variable_groups , name ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3932,7 +3967,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Variable , Var > ,
   boost::multi_array< std::list< Var > , K > * >
  get_dynamic_variable( Index i ) const {
-  return( group_container< boost::multi_array< std::list< Var > , K > >( v_d_Variable_groups , i ) );
+  return( group_container< boost::multi_array< std::list< Var > , K > >(
+                                                   v_d_Variable_groups , i ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3947,7 +3983,8 @@ class Block : public Observer {
  std::enable_if_t< std::is_base_of_v< Variable , Var > ,
   boost::multi_array< std::list< Var > , K > * >
  get_dynamic_variable( const std::string & name ) const {
-  return( group_container< boost::multi_array< std::list< Var > , K > >( v_d_Variable_groups , name ) );
+  return( group_container< boost::multi_array< std::list< Var > , K > >(
+                                                v_d_Variable_groups , name ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -3959,7 +3996,8 @@ class Block : public Observer {
 
  const std::string & get_s_const_name( Index i ) const {
   static const std::string _empty;
-  if( ( i >= v_s_Constraint_groups.size() ) || ( ! v_s_Constraint_groups[ i ] ) )
+  if( ( i >= v_s_Constraint_groups.size() ) ||
+      ( ! v_s_Constraint_groups[ i ] ) )
    return( _empty );
   return( v_s_Constraint_groups[ i ]->get_name() );
   }
@@ -3973,7 +4011,8 @@ class Block : public Observer {
  Index get_s_const_index( const std::string & name ) const {
   Index i = 0;
   for( ; i < v_s_Constraint_groups.size() ; ++i )
-   if( v_s_Constraint_groups[ i ] && ( v_s_Constraint_groups[ i ]->get_name() == name ) )
+   if( v_s_Constraint_groups[ i ] &&
+       ( v_s_Constraint_groups[ i ]->get_name() == name ) )
     break;
   return( i );
   }
@@ -4001,7 +4040,8 @@ class Block : public Observer {
  Index get_s_var_index( const std::string & name ) const {
   Index i = 0;
   for( ; i < v_s_Variable_groups.size() ; ++i )
-   if( v_s_Variable_groups[ i ] && ( v_s_Variable_groups[ i ]->get_name() == name ) )
+   if( v_s_Variable_groups[ i ] &&
+       ( v_s_Variable_groups[ i ]->get_name() == name ) )
     break;
   return( i );
   }
@@ -4015,7 +4055,8 @@ class Block : public Observer {
 
  const std::string & get_d_const_name( Index i ) const {
   static const std::string _empty;
-  if( ( i >= v_d_Constraint_groups.size() ) || ( ! v_d_Constraint_groups[ i ] ) )
+  if( ( i >= v_d_Constraint_groups.size() ) ||
+      ( ! v_d_Constraint_groups[ i ] ) )
    return( _empty );
   return( v_d_Constraint_groups[ i ]->get_name() );
   }
@@ -4029,7 +4070,8 @@ class Block : public Observer {
  Index get_d_const_index( const std::string & name ) const {
   Index i = 0;
   for( ; i < v_d_Constraint_groups.size() ; ++i )
-   if( v_d_Constraint_groups[ i ] && ( v_d_Constraint_groups[ i ]->get_name() == name ) )
+   if( v_d_Constraint_groups[ i ] &&
+       ( v_d_Constraint_groups[ i ]->get_name() == name ) )
     break;
   return( i );
   }
@@ -4057,7 +4099,8 @@ class Block : public Observer {
  Index get_d_var_index( const std::string & name ) const {
   Index i = 0;
   for( ; i < v_d_Variable_groups.size() ; ++i )
-   if( v_d_Variable_groups[ i ] && ( v_d_Variable_groups[ i ]->get_name() == name ) )
+   if( v_d_Variable_groups[ i ] &&
+       ( v_d_Variable_groups[ i ]->get_name() == name ) )
     break;
   return( i );
   }
@@ -4798,7 +4841,7 @@ class Block : public Observer {
   * decision), then is_optimal( false ) and is_optimal( true ), called in this
   * order, should indeed give the same result. See also the comments to
   * is_feasible() for the cases where the check using the "abstract
-  * representation" may give different results that that using the "physical"
+  * representation" may give different results than that using the "physical"
   * one.
   *
   * The parameter optc, which is a pointer to an arbitrarily complex
@@ -4852,10 +4895,10 @@ class Block : public Observer {
   *
   * This is to is_optimal( bool , Configuration * ) exactly what
   * is_sol_feasible( Solution * , Configuration * ) is to is_feasible(
-  * bool , Configuration * ): the values are read out of sol rather than out of the
-  * Variable of the Block, so that the solution a "physical" Solver produces
-  * [see Solver::get_Solution()] can be checked even if the Block has no
-  * "abstract representation". Note that proving optimality typically
+  * bool , Configuration * ): the values are read out of sol rather than out of
+  * the Variable of the Block, so that the solution a "physical" Solver
+  * produces [see Solver::get_Solution()] can be checked even if the Block has
+  * no "abstract representation". Note that proving optimality typically
   * requires a dual solution, hence sol has to carry one; if it does not,
   * the method must not return true.
   *
@@ -4907,12 +4950,12 @@ class Block : public Observer {
   * performed using the "abstract representation" of the Block, otherwise
   * the "physical representation" of the Block should be used. See the
   * comments to is_feasible() for the cases where the check using the
-  * "abstract representation" may give different results that that using
+  * "abstract representation" may give different results than that using
   * the "physical" one. Also, as in is_feasible(), this value has to be taken
   * as a clue rather than as an order, in the sense that if the required
   * representation is not available then the Block should still do its best to
   * return a meaningful return value with the information it does possess,
-  * even if not the intended one
+  * even if not the intended one.
   *
   * Checking the property is likely to entail some numerical computation, say
   * to verify that some matrix-vector scalar product is "zero". This may
@@ -4924,7 +4967,7 @@ class Block : public Observer {
   * used to specify that only "a part" of the check, say considering only a
   * subset of the Constraint, need be performed.
   *
-  * Note that the fsbc parameter is meant as an *override* of the default
+  * Note that the optc parameter is meant as an *override* of the default
   * Configuration for is_optimal() set by means of set_BlockConfig(). That
   * is, if the method is called with optc == nullptr then the corresponding
   * configuration from the BlockConfig() is used. If the BlockConfig is not
@@ -5427,11 +5470,14 @@ class Block : public Observer {
   * Modification it produces, or which Modification need be mapped
   * "immediately".
   *
-  * The method is given a default implementation returning false if \p mod
-  * refers to this; otherwise it seeks \p mod in the list of inner Block
-  * of this, and if it finds it calls map_forward_Modification() of the
-  * inner Block and the corresponding inner Block of R3B (if any, otherwise
-  * false is returned).
+  * The method is given a default implementation that, if \p R3B is a
+  * mirror of this [see AbstractBlock::mirror()], has the mirror apply the
+  * change [see AbstractBlock::mirror_forward_Modification()] issuing the
+  * Modification of the copy as \p issueAMod says. Otherwise, it returns
+  * false if \p mod refers to this, and else it seeks \p mod in the list of
+  * inner Block of this, and if it finds it calls map_forward_Modification()
+  * of the inner Block and the corresponding inner Block of R3B (if any,
+  * otherwise false is returned).
   *
   * If \p *r3bc is a SimpleConfiguration< std::vector< Configuration * >,
   * then the i-th element of the vector is passed as the r3bc parameter
@@ -5484,17 +5530,16 @@ class Block : public Observer {
   * list top-to-bottom and calling map_forward_Modification() on each
   * element in turn. */
 
- virtual void map_forward_Modifications( Block * R3B , Lst_sp_Mod lmod ,
+ virtual void map_forward_Modifications( Block * R3B , Lst_sp_Mod & lmod ,
                                          Configuration * r3bc = nullptr ,
                                          ModParam issuePMod = eNoBlck ,
                                          ModParam issueAMod = eModBlck ) {
-  for( auto mit = lmod.begin() ; mit != lmod.end() ; ) {
-   auto nmit = ++mit;
+  for( auto mit = lmod.begin() ; mit != lmod.end() ; )
    if( map_forward_Modification( R3B , mit->get() , r3bc ,
 				 issuePMod , issueAMod ) )
-    lmod.erase( mit );
-   mit = nmit;
-   }
+    mit = lmod.erase( mit );
+   else
+    ++mit;
   }
 
 /*--------------------------------------------------------------------------*/
@@ -5594,17 +5639,16 @@ class Block : public Observer {
   *
   * See the comments to map_forward_Modifications(). */
 
- virtual void map_back_Modifications( Block * R3B , Lst_sp_Mod lmod ,
+ virtual void map_back_Modifications( Block * R3B , Lst_sp_Mod & lmod ,
                                       Configuration * r3bc = nullptr ,
                                       ModParam issuePMod = eNoBlck ,
                                       ModParam issueAMod = eModBlck ) {
-  for( auto mit = lmod.begin() ; mit != lmod.end() ; ) {
-   auto nmit = ++mit;
+  for( auto mit = lmod.begin() ; mit != lmod.end() ; )
    if( map_back_Modification( R3B , mit->get() , r3bc ,
                               issuePMod , issueAMod ) )
-    lmod.erase( mit );
-   mit = nmit;
-   }
+    mit = lmod.erase( mit );
+   else
+    ++mit;
   }
 
 /** @} ---------------------------------------------------------------------*/
@@ -5661,9 +5705,10 @@ class Block : public Observer {
   * that the Solution object will be "empty" (un-initialized), so that it
   * will have to read() itself from the object before being significant.
   *
-  * The default implementation of the method works for "extremely lazy" Block
-  * that does not ever want to save any solution information, and/or relies to
-  * "general-purpose" Solution objects that only use the abstract
+  * The default implementation of the method returns nullptr, i.e., the
+  * Block provides no Solution object at all; a :Block whose solution
+  * information has to be saved must override it, possibly returning one of
+  * the "general-purpose" Solution objects that only use the abstract
   * representation of the Variable and Constraint to work. */
 
  virtual Solution * get_Solution( Configuration * solc = nullptr ,
@@ -5893,6 +5938,12 @@ class Block : public Observer {
    v_Solver.push_front( newSolver );
   else
    v_Solver.push_back( newSolver );
+
+  // set_Block() may have had sub-Block constructed (say, by generating the
+  // abstract representation), and those know nothing yet
+  if( ! f_at )
+   for( auto el : v_Block )
+    el->anyone_there( true );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6022,28 +6073,25 @@ class Block : public Observer {
  * invoked (for instance, to change its data), even if the type of the
  * :Block is not known at compile time.
  *
- * This of course requires fixing the type of the functions. Actually, the
- * mechanism is flexible in that
- *
- *     IN PRINCIPLE ANY NUMBER OF FUNCTION TYPES IS POSSIBLE
- *
- * Indeed,
+ * This of course requires fixing the type of the functions, and the
+ * mechanism supports exactly 18 of them, one methods factory each:
  *
  *      EACH TIME THE (PRIVATE) FUNCTION methods< F >() IS CALLED WITH A
- *      DIFFERENT FUNCTION TYPE F, WHICH IN TURN HAPPENS IF EITHER
+ *      FUNCTION TYPE F, WHICH IN TURN HAPPENS IF EITHER
  *      register_method( , F * ), OR get_method< F >(), OR
- *      get_method_name< F >() ARE CALLED, THE CORRESPONDING METHODS
- *      FACTORY FOR F IS SELECTED.
+ *      get_method_name< F >() ARE CALLED, THE METHODS FACTORY FOR F IS
+ *      SELECTED.
  *
- * For the standard function signatures supported by Block (such as the
- * predefined MS_S and MS_sp_D_S families), methods< F >() returns a
- * reference to a unique, centralized factory owned by the core Block
- * implementation.
- * This avoids having separate copies of the same methods factory in
- * different translation units or shared libraries.
- *
- * Additional signatures can still be supported by extending the internal
- * dispatching machinery used by methods< F >().
+ * The 18 function types are those of the predefined families: the 10
+ * setters MS_S, MS_sp_D_S, MS_sp_dbl2_S, MS_dbl and MS_dbl2, and the 8
+ * getters MS_qry_D_S, MS_qry_dbl2_S, MS_qry_dbl and MS_qry_dbl2 (with S in
+ * { rngd , sbst } and D in { dbl , int }). For each of them methods< F >()
+ * returns a reference to a unique, centralized factory owned by the core
+ * Block implementation, which avoids having separate copies of the same
+ * methods factory in different translation units or shared libraries. Any
+ * other F is a compile error [see methods_factory_accessor]; one more
+ * function type requires one more specialization of
+ * methods_factory_accessor and one more factory in the core Block.
  *
  * However, the issue is that
  *
@@ -6101,8 +6149,7 @@ class Block : public Observer {
  *   left-closed, right-open range { i : start <= i < stop };
  *
  * - Subset, an arbitrary subset of indices (currently a simple
- *   std::vector< Index >, although this may change) together with a
- *   [const] iterator [c_]Subset_it in it;
+ *   std::vector< Index >, although this may change);
  *
  * - MF_dbl_sp and MF_int_sp, spans of the double and int data received by
  *   a setter, and MF_dbl_msp and MF_int_msp, the mutable spans a getter
@@ -6386,8 +6433,13 @@ class Block : public Observer {
   * factory specified by the template function type F, and associates it with
   * the given \p name. If the methods factory already has a function
   * associated with the given \p name, the currently present function is
-  * replaced by the new one. Note that it is in principle possible to make a
-  * factory for actual member functions of a :Block (say, F being like
+  * replaced by the new one and deleted, so that any pointer to it obtained
+  * before by get_method() is no longer valid. Each function is associated
+  * with one name only: if \p function is already in the methods factory,
+  * under \p name or under another one, the call does nothing.
+  *
+  * Note that it is in principle possible to make a factory for actual
+  * member functions of a :Block (say, F being like
   * "void ( NetworkBlock::* ) ( ... )"). This entails knowing a-priori that
   * the Block that will be used is a :Block (say, a NetworkBlock) or some of
   * its further derived classes. Such an occurrence is less likely to be
@@ -6411,16 +6463,18 @@ class Block : public Observer {
  template< class F >
  static void register_method( std::string && name, F * function ) {
   if( name.empty() )
-   throw( std::invalid_argument( "register_method: name is empty" ) );
-  auto iter = methods< F >().left.find( name );
-  if( iter != methods< F >().left.end() ) {
-   delete iter->second;
-   [[maybe_unused]] auto replaced =
-                       methods< F >().left.replace_data( iter, function );
-   assert( replaced );
+   throw( std::invalid_argument( "Block::register_method: name is empty" ) );
+  auto & map = methods< F >();
+  if( map.right.find( function ) != map.right.end() )
+   return;
+  auto iter = map.left.find( name );
+  if( iter != map.left.end() ) {
+   auto old = iter->second;
+   map.left.replace_data( iter , function );
+   delete old;
   } else
-   methods< F >().insert( typename MethodsFactoryMap< F >::value_type(
-                           std::move( name ), function ) );
+   map.insert( typename MethodsFactoryMap< F >::value_type(
+                std::move( name ), function ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6563,6 +6617,7 @@ class Block : public Observer {
 
  template< class F >
  static F * get_method( const std::string & name ) {
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
   auto it = methods< F >().left.find( name );
   return( it != methods< F >().left.end() ? it->second : nullptr );
   }
@@ -6705,6 +6760,7 @@ class Block : public Observer {
  template< class F >
  static const std::string & get_method_name( F * fnct ) {
   static const std::string empty;
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
   auto it = methods< F >().right.find( fnct );
   return( it != methods< F >().right.end() ? it->second : empty );
   }
@@ -6954,7 +7010,8 @@ class Block : public Observer {
   * In fact, the implementation of this method in the base Block class just
   * opens an ifstream using the given filename and then calls the
   * load( istream & ) version, which is where the true :Block-specific
-  * loading is supposed to mostly happen.
+  * loading is supposed to mostly happen; it throws std::invalid_argument if
+  * the file cannot be opened.
   *
   * However, this method is virtual and there is a clear scenario in which
   * derived classes may want to override it: that of multi-file formats.
@@ -6971,11 +7028,10 @@ class Block : public Observer {
 
  virtual void load( const std::string & input , char frmt = 0 ) {
   std::ifstream f( get_filename_prefix() + input , std::fstream::in );
-  if( f.is_open() )
-   load( f , frmt );
-  else
-   std::cerr << "Error: cannot open text file " <<
-      get_filename_prefix() + input << std::endl;
+  if( ! f.is_open() )
+   throw( std::invalid_argument( "Block::load: cannot open text file " +
+                                 get_filename_prefix() + input ) );
+  load( f , frmt );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -8111,6 +8167,17 @@ class Block : public Observer {
   * Idiom" that solves the "static initialization order problem". */
 
  static BlockFactoryMap & f_factory( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the constructor of the named :Block in the factory, empty if none
+ /** Read under the lock of the factories [see SMSpp_factory_mutex()], and
+  * returned so that the :Block is constructed out of it. */
+
+ static BlockFactory find_in_factory( const std::string & classname ) {
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+  const auto it = Block::f_factory().find( classname );
+  return( it == Block::f_factory().end() ? BlockFactory() : it->second );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// empty placeholder for class-specific static initialization
@@ -9847,7 +9914,7 @@ class BlockConfig : public Configuration {
  /// the Configuration for generate_dynamic_variables()
  Configuration * f_dynamic_variables_Configuration;
 
- /// the Configuration for set_objective()
+ /// the Configuration for generate_objective()
  Configuration * f_objective_Configuration;
 
  /// the Configuration for is_feasible()
@@ -10066,6 +10133,72 @@ void for_each_by_classname(
   for( auto el : b->get_nested_Blocks() )
    BFS.push_back( el );
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// calls a function on the Block of a tree that a "meta" selection chooses
+/** Calls f( b , c ) on each Block b of the tree rooted at \p block (\p block
+ * included) that \p map chooses, where c is the Configuration associated
+ * with b->classname() in \p map, or that associated with the special key
+ * "*" (if any) when b->classname() is not a key of \p map. Unlike in
+ * for_each_by_classname(), a nullptr Configuration does choose b, and the
+ * sub-Block of a chosen Block are not visited, since c says what of b, its
+ * sub-Block included, is meant (nullptr meaning all of it); the sub-Block
+ * of a Block that is not chosen are visited in turn. The visit is
+ * father-first.
+ *
+ * This is how a :Solver reads the "meta" Configuration
+ *
+ *   SimpleConfiguration< std::map< std::string , Configuration * > >
+ *
+ * passed to get_var_solution() and get_dual_solution() [see Solver]: the
+ * parts of the solution to be written are those of the chosen Block, c
+ * being for each of them the Configuration of that Block alone, possibly a
+ * positional one or a "meta" one in its turn, which is then visited over
+ * each of the sub-Block of that Block. */
+
+template< class F >
+void for_each_selected( Block * block ,
+			const std::map< std::string , Configuration * > & map ,
+			F f )
+{
+ if( ( ! block ) || map.empty() )
+  return;
+
+ const auto dflt = map.find( "*" );
+ std::list< Block * > BFS{ block };
+ while( ! BFS.empty() ) {
+  auto b = BFS.front();
+  BFS.pop_front();
+  auto it = map.find( b->classname() );
+  if( it == map.end() )
+   it = dflt;
+  if( it != map.end() )
+   f( b , it->second );
+  else
+   for( auto el : b->get_nested_Blocks() )
+    BFS.push_back( el );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// whether a "meta" selection chooses some Block of a tree
+/** Returns true if and only if for_each_selected( block , map , f ) would
+ * call f() at least once, i.e., if \p block or one of its descendants has a
+ * classname() that is a key of \p map, or \p map has the special key "*".
+ * A :Solver whose solution comes in pieces larger than a Block, say, a
+ * component of a decomposition, uses it to tell whether a piece is to be
+ * written at all, writing it whole if so. */
+
+inline bool has_selected( Block * block ,
+			  const std::map< std::string , Configuration * > & map )
+{
+ bool found = false;
+ for_each_selected( block , map , [ & ]( Block * , Configuration * ) {
+                                   found = true; } );
+ return( found );
  }
 
 /*--------------------------------------------------------------------------*/

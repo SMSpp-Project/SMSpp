@@ -4,15 +4,15 @@
 /** @file
  * Implementation of the FRowConstraint class.
  *
- * \author Antonio Frangioni \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \author Antonio Frangioni \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*---------------------------- IMPLEMENTATION ------------------------------*/
@@ -48,9 +48,10 @@ void FRowConstraint::set_function( Function * const function ,
   f_function->register_Observer();
 
   // also, this Constraint is no longer active in the Variable of the Function
-  const auto vend = f_function->end();
-  for( auto vbeg = f_function->begin() ; vbeg != vend ; ++vbeg )
-   vbeg->remove_active( this );
+  // by index, with no iterator made on the heap
+  const auto nav = f_function->get_num_active_var();
+  for( Index i = 0 ; i < nav ; ++i )
+   f_function->get_active_var( i )->remove_active( this );
   }
 
  // if so instructed, delete the old Function
@@ -65,9 +66,10 @@ void FRowConstraint::set_function( Function * const function ,
   f_function->register_Observer( this );
 
   // register this Constraint as active in the Variable of the Function
-  const auto vend = f_function->end();
-  for( auto vbeg = f_function->begin() ; vbeg != vend ; ++vbeg )
-   vbeg->add_active( this );
+  // by index, with no iterator made on the heap
+  const auto nav = f_function->get_num_active_var();
+  for( Index i = 0 ; i < nav ; ++i )
+   f_function->get_active_var( i )->add_active( this );
   }
 
  // if so instructed, issue the FRowConstraintMod; with eNoMod the Block is
@@ -261,7 +263,7 @@ void FRowConstraint::add_Modification( sp_Mod mod , c_ChnlName chnl )
 
   // GroupModification - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   {
-   const auto tmod = std::dynamic_pointer_cast< GroupModification >( mod );
+   const auto tmod = memo_pointer_cast< GroupModification >( mod );
    if( tmod ) {
     for( const auto & submod : tmod->sub_Modifications() )
      guts_of_aM( submod );
@@ -275,7 +277,7 @@ void FRowConstraint::add_Modification( sp_Mod mod , c_ChnlName chnl )
      which say the same as shift() when no interval is set. A relaxed
      Constraint is not in the feasible region, which does not change. */
   {
-   const auto tmod = std::dynamic_pointer_cast< FunctionMod >( mod );
+   const auto tmod = memo_pointer_cast< FunctionMod >( mod );
    if( tmod ) {
     const bool up = tmod->shift_upper() > 0;
     const bool down = tmod->shift_lower() < 0;
@@ -295,7 +297,7 @@ void FRowConstraint::add_Modification( sp_Mod mod , c_ChnlName chnl )
 
   // FunctionModVars - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   {
-   const auto tmod = std::dynamic_pointer_cast< FunctionModVars >( mod );
+   const auto tmod = memo_pointer_cast< FunctionModVars >( mod );
    if( ! tmod )
     return;
 

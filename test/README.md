@@ -8,9 +8,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   name is found, gives an object of the class asked for and of the same
   `classname()`, and a name that is not there throws.
 - `Configuration_unit_test` covers `SimpleConfiguration`, `ComputeConfig`
-  with its cascade override, `BlockConfig` and `OCRBlockConfig`, and
-  `BlockSolverConfig`: read from text, written and read back in netCDF,
-  cloned, got from a `Block` and applied to another, and cleared; and,
+  and the meta-configuration with their differential override, `BlockConfig`
+  and `OCRBlockConfig`, and `BlockSolverConfig`: read from text, written and
+  read back in netCDF, cloned, got from a `Block` and applied to another,
+  and cleared; and,
   compared field by field, the pairs and the nested `SimpleConfiguration`,
   the meta-configuration with the `*file.txt` and `*file.txt +` entries,
   the `ComputeConfig` applied to a `ThinComputeInterface`, the ten slots of
@@ -116,9 +117,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   they give and their learned priors, and the files that are not a model.
 - `Misc_unit_test` covers `GlobalInformation`, `SimpleDataMapping`, `Change`
   and `GroupChange`, `BoxSolver` (box LPs and QPs in both senses, empty
-  boxes, unbounded directions, dual values), `UpdateSolver`, and what the
-  base `Solver` does by itself: registration, the queue of Modification and
-  the tables of the parameters.
+  boxes, unbounded directions, dual values), `UpdateSolver`, `R3BSolver`
+  (on a mirror solved by `BoxSolver`), and what the base `Solver` does by
+  itself: registration, the queue of Modification and the tables of the
+  parameters.
 - `NetCDF_test` covers the round trips through the netCDF format of the rows,
   the bounds and the `FRealObjective` of an `AbstractBlock`, of the
   `PolyhedralFunctionBlock`, of the `BendersBFunction` with its sub-Block and

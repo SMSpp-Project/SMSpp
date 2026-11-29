@@ -93,17 +93,20 @@ and accepts the headers of Eigen and Boost in a module: Clang 16 or later,
 with `clang-scan-deps` (which Debian and Ubuntu ship in `clang-tools`), or
 MSVC 19.34 or later. GCC, up to 15 at least, refuses the entities of
 internal linkage (e.g., `Eigen::Dynamic`) that those headers expose to the
-templates of a module. Unless the option `SMSpp_BUILD_MODULE` is given, the
-module is built where all of these are there and the compiler is Clang:
+templates of a module. Whether the toolchain can do it is told at configure
+time by a small module and a unit that imports it [see
+`cmake/CheckModule.cmake`]: unless the option `SMSpp_BUILD_MODULE` is given,
+the module is built wherever they build, MSVC included, and left out with a
+generator that does not build modules (e.g., Unix Makefiles):
 
 ```sh
 cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++ ..
 cmake --build .
 ```
 
-`-DSMSpp_BUILD_MODULE=OFF` leaves it out, and `-DSMSpp_BUILD_MODULE=ON`
-asks for it also with MSVC; where something is missing, an `ON` is turned
-off with a warning that says why, and the library is built as without it.
+`-DSMSpp_BUILD_MODULE=OFF` leaves it out; where something is missing, a
+`-DSMSpp_BUILD_MODULE=ON` is turned off with a warning that says why, and
+the library is built as without it.
 
 and a CMake project uses it with:
 
@@ -186,7 +189,22 @@ necessary to create the `../extlib/makefile-paths` out of the
 `extlib/makefile-default-paths-*` for your OS `*` and edit the relevant
 bits (commenting out all the rest).
 
-Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-required-libraries)
+By default the makefiles put the objects of the "core" SMS++ in
+`obj/libSMS++.so` (`.dylib` on macOS, `.dll` on Windows), and those of each
+other module in its own shared library, as CMake does: a program linked by
+the `*OBJ` and the `*LIB` of the makefiles finds them at run time by their
+`-rpath`, and on Windows, which has none, if their directories are on the
+`PATH`. With
+
+```sh
+make SMSppSTATIC=1
+```
+
+the objects are linked as they are, and
+`lib/makefile-lib` archives `lib/libSMS++.a` anyway [see
+`lib/makefile-shared`].
+
+Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-external-libraries)
 for further details.
 
 
@@ -212,11 +230,11 @@ conduct, and the process for submitting merge requests to us.
 
 ### Current Lead Authors
 
-- **Antonio Frangioni**  
+- **Rafael Durbano Lobato**  
   Dipartimento di Informatica  
   Università di Pisa
 
-- **Rafael Durbano Lobato**  
+- **Antonio Frangioni**  
   Dipartimento di Informatica  
   Università di Pisa
 

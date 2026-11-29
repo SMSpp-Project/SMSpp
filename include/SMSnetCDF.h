@@ -9,15 +9,11 @@
  * class NcMemFile, a netCDF::NcFile whose content lives in memory rather
  * than on disk.
  *
- * \author Antonio Frangioni \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Kostas Tavlaridis-Gyparakis \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -25,7 +21,11 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato, Donato Meoli
+ * \author Kostas Tavlaridis-Gyparakis \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni, Donato Meoli
  */
 /*--------------------------------------------------------------------------*/
 /*------------------------------ DEFINITIONS -------------------------------*/
@@ -2236,15 +2236,15 @@ void copy_group( const netCDF::NcGroup & from , netCDF::NcGroup & to );
  * uses what it writes itself (a dimension of an ancestor of the sub-group
  * is not there for it to use).
  *
- * This is how a netCDF-4 file made of many parts is written in a time
- * linear in its size. In a netCDF-4 file each passage from the define mode
- * to the data mode (which netCDF does by itself at the first write after a
- * definition) writes the metadata of the file and flushes the HDF5
- * datasets, and the flush of a file goes through all the datasets open in
- * the process, those of the other files too: a serialize() writing its
+ * This is how a netCDF-4 file made of many parts of bounded size is written
+ * in a time linear in its size. In a netCDF-4 file each passage from the
+ * define mode to the data mode (which netCDF does by itself at the first
+ * write after a definition) writes the metadata of the file and flushes the
+ * HDF5 datasets, and the flush of a file goes through all the datasets open
+ * in the process, those of the other files too: a serialize() writing its
  * variables one at a time passes from a mode to the other at each of them,
- * so that a file costs a time quadratic in the number of its variables
- * (the Solution of a TwoStageStochasticBlock with 200 scenarios, each of 88
+ * so that a file costs a time quadratic in the number of its variables (the
+ * Solution of a TwoStageStochasticBlock with 200 scenarios, each of 88
  * UnitBlock, has some 37000 variables in 18000 groups, and takes minutes to
  * be written).
  *

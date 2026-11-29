@@ -52,6 +52,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <algorithm>
+#include <functional>
 #include <numeric>
 #include <queue>
 
@@ -89,7 +91,7 @@ bool rmvd_vars( const Modification * mod , const void * & cell ,
 		Block::Subset & positions , bool & all )
 {
  if( const auto tmod =
-     dynamic_cast< const BlockModRmvRngd< ColVariable > * >( mod ) ) {
+     memo_cast< const BlockModRmvRngd< ColVariable > * >( mod ) ) {
   cell = static_cast< const void * >( & tmod->whc() );
   const auto & rng = tmod->range();
   positions.clear();
@@ -100,7 +102,7 @@ bool rmvd_vars( const Modification * mod , const void * & cell ,
   }
 
  if( const auto tmod =
-     dynamic_cast< const BlockModRmvSbst< ColVariable > * >( mod ) ) {
+     memo_cast< const BlockModRmvSbst< ColVariable > * >( mod ) ) {
   cell = static_cast< const void * >( & tmod->whc() );
   positions = tmod->subset();
   all = positions.empty();   // an empty subset means all of them
@@ -142,6 +144,68 @@ static constexpr Function::FunctionValue INF = FunctionMod::INFshift;
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- FUNCTIONS -------------------------------*/
 /*--------------------------------------------------------------------------*/
+/// orders the pairs ( Variable , value ) of gpool_el::quad_sq by Variable
+
+static bool by_variable( const std::pair< const Variable * , double > & a ,
+			 const std::pair< const Variable * , double > & b )
+{
+ return( std::less< const Variable * >()( a.first , b.first ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the nonzero changes of the quadratic coefficients that mod carries
+/** The pairs ( x_j , \f$ \Delta q_j \f$ ) of a DQuadFunctionModRngd or
+ * DQuadFunctionModSbst whose \f$ \Delta q_j \f$ is nonzero; empty for any
+ * other Modification. */
+
+static std::vector< std::pair< const Variable * , double > > quad_deltas(
+					       const Modification * mod )
+{
+ std::vector< std::pair< const Variable * , double > > qd;
+ auto add = [ & qd ]( const auto & vars , const auto & delta ) {
+  if( vars.size() == delta.size() )
+   for( std::size_t i = 0 ; i < vars.size() ; ++i )
+    if( delta[ i ].second != 0 )
+     qd.emplace_back( vars[ i ] , delta[ i ].second );
+  };
+
+ if( const auto qm = memo_cast< const DQuadFunctionModRngd * >( mod ) )
+  add( qm->vars() , qm->delta() );
+ else
+  if( const auto qm = memo_cast< const DQuadFunctionModSbst * >( mod ) )
+   add( qm->vars() , qm->delta() );
+
+ return( qd );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the nonzero changes of the quadratic coefficients of removed Variable
+/** The pairs ( x_j , \f$ - q_j \f$ ) of a DQuadFunctionModVarsRngd or
+ * DQuadFunctionModVarsSbst whose q_j is nonzero; known is set to false if
+ * mod is neither, and then the quadratic coefficients are not known. */
+
+static std::vector< std::pair< const Variable * , double > > quad_removal(
+				      const Modification * mod , bool & known )
+{
+ std::vector< std::pair< const Variable * , double > > qd;
+ auto add = [ & qd ]( const auto & vars , const auto & delta ) {
+  for( std::size_t i = 0 ; i < vars.size() ; ++i )
+   if( delta[ i ] != 0 )
+    qd.emplace_back( vars[ i ] , delta[ i ] );
+  };
+
+ known = true;
+ if( const auto qm = memo_cast< const DQuadFunctionModVarsRngd * >( mod ) )
+  add( qm->vars() , qm->quadratic_delta() );
+ else
+  if( const auto qm = memo_cast< const DQuadFunctionModVarsSbst * >( mod ) )
+   add( qm->vars() , qm->quadratic_delta() );
+  else
+   known = false;
+
+ return( qd );
+ }
+
 
 template< typename T >
 static void Compact( std::vector< T > & g , Function::c_Subset & B )
@@ -190,7 +254,8 @@ SMSpp_insert_in_factory_cpp_1( LagBFunction );
 LagBFunction::LagBFunction( Block * innerblock , Observer * observer )
  : C05Function() , IsConvex( true ) , InnrSlvr( 0 ) , NoSol( false ) ,
    ChkState( false ) , PushCostToOwner( true ) , f_cost_tol( 1e-12 ) ,
-   f_active_dirty( true ) , f_lazy_eval( false ) , f_max_glob( 0 ) ,
+   f_active_dirty( true ) , f_lazy_eval( false ) , f_quad_mem( false ) ,
+   f_max_glob( 0 ) ,
    LastSolution( 0 ) , VarSol( true ) , f_yb( -INF ) ,
    f_play_dumb( false ) , f_dirty_Lc( false ) , f_c_changed( false ) ,
    f_Lc( -1 ) , LPMaxSz( 0 ) , f_BSC( nullptr ) , f_lBSC( nullptr ) ,
@@ -306,7 +371,7 @@ void LagBFunction::set_inner_block( Block * innerblock , bool deleteold )
    v_BlockBFS.push_back( curr );
    Block2Idx[ curr ] = h;
 
-   FRealObjective * obj = dynamic_cast< FRealObjective * >(
+   FRealObjective * obj = memo_cast< FRealObjective * >(
 						     curr->get_objective() );
    // the Lagrangian costs are written in the linear coefficients of the
    // Objective of each Block: a Function that has none, e.g., the
@@ -674,6 +739,13 @@ void LagBFunction::set_par( idx_type par , int value )
    break;
   case( intPoolExtMem ):  // intPoolExtMem - - - - - - - - - - - - - - - - - -
    f_lazy_eval = ( value != 0 );  // 1 = re-read via sol->write (lazy)
+   break;
+  case( intPoolQuadMem ):  // intPoolQuadMem - - - - - - - - - - - - - - - - -
+   // the entries stored before keep no squares, those stored after do
+   f_quad_mem = ( value != 0 );
+   if( ! f_quad_mem )
+    for( auto & el : g_pool )
+     el.quad_sq = {};
    break;
   case( intPushCostToOwner ): // intPushCostToOwner - - - - - - - - - - - - -
    bool new_val = ( value != 0 );
@@ -1620,6 +1692,7 @@ void LagBFunction::put_State( const State & state )
    el.value = 0;               // clear stale eager/lazy data on voided slots
    el.convexified = false;
    el.conv_active.clear();
+   el.quad_sq.clear();
    }
 
   // now add back all the Solution in the State (possibly after a check)
@@ -1637,6 +1710,7 @@ void LagBFunction::put_State( const State & state )
       gpit->value = s.g_pool[ i ].value;            // eager/lazy constant
       gpit->convexified = s.g_pool[ i ].convexified;
       gpit->conv_active.clear();                    // cache: rebuilt lazily
+      gpit->quad_sq.clear();                        // not in the State
       Addd.push_back( i );
       f_max_glob = i + 1;
       }
@@ -1652,6 +1726,7 @@ void LagBFunction::put_State( const State & state )
      gpit->value = s.g_pool[ i ].value;            // eager/lazy constant
      gpit->convexified = s.g_pool[ i ].convexified;
      gpit->conv_active.clear();                    // cache: rebuilt lazily
+     gpit->quad_sq.clear();                        // not in the State
      Addd.push_back( i );
      }
     ++gpit;
@@ -1719,6 +1794,7 @@ void LagBFunction::put_State( State && state )
    el.value = 0;               // clear stale eager/lazy data on voided slots
    el.convexified = false;
    el.conv_active.clear();
+   el.quad_sq.clear();
    }
 
   // now add back all the Solution in the State (possibly after a check)
@@ -1737,6 +1813,7 @@ void LagBFunction::put_State( State && state )
       gpit->value = s.g_pool[ i ].value;            // eager/lazy constant
       gpit->convexified = s.g_pool[ i ].convexified;
       gpit->conv_active.clear();                    // cache: rebuilt lazily
+      gpit->quad_sq.clear();                        // not in the State
       Addd.push_back( i );
       f_max_glob = i + 1;
       }
@@ -1753,6 +1830,7 @@ void LagBFunction::put_State( State && state )
      gpit->value = s.g_pool[ i ].value;            // eager/lazy constant
      gpit->convexified = s.g_pool[ i ].convexified;
      gpit->conv_active.clear();                    // cache: rebuilt lazily
+     gpit->quad_sq.clear();                        // not in the State
      Addd.push_back( i );
      }
     ++gpit;
@@ -1966,6 +2044,7 @@ void LagBFunction::store_linearization( Index name , ModParam issueMod )
  g_pool[ name ].value = 0;
  g_pool[ name ].conv_active.clear();
  // stale subgradient cache (repopulated below)
+ g_pool[ name ].quad_sq.clear();
  LastSolution = name;             // record that the Solution has been stored
 
  // the stored x* need not be a genuine subproblem solution: when it is a
@@ -2015,6 +2094,11 @@ void LagBFunction::store_linearization( Index name , ModParam issueMod )
  // subgradient can later be rebuilt without writing the Solution into the
  // Block. The Block still holds x*_k here (the fresh solution).
  populate_conv_active( name );
+
+ // the squares of a genuine point, for the changes of the quadratic costs;
+ // those of a convexified one are not those of the point it holds
+ if( ! g_pool[ name ].convexified )
+  populate_quad_sq( name );
 
  if( name >= f_max_glob )         // update f_max_glob
   f_max_glob = name + 1;
@@ -2147,10 +2231,43 @@ void LagBFunction::store_combination_of_linearizations(
    }
   }
 
+ // the squares of the values of the Variable of the DQuadFunction combine
+ // as the Solution do [see intPoolQuadMem], provided that every constituent
+ // has them, on the same Variable; read from the old pool state as well
+ std::vector< std::pair< const Variable * , double > > comb_sq;
+ if( f_quad_mem ) {
+  const auto & s0 = g_pool[ first ].quad_sq;
+  bool ok = ! s0.empty();
+  for( const auto & cf : coefficients ) {
+   const auto & sk = g_pool[ cf.first ].quad_sq;
+   if( ( sk.size() != s0.size() ) ||
+       ( ! std::equal( sk.begin() , sk.end() , s0.begin() ,
+		       []( const auto & a , const auto & b ) {
+			return( a.first == b.first ); } ) ) ) {
+    ok = false;
+    break;
+    }
+   }
+  if( ok ) {
+   comb_sq = s0;
+   for( auto & el : comb_sq )
+    el.second *= coefficients[ 0 ].second;
+   for( Index i = 1 ; i < coefficients.size() ; ++i ) {
+    const auto pos = coefficients[ i ].first;
+    if( pos == first )
+     continue;
+    const auto & sk = g_pool[ pos ].quad_sq;
+    for( Index t = 0 ; t < comb_sq.size() ; ++t )
+     comb_sq[ t ].second += coefficients[ i ].second * sk[ t ].second;
+    }
+   }
+  }
+
  g_pool[ name ].varsol = type;             // store the type
  if( g_pool[ name ].sol )                  // and the Solution is told it
   g_pool[ name ].sol->is_direction( ! type );
  g_pool[ name ].conv_active = std::move( comb_ca );  // empty if not combinable
+ g_pool[ name ].quad_sq = std::move( comb_sq );      // empty if not combinable
 
  if( name == LastSolution )    // if this was the Solution in the inner Block
   LastSolution = g_pool.size();  // it is no longer valid
@@ -2574,7 +2691,7 @@ int LagBFunction::compute( bool changedvars )
 static RealObjective::OFValue get_recours_obj( const Block * blck , double w )
 {
  RealObjective::OFValue rv = 0;
- if( auto obj = dynamic_cast< RealObjective * >( blck->get_objective() ) )
+ if( auto obj = memo_cast< RealObjective * >( blck->get_objective() ) )
   rv = w * obj->get_constant_term();
  for( const auto bk : blck->get_nested_Blocks() )
   rv += get_recours_obj( bk , w * bk->get_objective_weight() );
@@ -2599,7 +2716,7 @@ Function::FunctionValue LagBFunction::get_constant_term( void ) const
 static double cptobj( Block * blck , double w = 1 )
 {
  double ov = 0;
- if( auto obj = dynamic_cast< FRealObjective * >( blck->get_objective() ) ) {
+ if( auto obj = memo_cast< FRealObjective * >( blck->get_objective() ) ) {
   obj->compute();
   ov = w * obj->value();
   }
@@ -2654,6 +2771,26 @@ void LagBFunction::populate_conv_active( Index name )
   }
  if( ! ok )                       // give up -> empty -> sol->write fallback
   ca.clear();
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+void LagBFunction::populate_quad_sq( Index name )
+{
+ auto & sq = g_pool[ name ].quad_sq;
+ sq.clear();
+ if( ( ! f_quad_mem ) || NoSol )
+  return;
+
+ for( Index h = 0 ; h < v_Obj.size() ; ++h )
+  if( v_ObjIsQuad[ h ] )
+   for( const auto & t : static_cast< p_QF >( v_Obj[ h ]->get_function()
+					      )->get_v_var() ) {
+    const auto xj = std::get< 0 >( t )->get_value();
+    sq.emplace_back( std::get< 0 >( t ) , xj * xj );
+    }
+
+ std::sort( sq.begin() , sq.end() , by_variable );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -2927,7 +3064,7 @@ void LagBFunction::get_linearization_coefficients( FunctionValue * g ,
 Function::FunctionValue LagBFunction::get_linearization_constant( Index name )
 {
  if( f_play_dumb )
-  return 0;
+  return( 0 );
 
  if( name == Inf< Index >() ) {  // the last computed linearization- - - - - -
 
@@ -3235,15 +3372,25 @@ void LagBFunction::map_active( c_Vec_p_Var & vars , Subset & map ,
  if( map.size() < vars.size() )
   map.resize( vars.size() );
 
- if( ordered )
+ if( ordered ) {
+  // each of vars has to be found among the active ones, which may be more
+  std::vector< bool > found( vars.size() , false );
+  Index nfound = 0;
   for( Index i = 0 ; i < LagPairs.size() ; ++i ) {
    auto itvi = std::lower_bound( vars.begin() , vars.end() ,
                                  LagPairs[ i ].first );
-   if( itvi != vars.end() )
-    map[ std::distance( vars.begin() , itvi ) ] = i;
-   else
-    throw( std::invalid_argument( "map_active: some Variable not active" ) );
+   if( ( itvi != vars.end() ) && ( *itvi == LagPairs[ i ].first ) ) {
+    const auto k = std::distance( vars.begin() , itvi );
+    map[ k ] = i;
+    if( ! found[ k ] ) {
+     found[ k ] = true;
+     ++nfound;
+     }
+    }
    }
+  if( nfound < vars.size() )
+   throw( std::invalid_argument( "map_active: some Variable not active" ) );
+  }
  else {
   auto it = map.begin();
   for( auto var : vars ) {
@@ -3635,7 +3782,7 @@ void LagBFunction::guts_of_destructor( bool deleteinner )
 
 char LagBFunction::guts_of_add_Modification( p_Mod mod , ChnlName chnl )
 {
- const auto tmod = dynamic_cast< GroupModification * >( mod );
+ const auto tmod = memo_cast< GroupModification * >( mod );
  if( tmod ) {
   // process every Modification inside the GroupModification, returning true
   // if any one of those returned true
@@ -3674,7 +3821,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   * the inner Block, which is what the Modification says of itself, as any
   * other one below. */
 
- if( const auto wmod = dynamic_cast< const BlockWeightMod * >( mod ) ) {
+ if( const auto wmod = memo_cast< const BlockWeightMod * >( mod ) ) {
   if( wmod->which() & BlockWeightMod::eObjective ) {
    for( Index h = 0 ; h < v_BlockBFS.size() ; ++h ) {
     double w = v_BlockBFS[ h ]->get_objective_weight();
@@ -3737,15 +3884,15 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 
  // C05FunctionModLinRngd- - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( const auto tmod = dynamic_cast< const C05FunctionModLinRngd * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModLinRngd * >( mod )
      ) {
   if( const auto lf = dynamic_cast< p_LF >( tmod->function() ) ) {
    // only deal with C05FunctionModLinRngd coming from LinearFunction ...
    if( lf == CMh_f ) {  // ... inside the Objective of the inner Block - - - -
 
-    const auto dv = update_CostMatrix_ModLinRngd( h , lf->get_v_var() ,
-                                                  tmod->vars() ,
-                                                  tmod->range() );
+    shift_interval dv;
+    update_CostMatrix_ModLinRngd( h , lf->get_v_var() , tmod->vars() ,
+				  tmod->range() , dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -3764,8 +3911,9 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( qf == CMh_f ) {  // ... inside the Objective of the inner Block- - - -
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
-    const auto dv = update_CostMatrix_ModLinRngd( h , rc , tmod->vars() ,
-                                                  tmod->range() );
+    shift_interval dv;
+    update_CostMatrix_ModLinRngd( h , rc , tmod->vars() , tmod->range() ,
+				  dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -3788,14 +3936,14 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // same comments and IMPORTANT NOTESs as for C05FunctionModLinRngd, except
  // of course there is a Subset rather than a Range
- if( const auto tmod = dynamic_cast< const C05FunctionModLinSbst * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModLinSbst * >( mod )
      ) {
   if( const auto lf = dynamic_cast< p_LF >( tmod->function() ) ) {
    // only deal with C05FunctionModLinSbst coming from LinearFunction ...
    if( lf == CMh_f ) {  // ... inside the Objective of the inner Block - - - -
-    const auto dv = update_CostMatrix_ModLinSbst( h , lf->get_v_var() ,
-                                                  tmod->vars() ,
-                                                  tmod->subset() );
+    shift_interval dv;
+    update_CostMatrix_ModLinSbst( h , lf->get_v_var() , tmod->vars() ,
+				  tmod->subset() , dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -3814,8 +3962,9 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( qf == CMh_f ) {  // ... inside the Objective of the inner Block- - - -
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
-    const auto dv = update_CostMatrix_ModLinSbst( h , rc , tmod->vars() ,
-                                                  tmod->subset() );
+    shift_interval dv;
+    update_CostMatrix_ModLinSbst( h , rc , tmod->vars() , tmod->subset() ,
+				  dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -3835,23 +3984,29 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // the interesting case for a C05FunctionModRngd is when it signals the
  // changes the *quadratic* coefficients (and, possibly the linear ones as
  // well) in the DQuadFunction inside the Objective of the inner Block
- if( const auto tmod = dynamic_cast< const C05FunctionModRngd * >( mod ) )
+ if( const auto tmod = memo_cast< const C05FunctionModRngd * >( mod ) )
   if( const auto qf = dynamic_cast< p_QF >( tmod->function() ) )
    if( qf == CMh_f ) {
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
-    update_CostMatrix_ModLinRngd( h , rc , tmod->vars() , tmod->range() );
+    shift_interval dv;
+    auto drop = update_CostMatrix_ModLinRngd( h , rc , tmod->vars() ,
+					      tmod->range() , dv ,
+					      quad_deltas( mod ) );
+
+    // the linearizations whose constant cannot follow the change of the
+    // quadratic coefficients are deleted [see intPoolQuadMem]
+    if( ! drop.empty() )
+     delete_linearizations( std::move( drop ) , true ,
+			    Observer::make_par( eModBlck , chnl ) );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
+    // (f_shift == NaN), by an amount within dv, which is infinite if the
+    // quadratic coefficients change, and the constant terms \alpha = c x^*
+    // of the linearizations ( g , \alpha ) have to be computed again since
     // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                     this , C05FunctionMod::AlphaChanged ,
-                                     Subset() , 1 , NaN , true ) ,
-				   chnl );
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
     }
 
@@ -3860,23 +4015,29 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // the interesting case for a C05FunctionModSbst is when it signals the
  // changes the *quadratic* coefficients (and, possibly the linear ones as
  // well) in the DQuadFunction inside the Objective of the inner Block
- if( const auto tmod = dynamic_cast< const C05FunctionModSbst * >( mod ) )
+ if( const auto tmod = memo_cast< const C05FunctionModSbst * >( mod ) )
   if( const auto qf = dynamic_cast< p_QF >( tmod->function() ) )
    if( qf == CMh_f ) {
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
-    update_CostMatrix_ModLinSbst( h , rc , tmod->vars() , tmod->subset() );
+    shift_interval dv;
+    auto drop = update_CostMatrix_ModLinSbst( h , rc , tmod->vars() ,
+					      tmod->subset() , dv ,
+					      quad_deltas( mod ) );
+
+    // the linearizations whose constant cannot follow the change of the
+    // quadratic coefficients are deleted [see intPoolQuadMem]
+    if( ! drop.empty() )
+     delete_linearizations( std::move( drop ) , true ,
+			    Observer::make_par( eModBlck , chnl ) );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
+    // (f_shift == NaN), by an amount within dv, which is infinite if the
+    // quadratic coefficients change, and the constant terms \alpha = c x^*
+    // of the linearizations ( g , \alpha ) have to be computed again since
     // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                     this , C05FunctionMod::AlphaChanged ,
-                                     Subset() , 1 , NaN , true ) ,
-				   chnl );
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
     }
 
@@ -3897,26 +4058,30 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // - any Constraint in the inner Block, or any of its sub-Block (recursively)
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
- if( const auto tmod = dynamic_cast< const FunctionMod * >( mod ) ) {
+ if( const auto tmod = memo_cast< const FunctionMod * >( mod ) ) {
   auto f = tmod->function();  // the Function it comes from
 
   if( f == CMh_f ) {  // if it is obj- - - - - - - - - - - - - - - - - - - - -
    // the only remaining FunctionMod is the C05FunctionMod with type() ==
    // NothingChanged corresponding to the change of the constant term from
    // c_0 to c'_0; hence the whole Lagrangian function is shifted by the
-   // same amount, i.e., issue a LagBFunctionMod with type() ==
-   // NothingChanged, what() == 1 and the very same shift() == c'_0 - c_0
+   // same amount times the weight of obj in it, i.e., issue a
+   // LagBFunctionMod with type() == NothingChanged, what() == 1 and
+   // shift() == obj_w( h ) * ( c'_0 - c_0 ); the constants of the global
+   // pool are shifted with it
+   const auto sh = obj_w( h ) * tmod->shift();
+   eager_pool_shift( sh );
 
    if( f_Observer )
     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
                                     this , C05FunctionMod::NothingChanged ,
-                                    Subset() , 1 , tmod->shift() , true ) ,
+                                    Subset() , 1 , sh , true ) ,
 				  chnl );
    return( 0 );  // all done
 
    }  // end( if( from obj ) )
 
-  if( dynamic_cast< Objective * >( f->get_Observer() ) ) {
+  if( memo_cast< Objective * >( f->get_Observer() ) ) {
    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
    // if it is not obj, it may still be the Function inside the Objective of a
    // further sub-Block of the inner Block
@@ -3928,13 +4093,21 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( ( ! std::isnan( tmod->shift() ) ) &&
        ( tmod->shift() < INF ) && ( tmod->shift() > -INF ) ) {
     // a finite shift() == a predictable change == the whole Objective has
-    // changed by shift(): like in the case of obj, issue a LagBFunctionMod
-    // with type() == NothingChanged, what() == 1 and the very same shift()
+    // changed by shift(), and the LagBFunction by it times the weight of the
+    // Objective in the LagBFunction: like in the case of obj, issue a
+    // LagBFunctionMod with type() == NothingChanged, what() == 1 and that
+    // shift(), and shift the constants of the global pool by it
+    double w = inner_weight();
+    auto b = memo_cast< Objective * >( f->get_Observer() )->get_Block();
+    for( ; b && ( b != v_Block.front() ) ; b = b->get_f_Block() )
+     w *= b->get_objective_weight();
+    const auto sh = w * tmod->shift();
+    eager_pool_shift( sh );
 
     if( f_Observer )
      f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
                                      this , C05FunctionMod::NothingChanged ,
-                                     Subset() , 1 , tmod->shift() , true ) ,
+                                     Subset() , 1 , sh , true ) ,
 				   chnl );
     }
    else {  // an unpredictable change in an Objective
@@ -3980,7 +4153,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // C05FunctionModVarsAddd - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // this is: [Col]Variable are being added
- if( const auto tmod = dynamic_cast< const C05FunctionModVarsAddd * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModVarsAddd * >( mod )
      ) {
   if( const auto lf = dynamic_cast< const p_LF >( tmod->function() ) ) {
    // only deal with C05FunctionModVarsAddd coming from LinearFunction ...
@@ -4032,7 +4205,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // C05FunctionModVarsRngd - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // this is: a Range of [Col]Variable are being removed
- if( const auto tmod = dynamic_cast< const C05FunctionModVarsRngd * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModVarsRngd * >( mod )
      ) {
   if( const auto lf = dynamic_cast< p_LF >( tmod->function() ) ) {
    // only deal with C05FunctionModVarsRngd coming from LinearFunction ...
@@ -4059,7 +4232,16 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    // only deal with C05FunctionModVarsRngd coming from DQuadFunction ...
    if( qf == CMh_f ) {  // ... inside the Objective of the inner Block- - - -
     // remove the range of rows from CostMatrix accordingly
-    update_CostMatrix_ModVarsRngd( h , tmod->vars() , tmod->range() );
+    bool known;
+    const auto qd = quad_removal( mod , known );
+    auto drop = update_CostMatrix_ModVarsRngd( h , tmod->vars() ,
+					      tmod->range() , qd , known );
+
+    // the linearizations whose constant cannot follow the removal of the
+    // quadratic terms are deleted [see intPoolQuadMem]
+    if( ! drop.empty() )
+     delete_linearizations( std::move( drop ) , true ,
+			    Observer::make_par( eModBlck , chnl ) );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -4082,7 +4264,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // C05FunctionModVarsSbst - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // this is: a Subset of [Col]Variable are being removed
- if( const auto tmod = dynamic_cast< const C05FunctionModVarsSbst * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModVarsSbst * >( mod )
      ) {
   if( const auto lf = dynamic_cast< p_LF >( tmod->function() ) ) {
    // only deal with C05FunctionModVarsSbst coming from LinearFunction ...
@@ -4109,7 +4291,16 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    // only deal with C05FunctionModVarsSbst coming from DQuadFunction ...
    if( qf == CMh_f ) {  // ... inside the Objective of the inner Block- - - -
     // remove the range of subset from CostMatrix accordingly
-    update_CostMatrix_ModVarsSbst( h , tmod->vars() , tmod->subset() );
+    bool known;
+    const auto qd = quad_removal( mod , known );
+    auto drop = update_CostMatrix_ModVarsSbst( h , tmod->vars() ,
+					      tmod->subset() , qd , known );
+
+    // the linearizations whose constant cannot follow the removal of the
+    // quadratic terms are deleted [see intPoolQuadMem]
+    if( ! drop.empty() )
+     delete_linearizations( std::move( drop ) , true ,
+			    Observer::make_par( eModBlck , chnl ) );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -4137,10 +4328,10 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // recursively)
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
- if( const auto tmod = dynamic_cast< const FunctionModVars * >( mod ) ) {
+ if( const auto tmod = memo_cast< const FunctionModVars * >( mod ) ) {
   auto f = tmod->function();  // the Function it comes from
 
-  if( dynamic_cast< Objective * >( f->get_Observer() ) ) {
+  if( memo_cast< Objective * >( f->get_Observer() ) ) {
    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
    // the Function inside the Objective of a sub-Block of the inner Block
    // note that this cannot possibly happen if PushCostToOwner == true since
@@ -4186,30 +4377,50 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // reported as unknown (128), the pool being checked anyway; the Objective
  // changed by a physical one is seen through the abstract Objective, which
  // the inner Block keeps in step and whose Modification are dealt with
- // above. Any other cannot take away the feasibility of the pool, and
- // nothing has to be done.
+ // above. One that may only grow the region cannot take away the
+ // feasibility of the pool, but it changes the value of the function all
+ // the same (which does not increase if the inner Block is a minimization
+ // one), and so a LagBFunctionMod with shift() == NaN is issued right away,
+ // as it is for one that removes linearizations, lest the Solver of the
+ // LagBFunction keep the value it had found; any other has nothing to do.
 
- if( mod->may_shrink_region() || mod->may_grow_region() )
+ const bool shrink = mod->may_shrink_region();
+ const bool grow = mod->may_grow_region();
+ if( shrink || grow )
   f_Lc = -1;
 
- if( ! mod->may_shrink_region() )
-  return( mod->is_abstract() && mod->changes_objective() ? char( 128 ) : 0 );
-
- const auto abst = Modification::eModAbst;
- if( mod->is_physical() || ( ( mod->changes() & abst ) == abst ) )
-  return( 64 );
+ const char other =
+   mod->is_abstract() && mod->changes_objective() ? char( 128 ) : 0;
+ if( ! ( shrink || grow ) )
+  return( other );
 
  char what = 0;
- if( mod->changes_structure() )
-  what |= 32;
+ const auto abst = Modification::eModAbst;
+ if( mod->is_physical() || ( ( mod->changes() & abst ) == abst ) )
+  what = 64;
  else {
-  if( mod->changes_variables() )
-   what |= 8;
-  if( mod->changes_constraints() )
-   what |= mod->changes_only_sides() ? 2 : 4;
+  if( mod->changes_structure() )
+   what |= 32;
+  else {
+   if( mod->changes_variables() )
+    what |= 8;
+   if( mod->changes_constraints() )
+    what |= mod->changes_only_sides() ? 2 : 4;
+   }
+  if( ! what )
+   what = 64;
   }
 
- return( what ? what : char( 64 ) );
+ if( shrink )
+  return( what );
+
+ if( f_Observer && f_Observer->issue_mod( eModBlck ) )
+  f_Observer->add_Modification(
+    std::make_shared< LagBFunctionMod >( this ,
+					 C05FunctionMod::NothingChanged ,
+					 Subset() , what , NaN , true ) ,
+    chnl );
+ return( other );
 
  }  // end( LagBFunction::guts_of_guts_of_add_Modification )
 
@@ -4226,10 +4437,10 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
   * where g_i is a LinearFunction, which is checked immediately. */
 
  p_LF lf = nullptr;
- if( auto fmod = dynamic_cast< const FunctionMod * >( mod ) )
+ if( auto fmod = memo_cast< const FunctionMod * >( mod ) )
   lf = dynamic_cast< p_LF >( fmod->function() );
  else
-  if( auto fmodv = dynamic_cast< const FunctionModVars * >( mod ) )
+  if( auto fmodv = memo_cast< const FunctionModVars * >( mod ) )
    lf = dynamic_cast< p_LF >( fmodv->function() );
   else
    throw( std::logic_error( "LagBFunction::add_Modification: unexpected "
@@ -4286,7 +4497,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
 
  // C05FunctionModLinRngd- - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
- if( const auto tmod = dynamic_cast< const C05FunctionModLinRngd * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModLinRngd * >( mod )
      ) {
   // the corresponding entry of all the linearizations changes
 
@@ -4352,7 +4563,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // same comments and IMPORTANT NOTESs as for C05FunctionModLinRngd, except
  // of course there is a Subset rather than a Range
- if( const auto tmod = dynamic_cast< const C05FunctionModLinSbst * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModLinSbst * >( mod )
      ) {
   // the corresponding entry of all the linearizations changes
 
@@ -4418,7 +4629,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
  // case for a C05FunctionModLinRngd with range() == ( i , i + 1 ) and
  // delta() == { shift() }
 
- if( const auto tmod = dynamic_cast< const FunctionMod * >( mod ) ) {
+ if( const auto tmod = memo_cast< const FunctionMod * >( mod ) ) {
   // since b_i has changed, b may no longer be all-0 if it previously was,
   // and the linear term has to be recomputed (or b == 0 checked first)
   f_yb = f_yb == -INF ? INF : NaN;
@@ -4468,7 +4679,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
  // C05FunctionModVarsAddd - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // this is: [Col]Variable are being added
- if( const auto tmod = dynamic_cast< const C05FunctionModVarsAddd * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModVarsAddd * >( mod )
      ) {
   // add the corresponding terms to CostMatrix
 
@@ -4506,7 +4717,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
  // C05FunctionModVarsRngd - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // this is: a Range of [Col]Variable are being removed
- if( const auto tmod = dynamic_cast< const C05FunctionModVarsRngd * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModVarsRngd * >( mod )
      ) {
   // remove the corresponding terms from CostMatrix
 
@@ -4593,7 +4804,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
  // C05FunctionModVarsSbst - - - - - - - - - - - - - - - - - - - - - - - - - -
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // this is: a Subset of [Col]Variable are being removed
- if( const auto tmod = dynamic_cast< const C05FunctionModVarsSbst * >( mod )
+ if( const auto tmod = memo_cast< const C05FunctionModVarsSbst * >( mod )
      ) {
   // remove the corresponding terms from CostMatrix
 
@@ -4681,11 +4892,11 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
 
 /*--------------------------------------------------------------------------*/
 
-LagBFunction::shift_interval LagBFunction::update_CostMatrix_ModLinRngd(
-                                                 Index h ,
-                                                 const v_coeff_pair & rc ,
-                                                 c_Vec_p_Var & vars ,
-                                                 c_Range & rng )
+LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinRngd(
+				   Index h , const v_coeff_pair & rc ,
+				   c_Vec_p_Var & vars , c_Range & rng ,
+				   shift_interval & dv ,
+				   const v_quad_delta & qd )
 {
  // note that one may think to update the corresponding Range of original
  // costs by adding delta(), but this would be wrong because delta() is
@@ -4701,10 +4912,15 @@ LagBFunction::shift_interval LagBFunction::update_CostMatrix_ModLinRngd(
 
  f_dirty_Lc = true;  // Lagrangian costs will have to be recomputed
 
+ // the index of the modified Objective is provided by the caller: it cannot
+ // be recovered here from the Variable in the Modification, since an inner
+ // Objective may well reference Variable owned by other nested sub-Block
  cost_change cc( *this , h , rc );
 
- if( vars.empty() || ( rng.second <= rng.first ) )
-  return( cc.finish() );
+ if( vars.empty() || ( rng.second <= rng.first ) ) {
+  dv = cc.interval( qd );
+  return( Subset() );
+  }
 
  // first check if by chance the Range is still current
  bool current = true;
@@ -4718,7 +4934,8 @@ LagBFunction::shift_interval LagBFunction::update_CostMatrix_ModLinRngd(
  if( current ) {  // if Range is still current, it's easy
   for( Index j = rng.first ; j < rng.second ; ++j )
    cc.change( j , j );
-  return( cc.finish() );
+  dv = cc.interval( qd );
+  return( cc.finish( qd ) );
   }
 
  // if Range is no longer current, it's complicated
@@ -4736,27 +4953,33 @@ LagBFunction::shift_interval LagBFunction::update_CostMatrix_ModLinRngd(
    cc.change( j , k );
   }
 
- return( cc.finish() );
+ dv = cc.interval( qd );
+ return( cc.finish( qd ) );
 
  }  // end( LagBFunction::update_CostMatrix_ModLinRngd )
 
 /*--------------------------------------------------------------------------*/
 
-LagBFunction::shift_interval LagBFunction::update_CostMatrix_ModLinSbst(
-                                                 Index h ,
-                                                 const v_coeff_pair & rc ,
-                                                 c_Vec_p_Var & vars ,
-                                                 c_Subset & sbst )
+LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinSbst(
+				   Index h , const v_coeff_pair & rc ,
+				   c_Vec_p_Var & vars , c_Subset & sbst ,
+				   shift_interval & dv ,
+				   const v_quad_delta & qd )
 {
  // same comments as in update_CostMatrix_ModLinRngd(), with a Subset in
  // place of the Range
 
  f_dirty_Lc = true;  // Lagrangian costs will have to be recomputed
 
+ // the index of the modified Objective is provided by the caller: it cannot
+ // be recovered here from the Variable in the Modification, since an inner
+ // Objective may well reference Variable owned by other nested sub-Block
  cost_change cc( *this , h , rc );
 
- if( vars.empty() || sbst.empty() )
-  return( cc.finish() );
+ if( vars.empty() || sbst.empty() ) {
+  dv = cc.interval( qd );
+  return( Subset() );
+  }
 
  // first check if by chance the Subset is still current
  bool current = true;
@@ -4770,7 +4993,8 @@ LagBFunction::shift_interval LagBFunction::update_CostMatrix_ModLinSbst(
  if( current ) {  // if Subset is still current, it's easy
   for( Index j : sbst )
    cc.change( j , j );
-  return( cc.finish() );
+  dv = cc.interval( qd );
+  return( cc.finish( qd ) );
   }
 
  // if Subset is no longer current, it's complicated, see above
@@ -4781,7 +5005,8 @@ LagBFunction::shift_interval LagBFunction::update_CostMatrix_ModLinSbst(
    cc.change( j , k );
   }
 
- return( cc.finish() );
+ dv = cc.interval( qd );
+ return( cc.finish( qd ) );
 
  }  // end( LagBFunction::update_CostMatrix_ModLinSbst )
 
@@ -4836,21 +5061,33 @@ void LagBFunction::cost_change::change( Index j , Index k )
 
 /*--------------------------------------------------------------------------*/
 
-LagBFunction::shift_interval LagBFunction::cost_change::finish( void )
+LagBFunction::shift_interval LagBFunction::cost_change::interval(
+					      const v_quad_delta & qd ) const
 {
- const double w = f_lbf.obj_w( f_h );
-
- // the eager constants of the global pool follow the original costs
- f_lbf.eager_pool_cost_delta( f_rc , f_jdeltas , w );
- f_jdeltas.clear();
+ // the interval only bounds the linear terms
+ if( ! qd.empty() )
+  return( shift_interval( - INF , INF ) );
 
  // the change of the LagBFunction is w times that of the Objective, w the
  // weight of the Objective [see obj_w()]
+ const double w = f_lbf.obj_w( f_h );
  if( w == 0 )
   return( shift_interval( 0 , 0 ) );
  if( w > 0 )
   return( shift_interval( w * f_lo , w * f_hi ) );
  return( shift_interval( w * f_hi , w * f_lo ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+LagBFunction::Subset LagBFunction::cost_change::finish(
+						   const v_quad_delta & qd )
+{
+ // the eager constants of the global pool follow the original costs
+ auto drop = f_lbf.eager_pool_cost_delta( f_rc , f_jdeltas ,
+					  f_lbf.obj_w( f_h ) , qd );
+ f_jdeltas.clear();
+ return( drop );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4873,12 +5110,16 @@ void LagBFunction::issue_alpha_changed( shift_interval dv , ChnlName chnl )
 
 /*--------------------------------------------------------------------------*/
 
-void LagBFunction::eager_pool_cost_delta( const v_coeff_pair & rc ,
+LagBFunction::Subset LagBFunction::eager_pool_cost_delta(
+		 const v_coeff_pair & rc ,
 		 const std::vector< std::pair< Index , double > > & jdeltas ,
-		 double w )
+		 double w , const v_quad_delta & qd )
 {
- if( f_lazy_eval || NoSol || jdeltas.empty() )
-  return;
+ // under lazy the constants are evaluated again but for the correction of
+ // the convexified entries, which only the quadratic coefficients change
+ const bool lin = ( ! f_lazy_eval ) && ( ! jdeltas.empty() );
+ if( NoSol || ( ( ! lin ) && qd.empty() ) )
+  return( Subset() );
 
  // for each stored linearization, write its Solution into the inner Block so
  // that the changed Variables hold x*_k, then add < Delta_c , x*_k > to the
@@ -4886,21 +5127,103 @@ void LagBFunction::eager_pool_cost_delta( const v_coeff_pair & rc ,
  // cost-independent, is left untouched. The write is done at this
  // Modification-handling point (not at query time, which would disturb the
  // Block state and the cost propagation -- the very bug eager fixes).
+ Subset drop;
  for( Index k = 0 ; k < f_max_glob ; ++k ) {
-  if( ! g_pool[ k ].sol )
+  auto & el = g_pool[ k ];
+  if( ! el.sol )
    continue;
-  g_pool[ k ].sol->write( v_Block.front() );
+  if( f_lazy_eval && ( ! el.convexified ) )
+   continue;
+  // a convexified entry needs the combination of the squares of its points
+  if( ( ! qd.empty() ) && el.convexified &&
+      ( ( ! f_quad_mem ) || el.quad_sq.empty() ) ) {
+   drop.push_back( k );
+   continue;
+   }
+  if( ! write_pool_entry( k ) )
+   continue;
+
   double dv = 0;
-  for( const auto & jd : jdeltas )
-   dv += jd.second * rc[ jd.first ].first->get_value();
-  g_pool[ k ].value += w * dv;
+  if( lin )
+   for( const auto & jd : jdeltas )
+    dv += jd.second * rc[ jd.first ].first->get_value();
+
+  // the quadratic term: the square of x*_j for a point, the combination of
+  // the squares for a convexified entry, minus the square of the combination
+  // under lazy; a direction stays one only if the changes leave it alone
+  bool ok = true;
+  for( const auto & [ var , dq ] : qd ) {
+   const double xj = static_cast< const ColVariable * >( var )->get_value();
+   double sj = xj * xj;
+   if( el.convexified ) {
+    const auto it = std::lower_bound( el.quad_sq.begin() , el.quad_sq.end() ,
+				      std::make_pair( var , 0.0 ) ,
+				      by_variable );
+    if( ( it == el.quad_sq.end() ) || ( it->first != var ) ) {
+     ok = false;
+     break;
+     }
+    sj = it->second;
+    }
+   if( ! el.varsol ) {
+    if( sj != 0 ) {
+     ok = false;
+     break;
+     }
+    continue;
+    }
+   if( f_lazy_eval )
+    sj -= xj * xj;
+   dv += dq * sj;
+   }
+
+  if( ok )
+   el.value += w * dv;
+  else
+   drop.push_back( k );
   }
 
  // the inner Block now holds the last pool Solution; mark that no pool entry
  // is "the current one" so later queries take the eager fast path
  LastSolution = g_pool.size();
 
+ return( drop );
+
  }  // end( LagBFunction::eager_pool_cost_delta )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::eager_pool_shift( double s )
+{
+ if( f_lazy_eval || NoSol || ( s == 0 ) || ( ! std::isfinite( s ) ) )
+  return;
+
+ for( Index k = 0 ; k < f_max_glob ; ++k )
+  if( g_pool[ k ].sol )
+   g_pool[ k ].value += s;
+
+ }  // end( LagBFunction::eager_pool_shift )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagBFunction::write_pool_entry( Index k )
+{
+ if( ! g_pool[ k ].sol )
+  return( false );
+
+ // the inner Block may be already past the Modification being handled, a
+ // Variable having been fixed after it at a value other than that of the
+ // entry: the write stops there, and the entry, no longer feasible, is
+ // deleted when the Modification of the fixing is handled
+ try {
+  g_pool[ k ].sol->write( v_Block.front() );
+  }
+ catch( const std::domain_error & ) {
+  return( false );
+  }
+ return( true );
+
+ }  // end( LagBFunction::write_pool_entry )
 
 /*--------------------------------------------------------------------------*/
 
@@ -4916,9 +5239,8 @@ void LagBFunction::eager_pool_cost_removal(
              "LagBFunction::eager_pool_cost_removal: inconsistent sizes" ) );
 
  for( Index k = 0 ; k < f_max_glob ; ++k ) {
-  if( ! g_pool[ k ].sol )
+  if( ! write_pool_entry( k ) )
    continue;
-  g_pool[ k ].sol->write( v_Block.front() );
   double dv = 0;
   for( Index j = 0 ; j < vars.size() ; ++j )
    dv -= costs[ j ] * static_cast< ColVariable * >( vars[ j ] )->get_value();
@@ -4931,6 +5253,56 @@ void LagBFunction::eager_pool_cost_removal(
  LastSolution = g_pool.size();
 
  }  // end( LagBFunction::eager_pool_cost_removal )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::drop_quad_sq( c_Vec_p_Var & vars )
+{
+ std::vector< const Variable * > rmvd( vars.begin() , vars.end() );
+ std::sort( rmvd.begin() , rmvd.end() , std::less< const Variable * >() );
+ for( auto & el : g_pool )
+  if( ! el.quad_sq.empty() )
+   el.quad_sq.erase( std::remove_if( el.quad_sq.begin() , el.quad_sq.end() ,
+				     [ & rmvd ]( const auto & p ) {
+				      return( std::binary_search(
+				       rmvd.begin() , rmvd.end() , p.first ,
+				       std::less< const Variable * >() ) );
+				      } ) , el.quad_sq.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+LagBFunction::Subset LagBFunction::eager_pool_quad_removal(
+				 c_Vec_p_Var & vars , c_Vec_FunctionValue & costs ,
+				 double w , const v_quad_delta & qd ,
+				 bool quad_known )
+{
+ if( NoSol )
+  return( Subset() );
+
+ // the quadratic coefficients are not known: no constant can be updated,
+ // but under lazy only the correction of the convexified entries depends
+ // on them
+ if( ! quad_known ) {
+  Subset drop;
+  for( Index k = 0 ; k < f_max_glob ; ++k )
+   if( g_pool[ k ].sol && ( ( ! f_lazy_eval ) || g_pool[ k ].convexified ) )
+    drop.push_back( k );
+  return( drop );
+  }
+
+ // the removal is the change of the costs of vars to 0
+ v_coeff_pair rc;
+ rc.reserve( vars.size() );
+ std::vector< std::pair< Index , double > > jdeltas;
+ for( Index i = 0 ; i < vars.size() ; ++i ) {
+  rc.emplace_back( static_cast< ColVariable * >( vars[ i ] ) , 0 );
+  if( costs[ i ] != 0 )
+   jdeltas.emplace_back( i , - costs[ i ] );
+  }
+
+ return( eager_pool_cost_delta( rc , jdeltas , w , qd ) );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -5013,9 +5385,10 @@ void LagBFunction::update_CostMatrix_ModVarsAddd( Index h ,
 
 /*--------------------------------------------------------------------------*/
 
-void LagBFunction::update_CostMatrix_ModVarsRngd( Index h ,
-                                                  c_Vec_p_Var & vars ,
-                                                  c_Range & rng )
+LagBFunction::Subset LagBFunction::update_CostMatrix_ModVarsRngd(
+				       Index h , c_Vec_p_Var & vars ,
+				       c_Range & rng , const v_quad_delta & qd ,
+				       bool quad_known )
 {
  f_active_dirty = true;  // variable structure changes -> v_active must rebuild
 
@@ -5032,7 +5405,7 @@ void LagBFunction::update_CostMatrix_ModVarsRngd( Index h ,
  // have been deleted
 
  if( vars.empty() || ( rng.second <= rng.first ) )
-  return;
+  return( Subset() );
 
  // the index of the modified Objective is provided by the caller: it cannot
  // be recovered here from the Variable in the Modification, since an inner
@@ -5046,15 +5419,19 @@ void LagBFunction::update_CostMatrix_ModVarsRngd( Index h ,
  #endif
 
  // The Variable are already absent from obj, but CostMatrix still carries
- // their old original costs. Keep eager pool constants aligned before those
- // columns are erased/moved. For a DQuadFunction the removed quadratic term
- // is not available in the Modification, so this exact affine update is only
- // performed for LinearFunction Objectives.
- if( ! v_ObjIsQuad[ h ] ) {
-  Vec_FunctionValue costs( vars.size() );
-  for( Index i = 0 ; i < vars.size() ; ++i )
-   costs[ i ] = CM[ rng.first + i ].first;
+ // their old original costs. Keep the pool constants aligned before those
+ // columns are erased/moved: for a DQuadFunction the removed quadratic
+ // terms come with the Modification [see quad_removal()].
+ Subset drop;
+ Vec_FunctionValue costs( vars.size() );
+ for( Index i = 0 ; i < vars.size() ; ++i )
+  costs[ i ] = CM[ rng.first + i ].first;
+ if( ! v_ObjIsQuad[ h ] )
   eager_pool_cost_removal( vars , costs , obj_w( h ) );
+ else {
+  drop = eager_pool_quad_removal( vars , costs , obj_w( h ) , qd ,
+				  quad_known );
+  drop_quad_sq( vars );
   }
  m_column tempCM;     // CostMatrix elements to be re-added
 
@@ -5079,13 +5456,16 @@ void LagBFunction::update_CostMatrix_ModVarsRngd( Index h ,
              std::make_move_iterator( tempCM.begin() ),
              std::make_move_iterator( tempCM.end() ) );
 
+ return( drop );
+
 }  // end( LagBFunction::update_CostMatrix_ModVarsRngd )
 
 /*--------------------------------------------------------------------------*/
 
-void LagBFunction::update_CostMatrix_ModVarsSbst( Index h ,
-                                                  c_Vec_p_Var & vars ,
-                                                  c_Subset & sbst )
+LagBFunction::Subset LagBFunction::update_CostMatrix_ModVarsSbst(
+				       Index h , c_Vec_p_Var & vars ,
+				       c_Subset & sbst , const v_quad_delta & qd ,
+				       bool quad_known )
 {
  f_active_dirty = true;  // variable structure changes -> v_active must rebuild
 
@@ -5102,15 +5482,14 @@ void LagBFunction::update_CostMatrix_ModVarsSbst( Index h ,
  // have been deleted
 
  if( vars.empty() )
-  return;
+  return( Subset() );
 
  // an empty subset means that all the Variable have been removed, the i-th
  // of vars() having been the i-th of the Objective [see FunctionModVarsSbst],
  // which is the range version with the whole range
- if( sbst.empty() ) {
-  update_CostMatrix_ModVarsRngd( h , vars , Range( 0 , vars.size() ) );
-  return;
-  }
+ if( sbst.empty() )
+  return( update_CostMatrix_ModVarsRngd( h , vars , Range( 0 , vars.size() ) ,
+					 qd , quad_known ) );
 
  // the index of the modified Objective is provided by the caller: it cannot
  // be recovered here from the Variable in the Modification, since an inner
@@ -5125,11 +5504,16 @@ void LagBFunction::update_CostMatrix_ModVarsSbst( Index h ,
 
  // See the range version above. subset() and vars() have positional
  // correspondence, so retain that order while collecting the old costs.
- if( ! v_ObjIsQuad[ h ] ) {
-  Vec_FunctionValue costs( vars.size() );
-  for( Index i = 0 ; i < vars.size() ; ++i )
-   costs[ i ] = CM[ sbst[ i ] ].first;
+ Subset drop;
+ Vec_FunctionValue costs( vars.size() );
+ for( Index i = 0 ; i < vars.size() ; ++i )
+  costs[ i ] = CM[ sbst[ i ] ].first;
+ if( ! v_ObjIsQuad[ h ] )
   eager_pool_cost_removal( vars , costs , obj_w( h ) );
+ else {
+  drop = eager_pool_quad_removal( vars , costs , obj_w( h ) , qd ,
+				  quad_known );
+  drop_quad_sq( vars );
   }
  m_column tempCM;     // CostMatrix elements to be re-added
 
@@ -5150,6 +5534,8 @@ void LagBFunction::update_CostMatrix_ModVarsSbst( Index h ,
   CM.insert( CM.end() ,
              std::make_move_iterator( tempCM.begin() ),
              std::make_move_iterator( tempCM.end() ) );
+
+ return( drop );
 
 }  // end( LagBFunction::update_CostMatrix_ModVarsSbst )
 

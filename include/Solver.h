@@ -113,7 +113,7 @@ class Block;                // forward definition of Block
  * - a Solver can (attempt at) solve the model, i.e., obtain at least one 
  *   feasible solution (to within the required tolerance for each Block,
  *   see Block::is_feasible()) that is also provably optimal to within the
- *   required accuracy, see SetPar() below; upon termination it will provide
+ *   required accuracy, see set_par() below; upon termination it will provide
  *   a full account about how the solution attempt went [see sol_type below];
  *
  * - a Solver may be able to provide multiple solutions to the problem for
@@ -163,7 +163,7 @@ class Solver : public ThinComputeInterface
   *
   * - kOK has to be taken to specifically mean that the Solver obtained at
   *   least one feasible solution (to within the required tolerance for each
-  *   Block, see Block::set_BlockConfiguration()) that is also provably
+  *   Block, see Block::is_feasible()) that is also provably
   *   optimal to within the required accuracy; in other words, it stands for
   *   "optimal solution found". Note that this usually means that Solver has
   *   some "certificate of optimality", which may be of extreme interest for
@@ -184,7 +184,7 @@ class Solver : public ThinComputeInterface
   *   specific error, kLowPrecision, is already provided for the case where
   *   the issue is not numerical, but inherent in what the solver is
   *   (heuristic, hence explicitly incapable of solving every instance to
-  *   optimality. */
+  *   optimality). */
 
  enum sol_type {
   kUnbounded = kUnEval + 1 ,  ///< the model is provably unbounded
@@ -197,7 +197,7 @@ class Solver : public ThinComputeInterface
   * chosen (large or small enough) value, see set_unbounded_threshold(). This
   * is by no means a "failure" to find an optimal solution, but rather one of
   * the "good ways" in which compute() can end. Also, note that this usually
-  * means that Solver has some "certificate of infeasibility", which may be of
+  * means that Solver has some "certificate of unboundedness", which may be of
   * extreme interest for the user. However, the actual form of the certificate
   * (a ray of the polyhedron, a directed cycle of negative weight, ...) is
   * highly dependent on the nature of the problem solved, and therefore it is
@@ -221,7 +221,7 @@ class Solver : public ThinComputeInterface
   * tolerance for each Block) and/or to reach the required accuracy, not
   * because it is not in principle capable of doing so (see kLowPrecision) or
   * for some kind of error (see kError), but because the maximum running time
-  * it is allowed to operate [see SetPar() and the corresponding dblMaxTime
+  * it is allowed to operate [see set_par() and the corresponding dblMaxTime
   * value] is elapsed. Note that calling compute() again resets the time
   * counter, allowing the Solver to proceed further in the solution process.
   * An *exact* Solver should always eventually return one among kOK,
@@ -236,7 +236,7 @@ class Solver : public ThinComputeInterface
   * Block) and/or to reach the required accuracy, not because it is not in
   * principle capable of doing so (see kLowPrecision) or for some kind of
   * error (see kError), but because the maximum "number of iterations" it is
-  * allowed to execute [see SetPar() and the corresponding intMaxIter value]
+  * allowed to execute [see set_par() and the corresponding intMaxIter value]
   * has been expended already. The concept of "what exactly an iteration is"
   * is clearly solver-dependent, and the user of the Solver need supposedly be
   * aware of which concrete :Solver it is actually using to be able to
@@ -588,7 +588,7 @@ class Solver : public ThinComputeInterface
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MySolver< int > one could
-  * pass "MySolver< int >" or "MySolver< int >" (even " M y S o l v e r < int >
+  * pass "MySolver<int>" or "MySolver< int >" (even " M y S o l v e r < int >
   * " would work).
   *
   * @param classname The name of the :Solver class that must be
@@ -597,11 +597,17 @@ class Solver : public ThinComputeInterface
  static Solver * new_Solver( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  const auto it = Solver::f_factory().find( classname_ );
-  if( it == Solver::f_factory().end() )
+  auto f = find_in_factory( classname_ );
+  // not linked: the plugin that registers it, if any [see SMSFactory.h],
+  // which another thread may have just loaded
+  if( ! f ) {
+   SMSpp_load_plugin( classname_ );
+   f = find_in_factory( classname_ );
+   }
+  if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Solver factory" ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -613,15 +619,40 @@ class Solver : public ThinComputeInterface
   * applies a configuration that names the :Solver of a module that is not
   * there can then leave that one out, and say so, rather than dying on it.
   * The name is normalised as new_Solver() normalises it, hence the same
-  * spellings work here.
+  * spellings work here. As new_Solver(), it loads the plugin that registers
+  * the :Solver if the program is not linked to it, and a plugin that cannot
+  * be loaded does not hold it [see SMSpp_load_plugin()].
   *
   * @param classname The name of the :Solver class asked about. */
 
  static bool has_Solver( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  return( Solver::f_factory().find( classname_ ) !=
-	  Solver::f_factory().end() );
+  if( find_in_factory( classname_ ) )
+   return( true );
+  // not linked: the plugin that registers it, if any [see SMSFactory.h]
+  try {
+   SMSpp_load_plugin( classname_ );
+   }
+  catch( const std::runtime_error & ) {
+   return( false );
+   }
+  return( bool( find_in_factory( classname_ ) ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the names of the :Solver in the factory, in alphabetical order
+ /** The names of the :Solver classes that the factory holds now, i.e., of
+  * those linked into the program and of those of the plugins loaded so far
+  * [see SMSpp_load_plugin()]. */
+
+ static std::vector< std::string > get_factory_names( void ) {
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+  std::vector< std::string > names;
+  names.reserve( Solver::f_factory().size() );
+  for( const auto & el : Solver::f_factory() )
+   names.push_back( el.first );
+  return( names );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1144,9 +1175,9 @@ class Solver : public ThinComputeInterface
   * base ThinComputeInterface class.
   *
   * As a partial exception to this rule, if a Solver has been asked to
-  * provide "all" its stored solutions [see kMaxSol, kRAccSol, kAAccSol and
-  * kFAccSol above and new_var_solution() below], be them feasible or not, a
-  * new call to compute() after a return value of kOK is interpreted as
+  * provide "all" its stored solutions [see intMaxSol, dblRAccSol, dblAAccSol
+  * and dblFAccSol above and new_var_solution() below], be them feasible or
+  * not, a new call to compute() after a return value of kOK is interpreted as
   * "please do provide more solutions". The return value of compute() should
   * be the same (unless, for instance, a kError occurs), but the list of
   * available solutions might be replenished.
@@ -1490,6 +1521,26 @@ class Solver : public ThinComputeInterface
   * of the "groups" of Variable of the Block, as returned by
   * get_static_variables() and get_dynamic_variables(), need be changed.
   *
+  * One format is however the same for every :Solver, since it does not
+  * depend on how the sub-Block of an instance are numbered: the "meta" one,
+  * i.e., a
+  *
+  *   SimpleConfiguration< std::map< std::string , Configuration * > >
+  *
+  * mapping the classname() of a Block to the Configuration of that Block.
+  * The Block of the tree, starting from the one of the Solver, whose
+  * classname() is a key (or that the special key "*" covers, if any) have
+  * their part of the solution written as the Configuration they are mapped
+  * to says, nullptr meaning all of it, sub-Block included; that
+  * Configuration can be any that the Solver understands for that Block, a
+  * positional one or a "meta" one in its turn, which then chooses among the
+  * sub-Block of that Block. A Block that is not a key is not written, but
+  * its sub-Block are looked at in turn [see for_each_selected()]. A Solver
+  * whose solution comes in pieces larger than a Block, say, the components
+  * of a decomposition, writes a piece whole if any Block in it is chosen
+  * [see has_selected()], and so it may write more than it is asked for, but
+  * never less.
+  *
   * As a consequence to the fact that get_var_solution() can retrieve only "a
   * part" of the solution information, it may make sense to call it more than
   * once for each call to has_var_solution() or new_var_solution() that
@@ -1595,7 +1646,7 @@ class Solver : public ThinComputeInterface
   * don't have the concept of real objective function.
   *
   * Note that a Solver returning kUnbounded usually means that it has produced
-  * some "certificate of infeasibility", which may be of extreme interest for
+  * some "certificate of unboundedness", which may be of extreme interest for
   * the user. However, the actual form of the certificate (a ray of the
   * polyhedron, a directed cycle of negative weight, ...) is highly dependent
   * on the nature of the problem solved, and therefore it is not possible to
@@ -1740,7 +1791,7 @@ class Solver : public ThinComputeInterface
   *
   * - calls either get_var_solution() or get_var_direction() depending on
   *   which among has_var_solution() and has_var_direction() is true (if
-  *   none it returns nullptr, if both it check and returns solutions first)
+  *   none it returns nullptr, if both it checks and returns solutions first)
   *   to have the solution / direction written in the Variable of the Block;
   *
   * - calls Block::get_Solution() to retrieve the Solution object;
@@ -1945,8 +1996,8 @@ class Solver : public ThinComputeInterface
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
   static const std::array< int , 5 > dflt_int_par = {
    Inf< int >() ,  // intMaxIter
-   0 ,             // intEverykIt
    0 ,             // intMaxThread
+   0 ,             // intEverykIt
    1 ,             // intMaxSol
    0               // intLogVerb
    };
@@ -2234,7 +2285,7 @@ class Solver : public ThinComputeInterface
   // try to acquire lock, spin on failure
   while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
 
-  if( std::dynamic_pointer_cast< const NBModification >( mod ) )
+  if( memo_pointer_cast< const NBModification >( mod ) )
    v_mod.clear();
 
   v_mod.push_back( mod );
@@ -2369,6 +2420,17 @@ class Solver : public ThinComputeInterface
   * Use Idiom" that solves the "static initialization order problem". */
 
  static SolverFactoryMap & f_factory( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the constructor of the named :Solver in the factory, empty if none
+ /** Read under the lock of the factories [see SMSpp_factory_mutex()], and
+  * returned so that the :Solver is constructed out of it. */
+
+ static SolverFactory find_in_factory( const std::string & classname ) {
+  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+  const auto it = Solver::f_factory().find( classname );
+  return( it == Solver::f_factory().end() ? SolverFactory() : it->second );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// empty placeholder for class-specific static initialization

@@ -7,15 +7,15 @@
  * by the values of the static and dynamic Variable and dual variables of
  * the Constraint of a Block.
  *
- * \author Antonio Frangioni \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \author Antonio Frangioni \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -171,7 +171,7 @@ class Solution
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MySolution< int > one
-  * could pass "MySolution< int >" or "MySolution< int >", or even
+  * could pass "MySolution<int>" or "MySolution< int >", or even
   * " M y S o l u t i o n < int > ".
   *
   * Note that :Solution objects are generally constructed by their :Block,
@@ -187,11 +187,17 @@ class Solution
  static Solution * new_Solution( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  const auto it = Solution::f_factory().find( classname_ );
-  if( it == Solution::f_factory().end() )
+  SolutionFactory f;
+  {
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+   const auto it = Solution::f_factory().find( classname_ );
+   if( it != Solution::f_factory().end() )
+    f = it->second;
+   }
+  if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Solution factory" ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -562,10 +568,10 @@ class Solution
   * This implies that there might be different Solution objects relative to
   * a given Block; say, the "original ones" corresponding to combinatorial
   * solutions (a path, represented by a predecessor function) and the "scaled
-  * ones) produced by scaling and/or summing (see sum()) below (say, a double
+  * ones" produced by scaling and/or summing (see sum()) below (say, a double
   * for each arc of the graph). Thus, scale() might return a Solution object
   * that, while being appropriate for the original Block, may in fact be "of
-  * a different type" than the originating one". The requirement is that the
+  * a different type" than the originating one. The requirement is that the
   * newly created Solution must be a "general" one, in the sense that it
   * makes sense (obviously) to scale it, and also to *sum* it with other
   * Solution objects, see sum(). The method in the base class returns
