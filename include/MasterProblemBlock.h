@@ -69,8 +69,8 @@
  *   the level/global-LB rows, ...), and an FRealObjective with the
  *   stabilizing quadratic term plus the linear part.
  *
- * Three stabilization schemes are supported, selected via the
- * MasterProblemBlock::stabilization_type enum:
+ * The stabilization scheme is selected via the
+ * MasterProblemBlock::stabilization_type enum, whose six values are:
  *
  * - **Proximal**: quadratic term (1/2t) || d ||^2_2 in (P), equivalently
  *   - (t/2) || z ||^2_2 in (D);
@@ -78,8 +78,15 @@
  * - **Level**: an additional level constraint v <= f_lev together with a
  *   non-negative multiplier omega in the dual;
  *
- * - **Doubly-Stabilized**: combines both, see [Astorino, Frangioni,
- *   Fuduli, Gorgone, MP 2017].
+ * - **Doubly-Stabilized**: combines both, see [de Oliveira, Solodov,
+ *   MP 2016];
+ *
+ * - **None**: no stabilization, i.e., the cutting-plane (Kelley) master;
+ *
+ * - **Trust Region**: the hard box || d ||_inf <= t;
+ *
+ * - **Upper-Lower**: a pair of upper / lower centres, a reserved value that
+ *   the construction of the MP rejects [see stabilization_type].
  *
  * Following the SMS++ distinction between physical and abstract
  * representations, the physical representation of a MasterProblemBlock is the
@@ -115,11 +122,11 @@
  *
  *  http://www.di.unipi.it/~frangio/abstracts.html#SIOPT02
  *
- * \author Antonio Frangioni \n
+ * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Enrico Calandrini \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -127,7 +134,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Enrico Calandrini, Donato Meoli
+ * \copyright &copy; by Enrico Calandrini, Antonio Frangioni, Donato Meoli
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -152,12 +159,14 @@
 #include "OneVarConstraint.h"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <iosfwd>
 #include <list>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -992,6 +1001,15 @@ class MasterProblemBlock : public Block {
  void remove_cut( int k , int slot );
 
 /*--------------------------------------------------------------------------*/
+ /// remove the cuts occupying the slots in \p slots from B^k
+ /** Like calling remove_cut( k , s ) for every s in \p slots, but the rows
+  * of the PolyhedralFunction are deleted all at once with delete_rows(),
+  * hence with one Modification rather than one per cut; the empty slots in
+  * \p slots are ignored. */
+
+ void remove_cuts( int k , const std::vector< int > & slots );
+
+/*--------------------------------------------------------------------------*/
  /// replace the cut at slot \p slot of B^k with (g, alpha)
  /** Overwrites both the subgradient and the linearization error of the
   * cut at slot \p slot of B^k. \p g and \p alpha follow the same sign
@@ -1266,8 +1284,8 @@ class MasterProblemBlock : public Block {
  /// bulk replacement of the linearization errors of B^k
  /** Replaces the constant terms of the cuts B^k with the values in
   * \p alphas; \p alphas must have size at least equal to MaxBSize and is
-  * read slot-by-slot
-  * through slot_to_local[k], skipping empty slots. The underlying
+  * read at the slots holding a cut of HardCmps[k], in increasing order of
+  * slot, the other slots being skipped. The underlying
   * PolyhedralFunction issues one C05FunctionModLin per touched row (a future
   * optimisation could collapse them with a single modify_constants call). */
 
@@ -1355,6 +1373,23 @@ class MasterProblemBlock : public Block {
  /// query the master storage frame ( 0 = translated, 1 = raw/iterate )
 
  [[ nodiscard ]] int get_v2_form() const noexcept { return( f_v2_form ); }
+
+/*--------------------------------------------------------------------------*/
+ /// whether the dual MP of #kProximal keeps a fixed quadratic term
+ /** With \p fix, the dual MP of #kProximal has the variable
+  * \f$ z' = \sqrt{t} z \f$ in place of z: its quadratic term
+  * \f$ ( 1 / 2 ) \| z' \|^2 \f$ is that of \f$ ( t / 2 ) \| z \|^2 \f$ and
+  * does not change with t, which is in the coefficient
+  * \f$ 1 / \sqrt{t} \f$ of z'_j in the j-th coupling row instead (and in
+  * the linear coefficient of z'_j, if any, divided by \f$ \sqrt{t} \f$).
+  * The problem, its optimal value and the dual values of its rows are the
+  * same, and so is what get_z_vector(), get_d_vector() and get_z() give;
+  * but a Solver that drops its basis when the quadratic term of the
+  * Objective changes (as GUROBI does) re-optimizes from it when t does.
+  * Any other form of the MP ignores it. Set before configure(); switching
+  * mid-solve is not supported. */
+
+ void set_fixed_curvature( bool fix = true ) noexcept { f_fix_curv = fix; }
 
 /*--------------------------------------------------------------------------*/
  /// set the global lower bound LB on the value of the sum-function
@@ -1702,15 +1737,26 @@ class MasterProblemBlock : public Block {
   * be destabilized. The coordinates with \f$ \rho_j = 0 \f$, such as a bias
   * that is not regularised, simply keep the proximal parameter they had.
   *
+  * Under #kTrustRegion and #kNone the master has no quadratic term of its
+  * own, and the component is written as it is: the quadratic coefficient of
+  * coordinate j is \f$ \rho_j / 2 \f$, and in the translated form the
+  * linear one is shifted by \f$ \rho_j \bar{x}_j \f$, so the master is a
+  * quadratic program instead of a linear one. There the part of the
+  * aggregate that belongs to the component is its gradient
+  * \f$ b + \rho \lambda^* \f$ at the solution of the master, and its
+  * linearization error at the centre is
+  * \f$ \frac{1}{2} \sum_j \rho_j ( d^*_j )^2 \f$ [see get_z_vector() and
+  * get_aggregated_alpha()].
+  *
   * With \p rho empty or all-zero, which is the default, nothing at all
   * changes: this is why the quadratic component costs nothing when it is not
   * there. It must have one entry per Variable of the master.
   *
-  * Only the primal MP with #kProximal stabilization supports it: the dual MP
-  * would need the term dualized, and the level ones would need the level
-  * row, which is linear in the model, to carry it. Any stabilization but
-  * #kProximal, the trust region included, throws std::logic_error, and so
-  * does CreatePrimalMP() with any of them once the term is there. */
+  * Only the primal MP with #kProximal, #kTrustRegion or #kNone stabilization
+  * supports it: the dual MP would need the term dualized, and the level ones
+  * would need the level row, which is linear in the model, to carry it. Any
+  * other stabilization throws std::logic_error, and so does CreatePrimalMP()
+  * with any of them once the term is there. */
 
  void set_zeroth_quadratic( const std::vector< double > & rho );
 
@@ -1726,10 +1772,15 @@ class MasterProblemBlock : public Block {
   * \f]
   * an integer quadratic program, and a mixed-integer linear one, i.e., the
   * cutting-plane master over the integer points of the box, with
-  * \f$ t = \infty \f$ [see set_t()]. A master with integer coordinates has
-  * no dual solution: the multipliers of the cuts, hence the aggregated
-  * linearization error and subgradient, are not available, and only the
-  * primal solution and its value can be used [see get_master_bound()].
+  * \f$ t = \infty \f$ [see set_t()]. On a binary coordinate, i.e., an
+  * integer one with box \f$ [ 0 , 1 ] \f$, \f$ x_j^2 = x_j \f$, and its
+  * quadratic coefficient is moved into the linear one: with only binary
+  * coordinates the stabilized master is a mixed-integer linear program as
+  * well, with the same value at every integer point. A master with integer
+  * coordinates has no dual solution: the multipliers of the cuts, hence the
+  * aggregated linearization error and subgradient, are not available, and
+  * only the primal solution and its value can be used [see
+  * get_master_bound()].
   *
   * Only the primal MP in raw form [see set_v2_form()] supports it, since
   * that is where the Variable of the master are the x themselves: in the
@@ -1904,10 +1955,46 @@ class MasterProblemBlock : public Block {
  void set_max_time( double t );
 
 /*--------------------------------------------------------------------------*/
+ /// set the integrality tolerance of the master Solver to \p tol
+ /** Forwards `dblIntFeasTol = tol` to the first Solver registered to
+  * MasterProblemBlock via set_par [see MILPSolver::dblIntFeasTol]. No-op if
+  * no Solver is registered or if the Solver does not advertise the
+  * parameter. */
+
+ void set_int_feas_tol( double tol );
+
+/*--------------------------------------------------------------------------*/
+ /// stop the master Solver at the first point that improves on the centre
+ /** With a finite \p eps, each solve_master() gives the master Solver the
+  * cutoff (dblLwCutOff, the master being a minimization [see Solver.h])
+  * C - \p eps, C being the value of the Objective of the master at the
+  * stability centre with the model at the value of the function there,
+  * i.e., \f$ b \bar{x} + \sum_k f_k( \bar{x} ) \f$ plus the stabilization
+  * at \f$ \bar{x} \f$. The Objective at the point of the master is C plus
+  * the predicted decrease of the model [see get_FiBLambda()] plus the
+  * stabilization, which is nonnegative, hence a point whose value reaches
+  * the cutoff has a predicted decrease below - \p eps, and is different
+  * from the centre: a MIP Solver may stop there, with kCutOff and that
+  * point as its solution, rather than prove the optimality of the master
+  * [see MILPSolver::compute()], and solve_master() then reads it as a
+  * solution. An infinite \p eps, the default, sets no cutoff, which is what
+  * a master whose value is a bound has to have. Only the primal MP in raw
+  * form [see set_v2_form()] with the proximal stabilization or the trust
+  * region, with the values of the function at the centre [see
+  * set_x_bar()] and no easy component, has C: otherwise no cutoff is set,
+  * whatever \p eps. The cutoff is only given to a Solver that advertises
+  * dblLwCutOff, and the one it had is overwritten as long as \p eps has
+  * ever been finite. */
+
+ void set_improvement_cutoff( double eps ) { f_impr_eps = eps; }
+
+/*--------------------------------------------------------------------------*/
  /// solve the Master Problem by triggering compute() on the inner Solver
  /** Forwards to the compute() method of the first Solver registered to
   * MasterProblemBlock through register_Solver(); throws std::logic_error if no
-  * Solver is attached. Returns the status returned by compute(). */
+  * Solver is attached. Returns the status returned by compute(), which is
+  * kCutOff, with the solution read as after kOK, when the cutoff of
+  * set_improvement_cutoff() has stopped the Solver. */
 
  int solve_master( void );
 
@@ -2010,7 +2097,7 @@ class MasterProblemBlock : public Block {
   * must lie in [0, NumVars). Meaningful only after solve_master(). */
 
  [[nodiscard]] double get_z( int j ) const {
-  return( Var_z_idx[ j ]->get_value() );
+  return( Var_z_idx[ j ]->get_value() / z_scale() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2519,6 +2606,10 @@ class MasterProblemBlock : public Block {
 
  double f_kappa = Inf< double >();  ///< radius of the local branching
 
+ /// the eps of set_improvement_cutoff(), and whether it has been finite
+ double f_impr_eps = Inf< double >();
+ bool f_impr_set = false;
+
  std::list< FRowConstraint > LBranchCns;     ///< the local branching
                                              ///< constraint, if any
  std::list< FRowConstraint > RevLBranchCns;  ///< the reverse ones
@@ -2621,8 +2712,8 @@ class MasterProblemBlock : public Block {
  // ( add_cut / modify_cut / modify_alpha / get_raw_aggregated_alpha )
  // reduces to the plain displacement frame
  const std::vector< double > & cut_ref() const {
-  return ( ( f_xref_tol > 0.0 ) &&
-           ( f_x_ref.size() == f_x_bar.size() ) ) ? f_x_ref : f_x_bar;
+  return( ( ( f_xref_tol > 0.0 ) &&
+            ( f_x_ref.size() == f_x_bar.size() ) ) ? f_x_ref : f_x_bar );
   }
 
  [[nodiscard]] double get_master_objective_value() const;
@@ -2637,6 +2728,18 @@ class MasterProblemBlock : public Block {
                     ///< caller does not have to re-call set_LB
 
  double f_lev;      ///< current value of the level f_lev (level / doubly only)
+
+ bool f_fix_curv = false;  ///< fixed quadratic term [see set_fixed_curvature()]
+
+ /// whether Var_z holds z' = sqrt( t ) z [see set_fixed_curvature()]
+ [[nodiscard]] bool z_scaled( void ) const {
+  return( f_fix_curv && ( ! IsPrimal ) && ( StblType == kProximal ) );
+  }
+
+ /// the factor between Var_z and z, i.e., sqrt( t ) or 1
+ [[nodiscard]] double z_scale( void ) const {
+  return( z_scaled() ? std::sqrt( t_stab ) : 1.0 );
+  }
 
  int f_v2_form = 0; ///< master storage frame: 0 = translated/displacement
                     ///< (default, production; cuts in the lin-error frame,
@@ -2772,8 +2875,13 @@ class MasterProblemBlock : public Block {
                     ///< refresh a subset of b coefficients in the primal
                     ///< level row
 
+ [[nodiscard]] double improvement_cutoff( void ) const;
+                    ///< the cutoff of set_improvement_cutoff(), - INF if
+                    ///< there is none
+
  [[nodiscard]] bool is_binary( Index j ) const;
-                    ///< whether coordinate j is integer with box [ 0 , 1 ]
+                    ///< whether coordinate j is integer with box [ 0 , 1 ],
+                    ///< whose proximal term is then linear, x_j^2 = x_j
 
  void local_branching_row( FRowConstraint & row , bool reverse );
                     ///< write in row Delta( x , x_bar ) <= kappa, or
@@ -2862,17 +2970,76 @@ class MasterProblemBlock : public Block {
  static PolyhedralFunctionBlock *
  pfb_at( const std::vector< Block * > & HardCmps , int k , const char * fn );
 
+ int local_of( int k , int slot ) const {
+  return( ( slot >= 0 ) && ( slot < int( slot_owner.size() ) ) &&
+	       ( slot_owner[ slot ] == k )
+	     ? slot_local[ slot ]
+	     : -1 );
+  }
+ ///< the local row of the cut of HardCmps[ k ] in \p slot
+ ///< (in range), -1 if the slot holds no cut of k
+
+ /// records in cut_index[ k ] that \p slot holds \p row, as it is stored
+ /** Nothing is done if cut_index[ k ] is not there, as find_identical_cut()
+  * then builds it from the rows. */
+
+ void cut_index_add( int k , int slot , const std::vector< double > & row ,
+		     bool is_vert ) const;
+
+ /// makes find_identical_cut() build cut_index again from the rows
+
+ void cut_index_drop( void ) const { cut_index.clear(); }
+
+ /// the hash of cut_index: the hash of a row is already a hash
+
+ struct RowHashHash
+ {
+  std::size_t operator()( std::size_t x ) const { return( x ); }
+  };
+
 /*--------------------------------------------------------------------------*/
 /*---------------------------- PRIVATE FIELDS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
- /// slot -> local-row mapping into PolyhedralFunction::v_A of HardCmps[k]
- /** slot_to_local[k] has size MaxBSize: slot_to_local[k][s] is the local
-  * index of the cut occupying slot s in the PolyhedralFunction of the k-th
-  * hard component, or -1 if the slot is empty. PolyhedralFunction rows shift
-  * on delete_row(); this map absorbs the shift so that the slot, the
-  * persistent name of a cut, stays intact across remove_cut() calls. */
- std::vector< std::vector< int > > slot_to_local;
+ /// hard component owning each slot
+ /** slot_owner has size MaxBSize: slot_owner[ s ] is the index k of the
+  * hard component whose cut occupies slot s, or -1 if the slot is empty; a
+  * slot has at most one occupant across all the components. */
+ std::vector< int > slot_owner;
+
+ /// local row of the cut occupying each slot
+ /** slot_local[ s ] is the index of the row of the cut occupying slot s in
+  * the PolyhedralFunction of HardCmps[ slot_owner[ s ] ], or -1 if the slot
+  * is empty. PolyhedralFunction rows shift on delete_row(); this map absorbs
+  * the shift so that the slot, the persistent name of a cut, stays intact
+  * across remove_cut() calls. */
+ std::vector< int > slot_local;
+
+ /// slot of each row of the PolyhedralFunction of HardCmps[ k ]
+ /** local_to_slot[ k ][ i ] is the slot of the cut stored in row i of the
+  * PolyhedralFunction of HardCmps[ k ], or -1 if that row has no slot; it
+  * is the inverse of slot_local, and lets remove_cut() renumber only the
+  * rows of the component that follow the deleted one. */
+ std::vector< std::vector< int > > local_to_slot;
+
+ /// the slots of the cuts of each hard component by the hash of their row
+ /** cut_index[ k ] maps the hash of a row of the PolyhedralFunction of
+  * HardCmps[ k ], as it is stored, by a hash_combine() of its values
+  * (+0 for -0) from seed 1 for a vertical row and 0 for a diagonal one,
+  * to the slots that
+  * were given that row. A slot may since have been emptied or given another
+  * row: find_identical_cut() compares the row of each slot it finds, so
+  * cut_index[ k ] need only have the current row of every slot. It is
+  * built by find_identical_cut() when cut_index has not one table per hard
+  * component, or when cut_index_n[ k ] exceeds twice the rows by more than
+  * a constant, the stale slots being then too many; it is not kept for a
+  * component with fewer rows than a threshold, whose rows find_identical_cut()
+  * compares one by one. */
+ mutable std::vector< std::unordered_map< std::size_t , std::vector< int > ,
+					  RowHashHash > > cut_index;
+
+ /// the slots recorded in cut_index[ k ], Inf if it is not built
+ mutable std::vector< std::size_t > cut_index_n;
 
  /// set of sub-Blocks the inner Solver must ignore; populated by
  /// configure() (and/or by the two-argument register_Solver() overload)

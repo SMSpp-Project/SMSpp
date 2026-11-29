@@ -6,11 +6,11 @@
  * base class (SMSpp_insert_in_factory_h and SMSpp_insert_in_factory_cpp_*),
  * and the few helpers they use.
  *
- * \author Antonio Frangioni \n
+ * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Rafael Durbano Lobato \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -18,7 +18,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*------------------------------ DEFINITIONS -------------------------------*/
@@ -35,8 +35,11 @@
 // standard C++ libraries (alphabetical order)
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <map>
+#include <shared_mutex>
 #include <string>
+#include <string_view>
 
 // boost libraries
 #include "boost/function.hpp"
@@ -71,10 +74,16 @@ namespace SMSpp_di_unipi_it
  * corresponding factory. As the name says, they have to be put respectively
  * in the private part of < class name > declaration in the .h, and in the
  * .cpp of < class name > (if any, in *exactly one* .cpp otherwise). The "_k"
- * versions of the _cpp macro refer to the fact that the constructor of the
- * base class has k parameters. The further "_t" versions need be used if the
- * class is template, since then a template specialization is needed and this
- * requires adding "template<>" at proper places.
+ * versions of the _cpp macro refer to the number k of the parameters of the
+ * constructor that the factory of the base class calls: "_0" is for the
+ * factories that construct the object with no parameters, i.e., all but that
+ * of Block, and "_1" for that of Block, which passes the father [see
+ * Block::new_Block()]. Since boost::factory forwards any number of arguments
+ * (see below), the two versions expand to the same code, and one used in
+ * place of the other compiles and works as well. The further "_t" versions
+ * need be used if the class is template, since then a template
+ * specialization is needed and this requires adding "template<>" at proper
+ * places.
  *
  * IMPORTANT NOTE: while the macros properly define the code in the object,
  * it has to be actually included in the final executable. If a component
@@ -91,22 +100,34 @@ namespace SMSpp_di_unipi_it
  * been included due to having been aggressively optimised out by the linker.
  * In this case, one must either forcibly include an object of the specific
  * type in the final main (which requires also \#include-ing the corresponding
- * headers, and it is therefore best avoided), or use options of the linker
- * that disable this optimization; at the time of writing this is
- * "--no-as-needed" for g++ (to be passed as "-Wl,--no-as-needed" if the
- * linker is invoked via the compiler), and "-all_load" for clang++. Note that
- * the behaviour depends on the default settings of the linker and therefore
- * it may change even for the same compiler toolchain on different OS
- * distributions. For this reason SMSpp_insert_in_factory_cpp_0 and
+ * headers, and it is therefore best avoided), or ask the linker to keep the
+ * code. What is dropped, and the option that keeps it, depend on the kind
+ * of library:
+ *
+ * - from a static library the linker extracts only the objects that some
+ *   symbol of the link asks for, and those of the registrations are asked
+ *   for by none; the whole library is kept by "--whole-archive" with the
+ *   GNU linker, "-force_load" (or "-all_load") with ld64 and "/WHOLEARCHIVE"
+ *   with MSVC;
+ *
+ * - a shared library is dropped when no symbol of it is asked for by a
+ *   regular object, which the ELF linker does under "--as-needed" (the
+ *   default of some distributions) and which "--no-as-needed" prevents.
+ *
+ * Since the behaviour depends on the default settings of the linker, and
+ * therefore it may change even for the same compiler toolchain on different
+ * OS distributions, SMSpp_insert_in_factory_cpp_0 and
  * SMSpp_insert_in_factory_cpp_1 also define the empty extern "C" function
- * SMSpp_force_load_< class name >, and the CMake target of a module built
- * as a shared library tells whoever links it to keep the one of the class
- * named after the module, which keeps the whole library and therefore all
- * its classes: by "/INCLUDE:" with MSVC, by "-u" with ld64 (where the
- * symbol has a leading '_') and with MinGW, while the ELF linker, which
- * keeps a library only for the symbols that a regular object asks for, is
- * given "--no-as-needed". An executable not linked to these targets has to
- * pass the same options by itself.
+ * SMSpp_force_load_< class name >. The CMake target of a module built as a
+ * shared library [see smspp_keep_module() in SMSppModule.cmake] compiles
+ * into whoever links it a small source whose static object calls the
+ * function of the class named after the module: a library that provides a
+ * symbol to a regular object is kept by every linker, and with it all its
+ * classes. The static libraries are instead linked whole by the WHOLE_ARCHIVE
+ * feature of CMake [see smspp_keep_modules()]. The makefiles pass
+ * "--no-as-needed" on Linux and "-u" of the same function on Windows [see
+ * lib/makefile-shared]. An executable built otherwise has to do one of these
+ * things by itself.
  * @{ */
 
 /** The macro defines a very small, "fake" class _init. Its only meaning is to
@@ -163,6 +184,48 @@ template< typename T >
 struct t;
 template< typename T , class U >
 struct t< T( U ) > { using type = U; };
+
+/* The name of a class as the factories index it, i.e., stripped of the
+ * whitespaces and of all the enclosing pairs of parentheses as
+ * SMSpp_classname_normalise() does, computed at compile time from the
+ * string literal \p name (the stringified name of the class in the
+ * SMSpp_insert_in_factory_cpp_* macros) into the first size characters of
+ * str. */
+
+template< std::size_t N >
+struct name_buffer {
+ char str[ N ] = {};
+ std::size_t size = 0;
+ };
+
+template< std::size_t N >
+consteval name_buffer< N > normalised_name( const char ( & name )[ N ] ) {
+ name_buffer< N > nb;
+ for( std::size_t i = 0 ; i + 1 < N ; ++i )  // name[ N - 1 ] is the '\0'
+  switch( name[ i ] ) {
+   case( ' ' ): case( '\t' ): case( '\n' ):
+   case( '\v' ): case( '\f' ): case( '\r' ):
+    break;
+   default:
+    nb.str[ nb.size++ ] = name[ i ];
+   }
+ std::size_t first = 0;
+ while( nb.size && ( nb.str[ first ] == '(' ) ) {
+  ++first;
+  nb.size -= nb.size > 1 ? 2 : 1;
+  }
+ for( std::size_t i = 0 ; i < nb.size ; ++i )
+  nb.str[ i ] = nb.str[ first + i ];
+ for( std::size_t i = nb.size ; i < N ; ++i )
+  nb.str[ i ] = '\0';
+ return( nb );
+ }
+
+static_assert( std::string_view( normalised_name(
+		 "( ( MyBlock< std::pair< int , int > > ) )" ).str ) ==
+	       "MyBlock<std::pair<int,int>>" );
+static_assert( std::string_view( normalised_name( "MyBlock" ).str ) ==
+	       "MyBlock" );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -186,6 +249,41 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
   }
  return( std::move( str ) );
  }
+
+/*--------------------------------------------------------------------------*/
+/// loads the shared library that registers the class with the given name
+/** A class may be in a shared library that the program is not linked to,
+ * a "plugin": the factories call this function with the (normalised) name
+ * of a class that they do not hold, and if a plugin registers it, the
+ * plugin is loaded, which registers its classes as if it were linked, and
+ * kept loaded until the end. Which plugin registers which class is told by
+ * the tables, the files with extension .smspp, each next to its plugin
+ * and written by the build [see smspp_plugin() in SMSppModule.cmake]; every
+ * line of one is the name of a class and the file of the plugin, relative
+ * to the directory of the table. The tables are looked for in the
+ * directories of the environment variable SMSpp_PLUGIN_PATH (separated as
+ * in PATH), then in that of the plugins of the build tree, then in that of
+ * the library of SMS++ and in that of the libraries of its installation
+ * (which differ where the library is a DLL, installed with the programs),
+ * where the plugins are installed; a name is taken
+ * from the first directory whose tables have it.
+ *
+ * Returns true if a plugin has been loaded, false if no table has the name
+ * or its plugin is already loaded (and then the class is not there);
+ * throws std::runtime_error if the plugin cannot be loaded, e.g., because
+ * an external library it needs is not found. */
+
+bool SMSpp_load_plugin( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
+/// the lock of the factories
+/** With the plugins the factories are written while the program runs, when
+ * a thread loads a plugin [see SMSpp_load_plugin()], which holds the lock
+ * exclusively; who reads a factory, as Solver::new_Solver() does, holds it
+ * shared, and constructs the object out of the lock. The registrations of
+ * the classes linked into the program, made before main(), take no lock. */
+
+std::shared_mutex & SMSpp_factory_mutex( void );
 
 /*--------------------------------------------------------------------------*/
 /** The macros SMSpp_insert_in_factory_cpp_* do five things for the class
@@ -259,18 +357,18 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  *     THE ONE THAT IS USED TO INDEX THE FACTORY, IS STRIPPED OF ANY
  *     WHITESPACE AND ENCLOSING PARENTHESES. For instance, a template class
  *     like MyBlock< std::pair< int , int > > gets name
- *     "MyBlock< std::pair< int , int > >" (which is syntactically wrong due to
+ *     "MyBlock<std::pair<int,int>>" (which is syntactically wrong due to
  *     the closing ">>" instead of "> >", but after all it is only a string).
  *     This makes it possible to read it from a std::stream, where
  *     whitespaces are separators. If MyBlock derives from Block, it is then
  *     possible to create an object of class MyBlock with
  *
- *     new_Block( "MyBlock< std::pair< int , int > >" )
+ *     new_Block( "MyBlock<std::pair<int,int>>" )
  *
  *     Note that the implementation of Block::my_Block() automatically strips
  *     all the whitespaces from the input string, which means that
  *
- *     new_Block( " MyBlock< std::pair< int , int > > " )
+ *     new_Block( " MyBlock<  std::pair<  int  ,  int  >  > " )
  *
  *     (and any similar version) works as well; however, this depends on
  *     my_Block() preprocessing its input, the string in the factory is
@@ -338,14 +436,12 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * above) from ClassName.
  *
  * Finally, we remark that stripping the class name from whitespaces and
- * parentheses is done during the initialization of the static const
- * std::string my_name variable of _private_name() by using a lambda that is
- * defined and immediately called on ClassName. This operation hence happens
- * *at runtime*, although only once the first time that _private_name() is
- * called (which is immediately as the class is registered in the factory).
- * This is slightly inefficient since the stripping should rather happen at
- * compile time; as C++-20 arrives most of std::algorithms will be
- * constexpr-able and therefore this will hopefully be possible. */
+ * parentheses happens at compile time, by the consteval function
+ * SMSpp_type_traits::normalised_name() applied to the stringified ClassName;
+ * only the static const std::string _name of _private_name() is constructed
+ * at runtime, out of the stripped characters, the first time that
+ * _private_name() is called (which is immediately as the class is
+ * registered in the factory). */
 
 #define SMSpp_pp_cat_0( x , y ) x ## y
 #define SMSpp_pp_cat( x , y ) SMSpp_pp_cat_0( x , y )
@@ -361,8 +457,9 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
                                                                              \
  const std::string &                                                         \
  SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name( void ) {  \
-  static const std::string _name( SMSpp_classname_normalise(                 \
-                                            std::string( #__VA_ARGS__ ) ) ); \
+  static constexpr auto _n =                                                 \
+   SMSpp_type_traits::normalised_name( #__VA_ARGS__ );                       \
+  static const std::string _name( _n.str , _n.size );                        \
   return( _name );                                                           \
   }                                                                          \
                                                                              \
@@ -389,8 +486,9 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
                                                                              \
  const std::string &                                                         \
  SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name( void ) {  \
-  static const std::string _name( SMSpp_classname_normalise(                 \
-                                            std::string( #__VA_ARGS__ ) ) ); \
+  static constexpr auto _n =                                                 \
+   SMSpp_type_traits::normalised_name( #__VA_ARGS__ );                       \
+  static const std::string _name( _n.str , _n.size );                        \
   return( _name );                                                           \
   }                                                                          \
                                                                              \
@@ -416,8 +514,9 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
  template<>                                                                  \
  const std::string &                                                         \
  SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name( void ) {  \
-  static const std::string _name( SMSpp_classname_normalise(                 \
-                                            std::string( #__VA_ARGS__ ) ) ); \
+  static constexpr auto _n =                                                 \
+   SMSpp_type_traits::normalised_name( #__VA_ARGS__ );                       \
+  static const std::string _name( _n.str , _n.size );                        \
   return( _name );                                                           \
   }                                                                          \
                                                                              \
@@ -446,8 +545,9 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
  template<>                                                                  \
  const std::string &                                                         \
  SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name( void ) {  \
-  static const std::string _name( SMSpp_classname_normalise(                 \
-                                            std::string( #__VA_ARGS__ ) ) ); \
+  static constexpr auto _n =                                                 \
+   SMSpp_type_traits::normalised_name( #__VA_ARGS__ );                       \
+  static const std::string _name( _n.str , _n.size );                        \
   return( _name );                                                           \
   }                                                                          \
                                                                              \

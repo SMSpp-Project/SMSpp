@@ -749,8 +749,8 @@ void ComputeConfig::load( std::istream & input )
   std::string prev_name = last_name;
   for( unsigned int i = 0 ; i < count ; ++i ) {
    input >> eatcomments >> pairs[ i ].first >> eatcomments;
-   if constexpr( std::is_same_v< std::decay_t< decltype( pairs[ i ].second ) > ,
-				 double > )
+   if constexpr( std::is_same_v<
+		   std::decay_t< decltype( pairs[ i ].second ) > , double > )
     read_double( input , pairs[ i ].second );
    else
     input >> pairs[ i ].second;
@@ -946,6 +946,7 @@ void ComputeConfig::merge_overrides( std::istream & input )
    checkfail( input , sre );
    input.seekg( pos );
    checkfail( input , sre );
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
    if( Configuration::f_factory().find( SMSpp_classname_normalise(
 				 std::move( next ) ) ) ==
        Configuration::f_factory().end() )

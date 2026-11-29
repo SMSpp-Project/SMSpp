@@ -104,20 +104,22 @@ C05SumFunction::C05SumFunction( std::vector< C05Function * > && members ,
   throw( std::invalid_argument( "C05SumFunction: the sum has no members" ) );
 
  // when the "active" Variable are not given, they are the union of those of
- // the members, in the order in which the members give them
+ // the members, in the order in which the members give them, the map from
+ // each to its position telling which are there already
  if( v_vars.empty() )
   for( auto m : v_members ) {
    const auto n = m->get_num_active_var();
    for( Index i = 0 ; i < n ; ++i ) {
     const auto var = static_cast< ColVariable * >( m->get_active_var( i ) );
-    if( std::find( v_vars.begin() , v_vars.end() , var ) == v_vars.end() )
+    if( f_var2idx.emplace( var , v_vars.size() ).second )
      v_vars.push_back( var );
     }
    }
-
- f_var2idx.reserve( v_vars.size() );
- for( Index i = 0 ; i < v_vars.size() ; ++i )
-  f_var2idx.emplace( v_vars[ i ] , i );
+ else {
+  f_var2idx.reserve( v_vars.size() );
+  for( Index i = 0 ; i < v_vars.size() ; ++i )
+   f_var2idx.emplace( v_vars[ i ] , i );
+  }
 
  // the vectors of entries are drawn from a generator of the group's own, so
  // that a run is repeatable; the size of the group is only a fallback, since
@@ -194,10 +196,10 @@ C05SumFunction::Index C05SumFunction::member_of( const sp_Mod & mod ) const
   * be asked of both. */
 
  const Function * f = nullptr;
- if( const auto fmod = std::dynamic_pointer_cast< FunctionMod >( mod ) )
+ if( const auto fmod = memo_pointer_cast< FunctionMod >( mod ) )
   f = fmod->function();
  else
-  if( const auto vmod = std::dynamic_pointer_cast< FunctionModVars >( mod ) )
+  if( const auto vmod = memo_pointer_cast< FunctionModVars >( mod ) )
    f = vmod->function();
 
  if( f )
@@ -217,7 +219,8 @@ void C05SumFunction::add_Modification( sp_Mod mod , ChnlName chnl )
   * sum takes) does, and what it says about the sum is what its
   * sub-Modification say together. */
 
- if( const auto gmod = std::dynamic_pointer_cast< GroupModification >( mod ) ) {
+ if( const auto gmod =
+     memo_pointer_cast< GroupModification >( mod ) ) {
   group_Modification( gmod , chnl );
   return;
   }
@@ -292,7 +295,7 @@ void C05SumFunction::group_Modification(
 
   for( const auto & sub : gmod->sub_Modifications() ) {
    if( const auto sgmod =
-       std::dynamic_pointer_cast< GroupModification >( sub ) ) {
+       memo_pointer_cast< GroupModification >( sub ) ) {
     group_Modification( sgmod , chnl );   // a nested group is looked into
     continue;
     }
@@ -351,8 +354,8 @@ void C05SumFunction::flush_pending( ChnlName chnl )
   * unpredictable (NaN). */
 
  auto same = []( const sp_Mod & a , const sp_Mod & b ) -> bool {
-  const auto ca = std::dynamic_pointer_cast< C05FunctionMod >( a );
-  const auto cb = std::dynamic_pointer_cast< C05FunctionMod >( b );
+  const auto ca = memo_pointer_cast< C05FunctionMod >( a );
+  const auto cb = memo_pointer_cast< C05FunctionMod >( b );
   if( bool( ca ) != bool( cb ) )
    return( false );
   if( ! ca )
@@ -388,7 +391,7 @@ void C05SumFunction::flush_pending( ChnlName chnl )
    }
 
   if( merged ) {     // the merged one is built anew, the held ones are gone
-   if( const auto cout = std::dynamic_pointer_cast< C05FunctionMod >( out ) )
+   if( const auto cout = memo_pointer_cast< C05FunctionMod >( out ) )
     out = std::make_shared< C05FunctionMod >( this , cout->type() ,
                                               Subset( cout->which() ) ,
                                               shift , cB );
@@ -454,7 +457,7 @@ void C05SumFunction::member_Variables_changed(
 
   if( f_Observer && f_Observer->anyone_there_for( Function::eModFVars ) ) {
    sp_Mod out;
-      if( std::dynamic_pointer_cast< C05FunctionModVarsAddd >( vmod ) )
+      if( memo_pointer_cast< C05FunctionModVarsAddd >( vmod ) )
     out = std::make_shared< C05FunctionModVarsAddd >( this ,
                                      std::move( changed ) , first ,
                                      vmod->shift() , vmod->concerns_Block() );
@@ -512,12 +515,15 @@ void C05SumFunction::member_Variables_changed(
   positions[ i ] = where[ ord[ i ] ];
   }
 
- // take them out, keeping the order of the ones that stay
- auto gone = [ & sorted ]( const ColVariable * v ) {
-  return( std::find( sorted.begin() , sorted.end() , v ) != sorted.end() );
-  };
- v_vars.erase( std::remove_if( v_vars.begin() , v_vars.end() , gone ) ,
-               v_vars.end() );
+ // take them out by their positions, keeping the order of the ones that
+ // stay
+ Index kept = 0;
+ for( Index i = 0 , p = 0 ; i < v_vars.size() ; ++i )
+  if( ( p < positions.size() ) && ( positions[ p ] == i ) )
+   ++p;
+  else
+   v_vars[ kept++ ] = v_vars[ i ];
+ v_vars.resize( kept );
 
  f_var2idx.clear();
  f_var2idx.reserve( v_vars.size() );
@@ -530,8 +536,8 @@ void C05SumFunction::member_Variables_changed(
  if( f_Observer && f_Observer->anyone_there_for( Function::eModFVars ) ) {
   sp_Mod out;
     const bool strong =
-   std::dynamic_pointer_cast< C05FunctionModVarsRngd >( vmod ) ||
-   std::dynamic_pointer_cast< C05FunctionModVarsSbst >( vmod );
+   memo_pointer_cast< C05FunctionModVarsRngd >( vmod ) ||
+   memo_pointer_cast< C05FunctionModVarsSbst >( vmod );
   // a run of consecutive positions is a range, which is cheaper to read
   const bool range = ( positions.back() - positions.front() + 1 ) ==
                      positions.size();
@@ -572,7 +578,7 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
   * this is dealt with apart, since what the sum has to say about it is not
   * a Modification of its linearizations but one of its Variable. */
 
- if( const auto vmod = std::dynamic_pointer_cast< FunctionModVars >( mod ) ) {
+ if( const auto vmod = memo_pointer_cast< FunctionModVars >( mod ) ) {
   member_Variables_changed( vmod , chnl );
   return;
   }
@@ -588,7 +594,7 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
   * pool of the sum, and reported as such. */
 
  Subset gone;
- if( const auto cmod = std::dynamic_pointer_cast< C05FunctionMod >( fmod ) )
+ if( const auto cmod = memo_pointer_cast< C05FunctionMod >( fmod ) )
   if( cmod->type() == C05FunctionMod::GlobalPoolRemoved ) {
    gone = cmod->which();
    delete_linearizations( Subset( gone ) , true , eNoMod );
@@ -606,9 +612,9 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
 
  if( f_Observer && f_Observer->anyone_there_for( Function::eModFValues ) ) {
   sp_Mod out;
-  if( const auto cmod = std::dynamic_pointer_cast< C05FunctionMod >( fmod ) ) {
-   if( std::dynamic_pointer_cast< C05FunctionModRngd >( fmod ) ||
-       std::dynamic_pointer_cast< C05FunctionModSbst >( fmod ) )
+  if( const auto cmod = memo_pointer_cast< C05FunctionMod >( fmod ) ) {
+   if( memo_pointer_cast< C05FunctionModRngd >( fmod ) ||
+       memo_pointer_cast< C05FunctionModSbst >( fmod ) )
     out = std::make_shared< C05FunctionMod >( this ,
                                  C05FunctionMod::AllLinearizationChanged ,
                                  Subset() , cmod->shift() ,
@@ -620,7 +626,7 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
                                               cmod->concerns_Block() );
    }
   else
-   if( std::dynamic_pointer_cast< C05FunctionModLin >( fmod ) )
+   if( memo_pointer_cast< C05FunctionModLin >( fmod ) )
     out = std::make_shared< C05FunctionMod >( this ,
                                  C05FunctionMod::AllLinearizationChanged ,
                                  Subset() , fmod->shift() ,
@@ -842,7 +848,8 @@ int C05SumFunction::compute_parallel( bool changedvars ,
   int bad = kOK;
   for( Index h = from ; h < to ; ++h ) {
    const int s = ( h == from ) ? first : running[ h - from - 1 ].get();
-   if( ( s <= kUnEval ) || ( ( s >= kError ) && ( s != Solver::kLowPrecision ) ) )
+   if( ( s <= kUnEval ) ||
+       ( ( s >= kError ) && ( s != Solver::kLowPrecision ) ) )
     bad = s;
    else if( s == Solver::kLowPrecision )
     status = Solver::kLowPrecision;
@@ -911,7 +918,8 @@ int C05SumFunction::compute( bool changedvars )
   // returns only up to the accuracy it was given, which is what an inexact
   // oracle is, and the group is inexact with it; stopping here would leave
   // the other members unevaluated and the group without a value
-  if( ( s <= kUnEval ) || ( ( s >= kError ) && ( s != Solver::kLowPrecision ) ) )
+  if( ( s <= kUnEval ) ||
+      ( ( s >= kError ) && ( s != Solver::kLowPrecision ) ) )
    return( s );                    // an error ends it all
   if( s == Solver::kLowPrecision )  // an inexact member makes the sum inexact
    status = Solver::kLowPrecision;
@@ -1026,7 +1034,8 @@ bool C05SumFunction::random_combination( void )
  for( Index h = 0 ; h < k ; ++h ) {
   const auto m = v_members[ h ];
   for( Index n = 0 ; n < f_gp_size ; ++n )
-   if( m->is_linearization_there( n ) && ( ! m->is_linearization_vertical( n ) ) )
+   if( m->is_linearization_there( n ) &&
+       ( ! m->is_linearization_vertical( n ) ) )
     held[ h ].push_back( n );
 
   if( held[ h ].empty() )   // a member with nothing to contribute leaves the

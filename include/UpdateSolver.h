@@ -25,7 +25,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-#include "Solver.h"
+#include "Block.h"
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -79,7 +79,7 @@ public:
  /** Constructor. Takes and stores all the relevant parameters:
   *
   * @param R3B is (a pointer to) the "other" to which the Modification have
-  *        to be forwarded. If \p forward (see below) is true, then the
+  *        to be forwarded. If bit 0 of \p options (see below) is 0, then the
   *        Block that UpdateSolver is attached to (f_Block) is the original
   *        Block and R3B is the R3 Block produced by f_Block, hence the 
   *        Modification has to be map_forward from f_Block to R3B. Otherwise,
@@ -93,9 +93,9 @@ public:
   *        Modification, coded bit-wise:
   *
   *        - bit 0: if 0 the Modification are map_forward from f_Block to
-  *                 R3B, if 1 the Modification are map_back from R3B to
-  *                 f_Block
- *
+  *                 R3B, if 1 the Modification are map_back from f_Block
+  *                 to R3B
+  *
   *        - bit 1: if 0 Modification are mapped (either _forward or _back),
   *                 if 1 Modification are just passed to the R3B unchanged
   *
@@ -147,7 +147,7 @@ public:
 
  void set_issuePMod( ModParam issuePMod = eNoBlck ) { f_iPM = issuePMod; }
 
- void set_issueAMod( ModParam issueAMod = eNoBlck ) { f_iAM = issueAMod; }
+ void set_issueAMod( ModParam issueAMod = eModBlck ) { f_iAM = issueAMod; }
 
 /**@} ----------------------------------------------------------------------*/
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
@@ -181,7 +181,11 @@ public:
  /** This method is the core of the operation: rather than storing the
   * Modification to v_mod, it immediately invokes either
   * map_forward_Modification() or map_back_Modification() to "forward" it to
-  * the R3 Block (or original Block if the modified one was the R3 one). */
+  * the R3 Block (or original Block if the modified one was the R3 one).
+  * Unless the Modification is passed unchanged (bit 1 of the options), R3B
+  * is lock()-ed for the mapping if f_id does not own it already, and
+  * std::logic_error is thrown if it cannot be; the lock is released also
+  * if the mapping throws, the exception being passed on. */
 
  void add_Modification( sp_Mod & mod ) override final
  {
@@ -212,15 +216,24 @@ public:
   bool owned = f_R3B->is_owned_by( f_id );
   if( ( ! owned ) && ( ! f_R3B->lock( f_id ) ) )
    throw( std::logic_error(
-		    "UpdateSolver::add_Modification can't lock the R3B" ) );
+		    "UpdateSolver::add_Modification: can't lock the R3B" ) );
 
-  // now map the Modification
-  if( f_options & 1 )
-   f_R3B->map_back_Modification( f_Block , mod.get() ,
-				 f_R3C , f_iPM , f_iAM );
-  else
-   f_Block->map_forward_Modification( f_R3B , mod.get() ,
-				      f_R3C , f_iPM , f_iAM );
+  // now map the Modification; the R3B is unlocked whatever happens, also
+  // if the mapping throws
+  try {
+   if( f_options & 1 )
+    f_R3B->map_back_Modification( f_Block , mod.get() ,
+				  f_R3C , f_iPM , f_iAM );
+   else
+    f_Block->map_forward_Modification( f_R3B , mod.get() ,
+				       f_R3C , f_iPM , f_iAM );
+   }
+  catch( ... ) {
+   if( ! owned )
+    f_R3B->unlock( f_id );
+   throw;
+   }
+
   // finally, unlock the R3B
   if( ! owned )
    f_R3B->unlock( f_id );

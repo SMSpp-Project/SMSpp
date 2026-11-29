@@ -274,7 +274,7 @@ class AbstractBlock : public Block
   *   assumed.
   *
   * - if NumberInnerBlock > 0, and in particular it is
-  *   > get_first_inner_Block(), then the groups "Block_< i >", for i = 0,. ...
+  *   > get_first_inner_Block(), then the groups "Block_<i>", for i = 0,. ...
   *   get_first_inner_Block() - 1; each one must contain the deserialization
   *   of the i-th inner Block.
   *
@@ -587,8 +587,10 @@ class AbstractBlock : public Block
   * is a LinearFunction or a DQuadFunction, and FRealObjective over the same
   * two Function. Anything else cannot be reproduced, since a Function cannot
   * be copied onto different Variable in general: the object is skipped and
-  * recorded, so that the copy is a *relaxation* of the original and the
-  * caller can see what is missing [see get_mirror_issues()]. Note that a
+  * recorded, so that the copy is a *relaxation* of the feasible region of
+  * the original (and of the problem, if the Objective has been copied: a
+  * copy with no Objective gives no bound) and the caller can see what is
+  * missing [see get_mirror_issues()]. Note that a
   * relaxation is not always an acceptable answer, which is why the list is
   * there rather than silently empty. The weights of the Objective and of
   * the Variable [see Block::set_objective_weight() and
@@ -643,8 +645,9 @@ class AbstractBlock : public Block
  /// what mirror() could not reproduce
  /** The objects of the mirrored Block that mirror() could not reproduce, one
   * string each saying which object and why. An empty vector means that the
-  * copy is faithful; a nonempty one means that it is a relaxation, and the
-  * caller decides whether that is of any use. */
+  * copy is faithful; a nonempty one means that it is a relaxation of the
+  * feasible region, and of the problem if the Objective has been copied,
+  * and the caller decides whether that is of any use. */
 
  [[nodiscard]] const std::vector< std::string > & get_mirror_issues( void )
   const { return( v_issues ); }
@@ -875,12 +878,14 @@ class AbstractBlock : public Block
  * @{ */
 
  /// print information about the AbstractBlock on an ostream 
- /** Protected method intended to print information about the AbstractBlock.
+ /** Prints information about the AbstractBlock.
   *
   * With default verbosity (vlvl == 0) prints some basic statistics.
   *
-  * vlvl == 'M' and vlvl == 'L' should correspond to output in MPS format
-  * and LP format as required by load(), but these are not implemented yet.
+  * vlvl == 'M' and vlvl == 'L' write the model in MPS and LP format, as
+  * load() reads it [see write_mps() and write_lp()], and vlvl == 'I' the
+  * rows a dual ray says cannot hold together [see write_is()]; nothing
+  * else is printed then.
   *
   * With any other verbosity goes over all the abstract representation
   * (static and dynamic Variable and Constraint, Objective, and inner Block)

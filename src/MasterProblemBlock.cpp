@@ -10,11 +10,11 @@
  * BlockSolverConfig. See CreatePrimalMP() and CreateDualMP() for the
  * actual construction of the static Variable, Constraint and Objective.
  *
- * \author Antonio Frangioni \n
+ * \author Enrico Calandrini \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Enrico Calandrini \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -22,7 +22,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Enrico Calandrini, Donato Meoli
+ * \copyright &copy; by Enrico Calandrini, Antonio Frangioni, Donato Meoli
  */
 /*--------------------------------------------------------------------------*/
 /*------------------------------ INCLUDES ----------------------------------*/
@@ -59,6 +59,34 @@
 /*--------------------------------------------------------------------------*/
 
 using namespace SMSpp_di_unipi_it;
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------- FUNCTIONS --------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+// the rows of a hard component below which find_identical_cut() compares
+// them one by one rather than keeping their table [see cut_index]: on a
+// small bundle hashing every new and changed row costs more than the few
+// comparisons it saves
+
+constexpr std::size_t CutIndexMinRows = 32;
+
+// the hash of a row as it is stored, from seed 1 if it is vertical and 0 if
+// it is not, each value combined as by boost::hash_combine(); -0 hashes as
+// +0, to which it compares equal
+
+std::size_t row_hash( const std::vector< double > & row , bool is_vert )
+{
+ std::size_t h = is_vert ? 1 : 0;
+ for( const double x : row )
+  h ^= std::hash< double >()( x == 0 ? 0.0 : x ) + 0x9e3779b9 + ( h << 6 ) +
+       ( h >> 2 );
+ return( h );
+ }
+
+}  // end( namespace )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- FACTORY REGISTRATION ---------------------------*/
@@ -142,7 +170,7 @@ void MasterProblemBlock::clear()
    // i.e., to this one or to one registered in between: the one that
    // passes them to this one has to pass them to its father instead
    for( auto * b = inner->get_f_Block() ; b ; ) {
-    auto * mpb = dynamic_cast< MasterProblemBlock * >( b );
+    auto * mpb = memo_cast< MasterProblemBlock * >( b );
     if( ! mpb )
      break;
     auto jt = std::find( mpb->EasyCmps_SB.begin() , mpb->EasyCmps_SB.end() ,
@@ -265,6 +293,9 @@ void MasterProblemBlock::clear()
  Bounds_v_hard.clear();
  LinCns.clear();
  HostCns.clear();
+ LBranchCns.clear();
+ RevLBranchCns.clear();
+ f_lbranch_x_bar.clear();
  f_lc_A.clear();
  f_lc_l.clear();
  f_lc_u.clear();
@@ -284,7 +315,10 @@ void MasterProblemBlock::clear()
  Var_s_minus.clear();
  Var_mu_plus.clear();
  Var_mu_minus.clear();
- slot_to_local.clear();
+ slot_owner.clear();
+ slot_local.clear();
+ local_to_slot.clear();
+ cut_index_drop();
 
  /* The containers are empty now, but the Block still has a group registered
   * for each of them, and those groups view storage that is not there any
@@ -353,7 +387,7 @@ void MasterProblemBlock::add_Modification( sp_Mod mod , ChnlName chnl )
    return( OwnerInfo{} );
 
   const auto group =
-   std::dynamic_pointer_cast< GroupModification >( current );
+   memo_pointer_cast< GroupModification >( current );
   if( ! group )
    return( OwnerInfo{ easy_owner( current->get_Block() ) ,
                       current->get_Block() != nullptr , true } );
@@ -388,7 +422,7 @@ void MasterProblemBlock::add_Modification( sp_Mod mod , ChnlName chnl )
    }
 
   const auto group =
-   std::dynamic_pointer_cast< GroupModification >( current );
+   memo_pointer_cast< GroupModification >( current );
   if( ! group )
    return;
   for( const auto & submod : group->sub_Modifications() )
@@ -455,9 +489,12 @@ void MasterProblemBlock::SetDim( int MxBSz , int NVars ,
  EasyLocal2Global.reserve( NoEasyCmps );
  HardCmps.reserve( NoHardCmps );
 
- // pre-allocate the slot -> local-row mapping: MaxBSize slots per hard
- // component, all initially empty (encoded as -1)
- slot_to_local.assign( NoHardCmps , std::vector< int >( MaxBSize , -1 ) );
+ // pre-allocate the slot <-> local-row mapping: MaxBSize slots, all
+ // initially empty (encoded as -1), and no rows in any hard component
+ slot_owner.assign( MaxBSize , -1 );
+ slot_local.assign( MaxBSize , -1 );
+ local_to_slot.assign( NoHardCmps , std::vector< int >() );
+ cut_index_drop();
 
  // per-hard-component cache of F_k( x_bar ); default 0 until the
  // caller feeds the actual reference values via set_F_at_x_bar
@@ -472,6 +509,11 @@ void MasterProblemBlock::SetDim( int MxBSz , int NVars ,
  // set_reference() translate cuts that were inserted before F(x_bar) became
  // known, instead of mistaking that update for an uninitialised reference.
  f_x_bar.assign( NumVars , 0.0 );
+
+ // the box of the previous master, possibly of another size, does not
+ // apply to this one: empty, it is the infinite box until set_box()
+ f_L.clear();
+ f_U.clear();
 
  // per-hard-component cache of the raw native lower bound LB^k;
  // -INFshift = "no bound" by default until set_LB() is called
@@ -634,7 +676,7 @@ void MasterProblemBlock::configure(
         "MasterProblemBlock::configure: easy component " +
         std::to_string( k ) + " has a null C05Function" ) );
 
-  if( auto * lbf = dynamic_cast< LagBFunction * >( c05 ) ) {
+  if( auto * lbf = memo_cast< LagBFunction * >( c05 ) ) {
    if( primal )
     throw( std::invalid_argument(
          "MasterProblemBlock::configure: easy component " +
@@ -674,7 +716,7 @@ void MasterProblemBlock::configure(
    continue;
    }
 
-  if( auto * bbf = dynamic_cast< BendersBFunction * >( c05 ) ) {
+  if( auto * bbf = memo_cast< BendersBFunction * >( c05 ) ) {
    if( ! primal )
     throw( std::invalid_argument(
          "MasterProblemBlock::configure: easy component " +
@@ -877,14 +919,14 @@ void MasterProblemBlock::CreatePrimalMP( stabilization_type Stbl )
        std::to_string( int( Stbl ) ) +
        " is reserved but not yet implemented" ) );
 
- // a quadratic 0-th component given before is only carried by the proximal
- // stabilization [see set_zeroth_quadratic()]
- if( ( Stbl != kProximal ) &&
+ // a quadratic 0-th component given before is not carried by the level
+ // row [see set_zeroth_quadratic()]
+ if( ( ( Stbl == kLevel ) || ( Stbl == kDoublyStabilized ) ) &&
      std::any_of( f_rho.begin() , f_rho.end() ,
                   []( double r ) { return( r > 0 ); } ) )
   throw( std::logic_error(
-       "MasterProblemBlock::CreatePrimalMP: only the proximal stabilization "
-       "carries the quadratic 0-th component" ) );
+       "MasterProblemBlock::CreatePrimalMP: the level row is linear in the "
+       "model, hence it cannot carry the quadratic 0-th component" ) );
 
  StblType = Stbl;
  IsPrimal = true;
@@ -906,6 +948,7 @@ void MasterProblemBlock::CreatePrimalMP( stabilization_type Stbl )
 
  HardCmps.clear();
  HardCmps.reserve( NoHardCmps );
+ cut_index_drop();
  // PFB stvv bits 2 and 3 enable local and global scaling, respectively.
  // Keep bit 0 set so this remains the linearized-primal representation:
  // no scaling / local / global / both map to 1 / 5 / 9 / 13.
@@ -982,7 +1025,7 @@ void MasterProblemBlock::generate_primal_abstract_variables( void )
 
  // Now handle each hard component
  for( int k = 0 ; k < NoHardCmps ; ++k ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
 
   // wire the "x" variables of f_polyf to the master-side Var_d, so every
   // cut v_k >= a . d + b pushed via add_row lands on the right columns
@@ -1046,7 +1089,7 @@ void MasterProblemBlock::generate_primal_abstract_constraints( void )
 
  // Now handle each hard component
  for( int k = 0 ; k < NoHardCmps ; ++k ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
 
   // ensure f_polyf has NO global lower bound (for the default convex
   // case, f_bound defaults to +INF which would translate the linearized
@@ -1084,7 +1127,7 @@ void MasterProblemBlock::generate_primal_abstract_constraints( void )
    }
 
   for( int k = 0 ; k < NoHardCmps ; ++k ) {
-   auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
    if( pfb )
     lvl_terms.emplace_back( pfb->get_v() , 1.0 );
    }
@@ -1107,7 +1150,7 @@ void MasterProblemBlock::generate_primal_objective( void )
 {
  // Generate the objective of each hard component
  for( int k = 0 ; k < NoHardCmps ; ++k ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
 
   pfb->generate_objective();
  }
@@ -1144,8 +1187,9 @@ void MasterProblemBlock::generate_primal_objective( void )
 
  /* The quadratic 0-th component is absorbed into the stabilization
   * [see set_zeroth_quadratic()]: the quadratic coefficient of coordinate j
-  * becomes 1 / ( 2 t'_j ) with t'_j = t / ( 1 + rho_j t ), and in the
-  * translated form the linear one is shifted by rho_j * x_bar_j, the term
+  * becomes 1 / ( 2 t'_j ) with t'_j = t / ( 1 + rho_j t ), or rho_j / 2
+  * under the trust region and with no stabilization, and in the translated
+  * form the linear one is shifted by rho_j * x_bar_j, the term
   * ( rho_j / 2 ) x_bar_j^2 being a constant that only the value sees. With
   * rho == 0 nothing changes. */
 
@@ -1164,10 +1208,13 @@ void MasterProblemBlock::generate_primal_objective( void )
    * set_linear_part() into the Objective once it exists: the rho * x_bar
    * shift that goes with it is therefore added by refresh_primal_objective(),
    * which has both and runs before every solve. */
+  double q = quad_coeff + ( f_rho.empty() ? 0.0 : f_rho[ i ] / 2.0 );
+  if( is_binary( Index( i ) ) ) {  // x_i^2 = x_i [see is_binary()]
+   lin_coeff += q;
+   q = 0;
+   }
   d_obj_idx.push_back( int( triples.size() ) );
-  triples.emplace_back( Var_d_idx[ i ] , lin_coeff ,
-                        quad_coeff + ( f_rho.empty() ? 0.0
-                                                     : f_rho[ i ] / 2.0 ) );
+  triples.emplace_back( Var_d_idx[ i ] , lin_coeff , q );
   }
 
  level_model_obj_idx = -1;
@@ -1175,7 +1222,7 @@ void MasterProblemBlock::generate_primal_objective( void )
  if( level_probe ) {
   level_model_obj_idx = int( triples.size() );
   for( int k = 0 ; k < NoHardCmps ; ++k ) {
-   auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
    if( pfb ) {
     triples.emplace_back( pfb->get_v() , 1.0 , 0.0 );
     ++level_model_obj_num;
@@ -1242,6 +1289,7 @@ void MasterProblemBlock::CreateDualMP( stabilization_type Stbl )
 
  HardCmps.clear();
  HardCmps.reserve( NoHardCmps );
+ cut_index_drop();
  // Keep bits 0 and 1 set so this remains the linearized-dual
  // representation: no scaling / local / global / both map to 3 / 7 / 11 / 15.
  const int scaling_cfg = ( ( HardCmpScaling & 1 ) ? 4 : 0 ) |
@@ -1332,7 +1380,7 @@ void MasterProblemBlock::generate_dual_abstract_variables( void )
  for( Index k = 0 ; k < EasyCmps_SB.size() ; ++k ) {
   auto * inner = EasyCmps_SB[ k ];
   if( auto * size_var = inner->get_size_variable() ) {
-   auto * tau = dynamic_cast< ColVariable * >( size_var );
+   auto * tau = memo_cast< ColVariable * >( size_var );
    if( ! tau )
     throw( std::invalid_argument(
          "MasterProblemBlock::generate_dual_abstract_variables: "
@@ -1348,7 +1396,7 @@ void MasterProblemBlock::generate_dual_abstract_variables( void )
    // that the master of another Solver has registered too, and the inner
    // Block that the master of another Solver has given its lambda cannot be
    // used here at all
-   auto * shared = dynamic_cast< MasterProblemBlock * >(
+   auto * shared = memo_cast< MasterProblemBlock * >(
                                                     EasyCmps_Father[ k ] );
    if( shared ) {
     const auto it = std::find( shared->EasyCmps_SB.begin() ,
@@ -1491,7 +1539,7 @@ void MasterProblemBlock::generate_dual_abstract_variables( void )
 
  // Now handle each hard component
  for( int k = 0 ; k < NoHardCmps ; ++k ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
 
   // wire the "x" variables of f_polyf to the master-side Var_d, so every
   // cut v_k >= a . d + b pushed via add_row lands on the right columns
@@ -1592,7 +1640,8 @@ void MasterProblemBlock::generate_dual_abstract_constraints( void )
   for( int j = 0 ; j < NumVars ; ++j ) {
    LinearFunction::v_coeff_pair vp;
    vp.reserve( 4 );
-   vp.emplace_back( Var_z_idx[ j ]      ,  1.0 );  // pos 0
+   // pos 0, 1 / sqrt( t ) if Var_z is z' [see set_fixed_curvature()]
+   vp.emplace_back( Var_z_idx[ j ]      ,  1.0 / z_scale() );
    vp.emplace_back( & Var_lambda        ,  0.0 );  // pos 1, set_linear_part
    vp.emplace_back( Var_s_plus_idx[ j ] ,  1.0 );  // pos 2
    vp.emplace_back( Var_s_minus_idx[ j ], -1.0 );  // pos 3
@@ -1619,7 +1668,7 @@ void MasterProblemBlock::generate_dual_abstract_constraints( void )
 
  // Now handle each hard component
  for( int k = 0 ; k < NoHardCmps ; ++k ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
 
   // Now generate the abstract constraints of each PFB
   pfb->generate_abstract_constraints();
@@ -1639,7 +1688,7 @@ void MasterProblemBlock::generate_dual_objective( void )
 {
  // Generate the objective of each hard component
  for( int k = 0 ; k < NoHardCmps ; ++k ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
 
   pfb->generate_objective();
  }
@@ -1705,8 +1754,8 @@ void MasterProblemBlock::generate_dual_objective( void )
 
  z_obj_idx.clear();
  z_obj_idx.reserve( NumVars );
- const double quad_coeff = has_quad ? - sgn * ( true_level ? 0.5
-                                                               : t_stab / 2.0 )
+ const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+                                                ? 0.5 : t_stab / 2.0 )
                                       : 0.0;
  for( int j = 0 ; j < NumVars ; ++j ) {
   z_obj_idx.push_back( int( triples.size() ) );
@@ -1772,7 +1821,7 @@ void MasterProblemBlock::generate_dual_objective( void )
    auto * lbf = EasyCmps[ easy_id ];
    for( Index i = 0 ; i < lbf->get_num_active_var() ; ++i ) {
     const Index j = easy_local_to_global( easy_id , i );
-    auto * gi = dynamic_cast< LinearFunction * >(
+    auto * gi = memo_cast< LinearFunction * >(
                                       lbf->get_Lagrangian_term( i ) );
     if( ! gi )
      throw( std::logic_error(
@@ -1861,20 +1910,20 @@ void MasterProblemBlock::absorb_BBF_into_primal_MP( BendersBFunction * bbf )
         "MasterProblemBlock::absorb_BBF_into_primal_MP: null RowConstraint "
         "in BendersBFunction mapping at row " + std::to_string( i ) ) );
 
-  auto * fci = dynamic_cast< FRowConstraint * >( ci );
+  auto * fci = memo_cast< FRowConstraint * >( ci );
   if( ! fci )
    throw( std::invalid_argument(
         "MasterProblemBlock::absorb_BBF_into_primal_MP: RowConstraint at "
         "row " + std::to_string( i ) + " is not a FRowConstraint" ) );
 
   auto * fun = fci->get_function();
-  auto * qf  = dynamic_cast< QuadFunction   * >( fun );
+  auto * qf  = memo_cast< QuadFunction   * >( fun );
   // QuadFunction derives from DQuadFunction, so test the most-derived
   // type first; DQuadFunction is the diagonal-only specialisation and
   // LinearFunction is the further linear specialisation
-  auto * dqf = qf ? nullptr : dynamic_cast< DQuadFunction * >( fun );
+  auto * dqf = qf ? nullptr : memo_cast< DQuadFunction * >( fun );
   auto * lf  = ( qf || dqf ) ? nullptr
-                             : dynamic_cast< LinearFunction * >( fun );
+                             : memo_cast< LinearFunction * >( fun );
   if( ! lf && ! dqf && ! qf )
    throw( std::logic_error(
         "MasterProblemBlock::absorb_BBF_into_primal_MP: row " +
@@ -2014,7 +2063,7 @@ void MasterProblemBlock::add_LBF_to_coupling_rows(
     continue;
 
    // Collect lagrangian terms associated with the variable
-   auto * gi = dynamic_cast< LinearFunction * >(
+   auto * gi = memo_cast< LinearFunction * >(
      lbf->get_Lagrangian_term( i ) );
 
    if( ! gi )
@@ -2088,7 +2137,7 @@ void MasterProblemBlock::drop_easy_coupling( Index easy_id , Index j )
  // same Variable, and write them again with the current x_bar
  if( ( f_v2_form == 0 ) && ( ! easy_obj_idx.empty() ) ) {
   auto obj = get_objective< FRealObjective >();
-  auto dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+  auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                  : nullptr;
   for( std::size_t h = 0 ; h < EasyObjVars.size() ; ++h ) {
    if( ! of_the_component( EasyObjVars[ h ] ) )
@@ -2123,8 +2172,8 @@ void MasterProblemBlock::add_easy_coupling( Index easy_id , Index j ,
   throw( std::logic_error( "MasterProblemBlock::add_easy_coupling: global "
                            "index outside master dimension" ) );
 
- auto * gi = dynamic_cast< LinearFunction * >(
-                          EasyCmps[ easy_id ]->get_Lagrangian_term( local_i ) );
+ auto * gi = memo_cast< LinearFunction * >(
+                         EasyCmps[ easy_id ]->get_Lagrangian_term( local_i ) );
  if( ! gi )
   throw( std::logic_error( "MasterProblemBlock::add_easy_coupling: "
                            "LagBFunction term is not a LinearFunction" ) );
@@ -2171,10 +2220,10 @@ void MasterProblemBlock::add_easy_objective_terms( Index easy_id , Index j ,
   return;
 
  auto obj = get_objective< FRealObjective >();
- auto dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                 : nullptr;
- auto * gi = dynamic_cast< LinearFunction * >(
-                          EasyCmps[ easy_id ]->get_Lagrangian_term( local_i ) );
+ auto * gi = memo_cast< LinearFunction * >(
+                         EasyCmps[ easy_id ]->get_Lagrangian_term( local_i ) );
  if( ( ! dqf ) || ( ! gi ) )
   throw( std::logic_error( "MasterProblemBlock::add_easy_objective_terms: "
                            "expected DQuadFunction and LinearFunction" ) );
@@ -2210,7 +2259,7 @@ Index MasterProblemBlock::easy_local_to_global(
 {
  // Dense case: no sparse map provided.
  if( EasyLocal2Global.empty() )
-  return local_i;
+  return( local_i );
 
  if( easy_id >= EasyLocal2Global.size() )
   throw( std::logic_error(
@@ -2223,7 +2272,7 @@ Index MasterProblemBlock::easy_local_to_global(
   throw( std::logic_error( "easy_local_to_global: invalid local variable "
      "index" ) );
  // return global index
- return map[ local_i ];
+ return( map[ local_i ] );
 }
 
 /*--------------------------------------------------------------------------*/
@@ -2317,14 +2366,14 @@ void MasterProblemBlock::mirror_fallback( Index k )
    for( auto & group : groups )
     if( group )
      group->for_each( []( Constraint & c ) {
-      if( dynamic_cast< FRowConstraint * >( & c ) )
+      if( memo_cast< FRowConstraint * >( & c ) )
        c.relax( true , eNoMod );
       } );
    };
   relax_all( b->get_static_constraint_groups() );
   relax_all( b->get_dynamic_constraint_groups() );
-  if( auto fo = dynamic_cast< FRealObjective * >( b->get_objective() ) )
-   if( auto lf = dynamic_cast< LinearFunction * >( fo->get_function() ) ) {
+  if( auto fo = memo_cast< FRealObjective * >( b->get_objective() ) )
+   if( auto lf = memo_cast< LinearFunction * >( fo->get_function() ) ) {
     LinearFunction::Vec_FunctionValue zeros( lf->get_num_active_var() , 0 );
     lf->modify_coefficients( std::move( zeros ) ,
                              Range( 0 , lf->get_num_active_var() ) ,
@@ -2375,8 +2424,8 @@ void MasterProblemBlock::mirror_fallback( Index k )
  // as are the terms of the Objective in the displacement form, which are
  // added at the end so that the positions of the others do not change
  if( ! easy_obj_idx.empty() ) {
-  auto obj = dynamic_cast< FRealObjective * >( get_objective() );
-  auto dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+  auto obj = memo_cast< FRealObjective * >( get_objective() );
+  auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                  : nullptr;
   for( std::size_t h = 0 ; dqf && ( h < EasyObjVars.size() ) ; ++h )
    if( auto o = back( EasyObjVars[ h ] ) ) {
@@ -2419,7 +2468,7 @@ sp_Mod MasterProblemBlock::forward_to_mirrors(
   return( none );
   };
 
- const auto group = std::dynamic_pointer_cast< GroupModification >( mod );
+ const auto group = memo_pointer_cast< GroupModification >( mod );
  if( ! group ) {
   const auto k = copy_of( mod->get_Block() );
   if( k == none )
@@ -2492,11 +2541,11 @@ int MasterProblemBlock::add_cut( int k , int slot ,
  if( k < 0 || k >= int( HardCmps.size() ) )
   throw( std::invalid_argument(
        "MasterProblemBlock::add_cut: hard-component index out of range" ) );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
+ if( slot < 0 || slot >= int( slot_owner.size() ) )
   throw( std::invalid_argument(
        "MasterProblemBlock::add_cut: slot out of range" ) );
 
- auto pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ auto pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   throw( std::logic_error(
        "MasterProblemBlock::add_cut: HardCmps[k] is not a "
@@ -2508,22 +2557,14 @@ int MasterProblemBlock::add_cut( int k , int slot ,
    gj = - gj;
 
  // defensive eviction: the caller may treat `slot` as a *global* pool index
- // (one occupant across all k); MasterPB stores slot_to_local as a 2D
- // matrix [k][slot] for ergonomic access, so a stale entry can survive
- // in row k' != k after the caller reassigns `slot` to a new component
+ // (one occupant across all k), and reassign `slot` to a new component
  // without an explicit remove_cut(k', slot) call. Silently re-claim the
  // slot regardless of who owned it (single-occupancy write-through)
- if( slot_to_local[ k ][ slot ] >= 0 )
-  remove_cut( k , slot );
- else
-  for( int kk = 0 ; kk < int( slot_to_local.size() ) ; ++kk )
-   if( kk != k && slot_to_local[ kk ][ slot ] >= 0 ) {
-    remove_cut( kk , slot );
-    break;  // at most one occupant by invariant
-    }
+ if( slot_owner[ slot ] >= 0 )
+  remove_cut( slot_owner[ slot ] , slot );
 
  // the new cut is appended to the end of v_A/v_b of PolyhedralFunction;
- // record the resulting local index in slot_to_local. No NBModification
+ // record the resulting local index in slot_local. No NBModification
  // reload is needed in linearized-primal rep: the PolyhedralFunctionBlock
  // dispatcher reacts to PolyhedralFunctionModAddd with a single
  // add_dynamic_constraints(f_const, newc, eNoBlck) call, which surfaces
@@ -2536,7 +2577,14 @@ int MasterProblemBlock::add_cut( int k , int slot ,
  const int new_local = int( pfb->get_PolyhedralFunction().get_nrows() );
  pfb->get_PolyhedralFunction().add_row( std::move( g ) , incoming_b ,
                                         eModBlck , is_vert );
- slot_to_local[ k ][ slot ] = new_local;
+ slot_owner[ slot ] = k;
+ slot_local[ slot ] = new_local;
+ auto & lts = local_to_slot[ k ];
+ if( int( lts.size() ) <= new_local )
+  lts.resize( new_local + 1 , -1 );
+ lts[ new_local ] = slot;
+ cut_index_add( k , slot ,
+		pfb->get_PolyhedralFunction().get_A()[ new_local ] , is_vert );
  return( kCutInserted );
  }
 
@@ -2548,10 +2596,9 @@ int MasterProblemBlock::add_cut( int k , std::vector< double > && g ,
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( -1 );
 
- // pick the first free slot of HardCmps[k]
- const auto & st = slot_to_local[ k ];
- for( int slot = 0 ; slot < int( st.size() ) ; ++slot )
-  if( st[ slot ] < 0 ) {
+ // pick the first slot not holding a cut of HardCmps[k]
+ for( int slot = 0 ; slot < int( slot_owner.size() ) ; ++slot )
+  if( slot_owner[ slot ] != k ) {
    add_cut( k , slot , std::move( g ) , alpha , is_vert );
    return( slot );
    }
@@ -2564,7 +2611,7 @@ int MasterProblemBlock::get_bundle_size( int k ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( 0 );
- auto pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ auto pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( 0 );
  return( int( pfb->get_PolyhedralFunction().get_nrows() ) );
@@ -2577,7 +2624,7 @@ int MasterProblemBlock::get_diagonal_count( int k ) const
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( 0 );
  const auto pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( 0 );
  auto & pf = const_cast< PolyhedralFunctionBlock * >( pfb )
@@ -2602,7 +2649,7 @@ bool MasterProblemBlock::is_bundle_empty( void ) const
  return( std::all_of( HardCmps.cbegin() , HardCmps.cend() ,
                       []( const Block * b ) {
                        const auto pfb =
-                        dynamic_cast< const PolyhedralFunctionBlock * >( b );
+                        memo_cast< const PolyhedralFunctionBlock * >( b );
                        return( ! pfb ||
                                const_cast< PolyhedralFunctionBlock * >( pfb )
                                ->get_PolyhedralFunction().get_nrows() == 0 );
@@ -2622,7 +2669,7 @@ bool MasterProblemBlock::has_pinned_empty_cmp( void ) const
  // state would be reported as kError / kInfeasible by the inner Solver;
  // a caller of the master can use this hook to avoid it instead
  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
   if( ! pfb )
    continue;
   // only the diagonal rows carry the convexity mass: a B^k of vertical
@@ -2648,7 +2695,7 @@ MasterProblemBlock::pfb_at( const std::vector< Block * > & HardCmps ,
   throw( std::invalid_argument(
        std::string( "MasterProblemBlock::" ) + fn +
        ": hard-component index out of range" ) );
- auto pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ auto pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   throw( std::logic_error(
        std::string( "MasterProblemBlock::" ) + fn +
@@ -2661,23 +2708,78 @@ MasterProblemBlock::pfb_at( const std::vector< Block * > & HardCmps ,
 void MasterProblemBlock::remove_cut( int k , int slot )
 {
  auto pfb = pfb_at( HardCmps , k , "remove_cut" );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
+ if( slot < 0 || slot >= int( slot_owner.size() ) )
   throw( std::invalid_argument(
        "MasterProblemBlock::remove_cut: slot out of range" ) );
 
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return;  // already empty
 
- // remove the row from PolyhedralFunction and patch the slot->local map:
- // every other slot whose local index was past loc shifts down by one,
- // the slot itself becomes empty
+ // remove the row from PolyhedralFunction and patch the slot<->local maps:
+ // every row of HardCmps[k] past loc shifts down by one, the slot itself
+ // becomes empty
  pfb->get_PolyhedralFunction().delete_row(
                                        PolyhedralFunction::Index( loc ) );
- slot_to_local[ k ][ slot ] = -1;
- for( auto & s : slot_to_local[ k ] )
-  if( s > loc )
-   --s;
+ slot_owner[ slot ] = -1;
+ slot_local[ slot ] = -1;
+ auto & lts = local_to_slot[ k ];
+ if( loc < int( lts.size() ) ) {
+  lts.erase( lts.begin() + loc );
+  for( int i = loc ; i < int( lts.size() ) ; ++i )
+   if( lts[ i ] >= 0 )
+    slot_local[ lts[ i ] ] = i;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::remove_cuts( int k ,
+				      const std::vector< int > & slots )
+{
+ auto pfb = pfb_at( HardCmps , k , "remove_cuts" );
+ Subset rows;
+ rows.reserve( slots.size() );
+ for( auto slot : slots ) {
+  if( slot < 0 || slot >= int( slot_owner.size() ) )
+   throw( std::invalid_argument(
+     "MasterProblemBlock::remove_cuts: slot out of range" ) );
+  const int loc = local_of( k , slot );
+  if( loc >= 0 )
+   rows.push_back( Index( loc ) );
+  }
+ std::sort( rows.begin() , rows.end() );
+ rows.erase( std::unique( rows.begin() , rows.end() ) , rows.end() );
+
+ if( rows.size() <= 1 ) {  // one row: the same as remove_cut()
+  for( auto slot : slots )
+   remove_cut( k , slot );
+  return;
+  }
+
+ // the slots become empty, and their rows are marked in local_to_slot
+ auto & lts = local_to_slot[ k ];
+ for( auto slot : slots ) {
+  const int loc = local_of( k , slot );
+  if( loc < 0 )
+   continue;
+  slot_owner[ slot ] = -1;
+  slot_local[ slot ] = -1;
+  if( loc < int( lts.size() ) )
+   lts[ loc ] = -2;
+  }
+
+ pfb->get_PolyhedralFunction().delete_rows( std::move( rows ) , true );
+
+ // compact local_to_slot over the rows that are left, renumbering them
+ int i = 0;
+ for( int j = 0 ; j < int( lts.size() ) ; ++j )
+  if( lts[ j ] != -2 ) {
+   if( ( lts[ i ] = lts[ j ] ) >= 0 )
+    slot_local[ lts[ i ] ] = i;
+   ++i;
+   }
+ lts.resize( i );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2687,14 +2789,13 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
                                      double alpha )
 {
  auto pfb = pfb_at( HardCmps , k , "modify_cut" );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) ||
-     slot_to_local[ k ][ slot ] < 0 )
+ const int loc = local_of( k , slot );
+ if( loc < 0 )
   throw( std::invalid_argument(
        "MasterProblemBlock::modify_cut: slot empty or out of range" ) );
 
  // mirror the on-insert conversion done in add_cut(): callers pass the
  // physical cut (g, alpha), MPB stores the active primal/dual representation.
- const int loc = slot_to_local[ k ][ slot ];
  auto & poly = pfb->get_PolyhedralFunction();
  const bool is_vert = poly.is_row_vertical( PolyhedralFunction::Index( loc ) );
 
@@ -2706,6 +2807,7 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
  poly.modify_row( PolyhedralFunction::Index( loc ),
                  std::move( g ), b_store,
                  eModBlck, is_vert );
+ cut_index_add( k , slot , poly.get_A()[ loc ] , is_vert );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2713,14 +2815,13 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
 void MasterProblemBlock::modify_alpha( int k , int slot , double alpha )
 {
  auto pfb = pfb_at( HardCmps , k , "modify_alpha" );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) ||
-     slot_to_local[ k ][ slot ] < 0 )
+ const int loc = local_of( k , slot );
+ if( loc < 0 )
   throw( std::invalid_argument(
        "MasterProblemBlock::modify_alpha: slot empty or out of range" ) );
 
  // mirror the on-insert conversion. The stored row may be dual-signed, so
  // recover the physical g before converting the new physical alpha.
- const int loc = slot_to_local[ k ][ slot ];
  auto & poly = pfb->get_PolyhedralFunction();
  const bool is_vert = poly.is_row_vertical( PolyhedralFunction::Index( loc ) );
 
@@ -2747,9 +2848,7 @@ void MasterProblemBlock::shift_cuts( int k , const std::vector< int > & slots ,
  auto & poly = pfb->get_PolyhedralFunction();
 
  for( auto slot : slots ) {
-  if( ( slot < 0 ) || ( slot >= int( slot_to_local[ k ].size() ) ) )
-   continue;
-  const int loc = slot_to_local[ k ][ slot ];
+  const int loc = local_of( k , slot );
   if( loc < 0 )
    continue;
 
@@ -2785,6 +2884,7 @@ void MasterProblemBlock::shift_cuts( int k , const std::vector< int > & slots ,
     gj = - gj;
 
   poly.modify_row( li , std::move( g ) , b_store , eModBlck , false );
+  cut_index_add( k , slot , poly.get_A()[ loc ] , false );
   }
  }
 
@@ -2794,14 +2894,12 @@ double MasterProblemBlock::get_theta( int k , int slot ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( 0.0 );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( 0.0 );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( 0.0 );
 
  const auto * pfb =
-     dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+     memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( 0.0 );
 
@@ -2817,7 +2915,7 @@ double MasterProblemBlock::get_gamma( int k ) const
   return( 0.0 );
 
  const auto * pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( 0.0 );
 
@@ -2854,14 +2952,12 @@ double MasterProblemBlock::get_alpha( int k , int slot ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( 0.0 );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( 0.0 );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( 0.0 );
 
  const auto pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( 0.0 );
  const auto & b = const_cast< PolyhedralFunctionBlock * >( pfb )
@@ -2881,32 +2977,103 @@ int MasterProblemBlock::find_identical_cut(
   return( -1 );
 
  const auto pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( -1 );
 
  auto & poly = const_cast< PolyhedralFunctionBlock * >( pfb )
                     ->get_PolyhedralFunction();
  const auto & A = poly.get_A();
- for( int slot = 0 ; slot < int( slot_to_local[ k ].size() ) ; ++slot ) {
-  const int loc = slot_to_local[ k ][ slot ];
-  if( loc < 0 || loc >= int( A.size() ) )
+
+ // the table of the rows of HardCmps[ k ], built if it is not there or if
+ // it has too many stale slots
+ if( cut_index.size() != HardCmps.size() ) {
+  cut_index.clear();
+  cut_index.resize( HardCmps.size() );
+  cut_index_n.assign( HardCmps.size() , Inf< std::size_t >() );
+  }
+ // with few rows they are compared one by one, which costs less than
+ // keeping their table, which is then not kept [see cut_index]
+ if( A.size() < CutIndexMinRows ) {
+  cut_index[ k ].clear();
+  cut_index_n[ k ] = Inf< std::size_t >();
+  int found = -1;
+  const auto & lts = local_to_slot[ k ];
+  const int nr = std::min( int( lts.size() ) , int( A.size() ) );
+  for( int loc = 0 ; loc < nr ; ++loc ) {
+   const int slot = lts[ loc ];
+   if( ( slot < 0 ) || ( ( found >= 0 ) && ( slot > found ) ) )
+    continue;
+   if( poly.is_row_vertical( PolyhedralFunction::Index( loc ) ) != is_vert )
+    continue;
+   if( A[ loc ].size() != g.size() )
+    continue;
+   bool same = true;
+   for( std::size_t j = 0 ; j < g.size() ; ++j )
+    if( A[ loc ][ j ] != ( IsPrimal ? g[ j ] : - g[ j ] ) ) {
+     same = false;
+     break;
+     }
+   if( same )
+    found = slot;
+   }
+  return( found );
+  }
+
+ if( cut_index_n[ k ] > 2 * A.size() + 64 ) {
+  cut_index[ k ].clear();
+  cut_index_n[ k ] = 0;
+  const auto & lts = local_to_slot[ k ];
+  const int nr = std::min( int( lts.size() ) , int( A.size() ) );
+  for( int loc = 0 ; loc < nr ; ++loc )
+   if( lts[ loc ] >= 0 )
+    cut_index_add( k , lts[ loc ] , A[ loc ] ,
+		   poly.is_row_vertical( PolyhedralFunction::Index( loc ) ) );
+  }
+
+ // g as it is stored [see add_cut()]
+ std::vector< double > neg;
+ if( ! IsPrimal ) {
+  neg.resize( g.size() );
+  for( std::size_t j = 0 ; j < g.size() ; ++j )
+   neg[ j ] = - g[ j ];
+  }
+ const auto & row = IsPrimal ? g : neg;
+
+ // the rows of the slots with the hash of g are compared with it,
+ // and the smallest slot holding a copy is returned
+ const auto it = cut_index[ k ].find( row_hash( row , is_vert ) );
+ if( it == cut_index[ k ].end() )
+  return( -1 );
+
+ int found = -1;
+ for( const int slot : it->second ) {
+  if( ( found >= 0 ) && ( slot >= found ) )
+   continue;
+  const int loc = local_of( k , slot );
+  if( ( loc < 0 ) || ( loc >= int( A.size() ) ) )
    continue;
   if( poly.is_row_vertical( PolyhedralFunction::Index( loc ) ) != is_vert )
    continue;
-  if( A[ loc ].size() != g.size() )
-   continue;
-  bool same = true;
-  for( std::size_t j = 0 ; j < g.size() ; ++j )
-   if( A[ loc ][ j ] != ( IsPrimal ? g[ j ] : - g[ j ] ) ) {
-    same = false;
-    break;
-    }
-  if( same )
-   return( slot );
+  if( ( A[ loc ].size() == row.size() ) &&
+      std::equal( row.begin() , row.end() , A[ loc ].begin() ) )
+   found = slot;
   }
 
- return( -1 );
+ return( found );
+}
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::cut_index_add( int k , int slot ,
+					const std::vector< double > & row ,
+					bool is_vert ) const
+{
+ if( ( k >= int( cut_index.size() ) ) ||
+     ( cut_index_n[ k ] == Inf< std::size_t >() ) )
+  return;
+ cut_index[ k ][ row_hash( row , is_vert ) ].push_back( slot );
+ ++cut_index_n[ k ];
 }
 
 /*--------------------------------------------------------------------------*/
@@ -3001,14 +3168,12 @@ const std::vector< double > &
 
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( empty_vec );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( empty_vec );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( empty_vec );
 
  const auto pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( empty_vec );
  const auto & A = const_cast< PolyhedralFunctionBlock * >( pfb )
@@ -3024,14 +3189,12 @@ bool MasterProblemBlock::is_subgradient( int k , int slot ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( false );
- if( slot < 0 || slot >= int( slot_to_local[ k ].size() ) )
-  return( false );
- const int loc = slot_to_local[ k ][ slot ];
+ const int loc = local_of( k , slot );
  if( loc < 0 )
   return( false );
 
  const auto pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( false );
  return( ! const_cast< PolyhedralFunctionBlock * >( pfb )
@@ -3045,7 +3208,7 @@ int MasterProblemBlock::get_vertical_count( void ) const
 {
  int total = 0;
  for( const auto * b : HardCmps ) {
-  const auto pfb = dynamic_cast< const PolyhedralFunctionBlock * >( b );
+  const auto pfb = memo_cast< const PolyhedralFunctionBlock * >( b );
   if( ! pfb )
    continue;
   auto & pf = const_cast< PolyhedralFunctionBlock * >( pfb )
@@ -3079,7 +3242,7 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
     if( ! block )
      return;
 
-    if( auto * obj = dynamic_cast< RealObjective * >(
+    if( auto * obj = memo_cast< RealObjective * >(
                                               block->get_objective() ) ) {
      obj->compute();
      value += obj->value();
@@ -3131,7 +3294,7 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
   auto delta_v_of = [ this ]( int kk ) -> double {
    if( kk < 0 || kk >= int( HardCmps.size() ) )
     return( 0.0 );
-   auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ kk ] );
+   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ kk ] );
    if( ! pfb )
     return( 0.0 );
    const auto * v = pfb->get_v();
@@ -3194,7 +3357,7 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
    return( true );
 
   const auto * pfb =
-   dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
+   memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
   if( ! pfb )
    return( false );
 
@@ -3248,7 +3411,8 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
  if( uses_pure_level_aggregation() &&
      ( ! ( get_level_multiplier() > 0.0 ) ||
        ! std::isfinite( get_level_multiplier() ) ) )
-  throw( std::domain_error( "MasterProblemBlock: no normalized level aggregate" ) );
+  throw( std::domain_error(
+    "MasterProblemBlock: no normalized level aggregate" ) );
  std::vector< double > out;
  if( IsPrimal && has_trust_region() ) {
   // The trust region has no term in z: what the master tells of the
@@ -3263,6 +3427,8 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
   // rows of the BendersBFunction, all from the dual values of rows: those
   // of the bounds of the Variable are not used, since a Solver may give
   // the reduced cost of a Variable whose bound is not the one d*_j is on.
+  // A quadratic 0-th component adds its gradient rho * ( x_bar + d* ) at
+  // the solution [see set_zeroth_quadratic()], with the mass of b.
   out = get_d_vector();
   std::vector< double > agg( NumVars , 0.0 );
   if( int( f_linear_part.size() ) == NumVars ) {
@@ -3271,6 +3437,12 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
    const double lambda = get_lambda();
    for( int j = 0 ; j < NumVars ; ++j )
     agg[ j ] = lambda * f_linear_part[ j ];
+   }
+  if( ( int( f_rho.size() ) == NumVars ) &&
+      ( int( f_x_bar.size() ) == NumVars ) ) {
+   const double lambda = get_lambda();
+   for( int j = 0 ; j < NumVars ; ++j )
+    agg[ j ] += lambda * f_rho[ j ] * ( f_x_bar[ j ] + out[ j ] );
    }
   for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
    const auto zk = get_aggregated_subgradient( k );
@@ -3384,7 +3556,8 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
  for( const auto & zj : Var_z )
   // In pure level the dual stationarity vector is eta z*, so expose the
   // normalized aggregate, i.e., a convex combination [see aggregate_mass()].
-  out.push_back( normalize_level_z ? zj.get_value() / eta : zj.get_value() );
+  out.push_back( normalize_level_z ? zj.get_value() / eta
+                                    : zj.get_value() / z_scale() );
  return( out );
  }
 
@@ -3396,7 +3569,8 @@ MasterProblemBlock::get_aggregated_subgradient( int k ) const
  if( uses_pure_level_aggregation() &&
      ( ! ( get_level_multiplier() > 0.0 ) ||
        ! std::isfinite( get_level_multiplier() ) ) )
-  throw( std::domain_error( "MasterProblemBlock: no normalized level aggregate" ) );
+  throw( std::domain_error(
+    "MasterProblemBlock: no normalized level aggregate" ) );
  // The abstract multiplier is stored differently in the two linearized PFB
  // representations: as the dual value of a cut constraint in the primal one,
  // and as an explicit theta variable in the dual one.
@@ -3410,7 +3584,7 @@ MasterProblemBlock::get_aggregated_subgradient( int k ) const
   return( out );
 
  const auto * pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( out );
 
@@ -3488,7 +3662,7 @@ std::vector< double > MasterProblemBlock::get_d_vector( void ) const
 
  // dual MP, proximal stabilization: d* = -t * z*
  for( const auto & zj : Var_z )
-  out.push_back( - t_stab * zj.get_value() );
+  out.push_back( - t_stab * zj.get_value() / z_scale() );
  return( out );
  }
 
@@ -3565,10 +3739,12 @@ bool MasterProblemBlock::aggregate_is_valid( double tolerance ) const
  if( ! std::isfinite( r ) || r < - tolerance )
   return( false );
  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-  const auto * pfb = dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  const auto * pfb =
+    memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
   if( ! pfb )
    return( false );
-  auto & pf = const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
+  auto & pf =
+    const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
   double sum = r;
   for( PolyhedralFunction::Index i = 0 ; i < pf.get_nrows() ; ++i ) {
    const double weight = pfb->get_row_multiplier( i ) / eta;
@@ -3653,7 +3829,7 @@ void MasterProblemBlock::invalidate_subgradients( int k )
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return;
- auto pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ auto pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return;
  pfb->add_Modification( std::make_shared< NBModification >( pfb ) );
@@ -3666,11 +3842,15 @@ void MasterProblemBlock::set_alphas_bulk( int k ,
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return;
- const auto & st = slot_to_local[ k ];
- const int n = std::min( int( alphas.size() ) , int( st.size() ) );
- for( int slot = 0 ; slot < n ; ++slot )
-  if( st[ slot ] >= 0 )
-   modify_alpha( k , slot , alphas[ slot ] );
+ // the slots of HardCmps[k], in increasing order
+ std::vector< int > slots;
+ slots.reserve( local_to_slot[ k ].size() );
+ for( auto slot : local_to_slot[ k ] )
+  if( ( slot >= 0 ) && ( slot < int( alphas.size() ) ) )
+   slots.push_back( slot );
+ std::sort( slots.begin() , slots.end() );
+ for( auto slot : slots )
+  modify_alpha( k , slot , alphas[ slot ] );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3680,7 +3860,8 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
  if( uses_pure_level_aggregation() &&
      ( ! ( get_level_multiplier() > 0.0 ) ||
        ! std::isfinite( get_level_multiplier() ) ) )
-  throw( std::domain_error( "MasterProblemBlock: no normalized level aggregate" ) );
+  throw( std::domain_error(
+    "MasterProblemBlock: no normalized level aggregate" ) );
  if( IsPrimal ) {
   // The primal master directly provides d* and the model decrease v*. For
   // every component the aggregate-cut identity is
@@ -3721,7 +3902,7 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
    return( 0.0 );
 
   const auto * pfb =
-   dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
+   memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
   if( ! pfb )
    return( 0.0 );
 
@@ -3844,7 +4025,7 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
     if( ! block )
      return;
 
-    if( auto * obj = dynamic_cast< RealObjective * >(
+    if( auto * obj = memo_cast< RealObjective * >(
                                               block->get_objective() ) ) {
      obj->compute();
      easy_value += obj->value();
@@ -3919,6 +4100,17 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
 
  // Proximal objective recovery above already includes the box.
  total += box_error;
+
+ // A quadratic 0-th component, linearized at the solution x_bar + d*, has
+ // there the error ( rho / 2 ) || d* ||^2 at the centre, with the mass of b
+ // [see get_z_vector()]; the proximal recovery above already includes it.
+ if( IsPrimal && ( int( f_rho.size() ) == NumVars ) ) {
+  const auto d = get_d_vector();
+  double q = 0.0;
+  for( int j = 0 ; j < std::min( NumVars , int( d.size() ) ) ; ++j )
+   q += f_rho[ j ] * d[ j ] * d[ j ] / 2.0;
+  total += get_lambda() * q;
+  }
  if( mass != 1.0 )
   total = ( mass > 0.0 ) ? total / mass : 0.0;
 
@@ -3974,7 +4166,7 @@ double MasterProblemBlock::get_raw_aggregated_alpha( int k ) const
     return( 0.0 );
 
    const auto * pfb =
-    dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
+    memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
    if( ! pfb )
     return( 0.0 );
 
@@ -4035,7 +4227,7 @@ double MasterProblemBlock::get_raw_aggregated_alpha( int k ) const
    return( 0.0 );
 
   const auto * pfb =
-   dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
+   memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ kk ] );
   if( ! pfb )
    return( 0.0 );
 
@@ -4126,7 +4318,7 @@ const std::vector< double > & MasterProblemBlock::get_alphas( int k ) const
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( empty_vec );
  const auto pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( empty_vec );
  return( const_cast< PolyhedralFunctionBlock * >( pfb )
@@ -4142,7 +4334,7 @@ std::vector< double > MasterProblemBlock::get_thetas( int k ) const
   return( out );
 
  const auto * pfb =
-  dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return( out );
 
@@ -4325,8 +4517,8 @@ void MasterProblemBlock::set_box( const std::vector< double > & L ,
   return;
   }
 
- auto obj = dynamic_cast< FRealObjective * >( get_objective() );
- auto dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto obj = memo_cast< FRealObjective * >( get_objective() );
+ auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                 : nullptr;
  auto chnl = open_channel();
  for( Index j = 0 ; j < Index( NumVars ) ; ++j )
@@ -4382,8 +4574,8 @@ void MasterProblemBlock::set_box( std::vector< double > L ,
 
  DQuadFunction * dqf = nullptr;
  if( ! IsPrimal ) {
-  auto obj = dynamic_cast< FRealObjective * >( get_objective() );
-  dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+  auto obj = memo_cast< FRealObjective * >( get_objective() );
+  dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
             : nullptr;
   }
  // see set_box() above for why the Modification travel in a channel
@@ -4402,6 +4594,10 @@ void MasterProblemBlock::set_box( std::vector< double > L ,
                      this , MasterProblemMod::BoxUpperChanged , range ,
                      std::move( U ) ) );
   }
+
+ // which coordinates are binary may have changed
+ if( IsPrimal )
+  refresh_local_branching( eModBlck );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4477,8 +4673,8 @@ void MasterProblemBlock::set_box( std::vector< double > L ,
 
  DQuadFunction * dqf = nullptr;
  if( ! IsPrimal ) {
-  auto obj = dynamic_cast< FRealObjective * >( get_objective() );
-  dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+  auto obj = memo_cast< FRealObjective * >( get_objective() );
+  dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
             : nullptr;
   }
  // see set_box() above for why the Modification travel in a channel
@@ -4499,6 +4695,10 @@ void MasterProblemBlock::set_box( std::vector< double > L ,
                      this , MasterProblemMod::BoxUpperChanged ,
                      std::move( subset ) , std::move( U ) , true ) );
   }
+
+ // which coordinates are binary may have changed
+ if( IsPrimal )
+  refresh_local_branching( eModBlck );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4522,10 +4722,10 @@ void MasterProblemBlock::set_global_LB( double LB )
  if( r_obj_idx < 0 )
   return;
 
- auto obj = dynamic_cast< FRealObjective * >( get_objective() );
+ auto obj = memo_cast< FRealObjective * >( get_objective() );
  if( ! obj )
   return;
- auto dqf = dynamic_cast< DQuadFunction * >( obj->get_function() );
+ auto dqf = memo_cast< DQuadFunction * >( obj->get_function() );
  if( ! dqf )
   return;
 
@@ -4687,7 +4887,7 @@ void MasterProblemBlock::set_reference(
 
  if( IsPrimal ) {
   for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-   auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
    if( ! pfb )
     continue;
    auto & poly = pfb->get_PolyhedralFunction();
@@ -4726,7 +4926,7 @@ void MasterProblemBlock::set_reference(
   if( old_x_bar.size() != f_x_bar.size() )
    break;  // first ever set_reference; old_x_bar empty, nothing to shift
 
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
   if( ! pfb )
    continue;
   auto & poly = pfb->get_PolyhedralFunction();
@@ -4837,10 +5037,10 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  if( int( z_obj_idx.size() ) != NumVars )
   return;
 
- auto obj = dynamic_cast< FRealObjective * >( get_objective() );
+ auto obj = memo_cast< FRealObjective * >( get_objective() );
  if( ! obj )
   return;
- auto dqf = dynamic_cast< DQuadFunction * >( obj->get_function() );
+ auto dqf = memo_cast< DQuadFunction * >( obj->get_function() );
  if( ! dqf )
   return;
 
@@ -4870,8 +5070,8 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad_coeff = has_quad ? - sgn * ( true_level ? 0.5
-                                                            : t_stab / 2.0 )
+ const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+                                                ? 0.5 : t_stab / 2.0 )
                                     : 0.0;
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ( ! iterate ) && ( f_xref_tol > 0.0 ) &&
@@ -4883,7 +5083,7 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
   else if( lazy )
    lin_coeff = - sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
   dqf->modify_term( DQuadFunction::Index( z_obj_idx[ j ] ) ,
-                    lin_coeff , quad_coeff );
+                    lin_coeff / z_scale() , quad_coeff );
   }
 
  // refresh the Lambda-box slack coefficients: in the displacement form
@@ -5298,7 +5498,7 @@ void MasterProblemBlock::append_coupling_rows( int first , int n ,
  for( int j = first ; j < last ; ++j ) {
   auto & row = terms[ j - first ];
   row.reserve( 4 );
-  row.emplace_back( Var_z_idx[ j ]      ,  1.0 );
+  row.emplace_back( Var_z_idx[ j ]      ,  1.0 / z_scale() );
   row.emplace_back( & Var_lambda        , - f_linear_part[ j ] );
   row.emplace_back( Var_s_plus_idx[ j ] ,  1.0 );
   row.emplace_back( Var_s_minus_idx[ j ], -1.0 );
@@ -5331,7 +5531,7 @@ void MasterProblemBlock::append_primal_level_coordinates(
      ! LevelCns.get_function() )
   return;
 
- auto * lf = dynamic_cast< LinearFunction * >( LevelCns.get_function() );
+ auto * lf = memo_cast< LinearFunction * >( LevelCns.get_function() );
  if( ! lf )
   return;
 
@@ -5367,8 +5567,8 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
   throw( std::invalid_argument(
        "MasterProblemBlock::append_coordinate_objective: invalid range" ) );
 
- auto * obj = dynamic_cast< FRealObjective * >( get_objective() );
- auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto * obj = memo_cast< FRealObjective * >( get_objective() );
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
  if( ! dqf )
   throw( std::logic_error(
@@ -5402,7 +5602,7 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
    if( f_v2_form && has_quad )
     linear -= ( pure_level && ! level_probe )
               ? f_x_bar[ j ] : f_x_bar[ j ] / t_stab;
-   else if( ! f_rho.empty() )
+   if( ( ! f_v2_form ) && ( ! f_rho.empty() ) )
     linear += f_rho[ j ] * f_x_bar[ j ];
 
    triples.emplace_back( Var_d_idx[ j ] , linear ,
@@ -5437,8 +5637,8 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad = has_quad ? - sgn * ( true_level ? 0.5
-                                                     : t_stab / 2.0 ) : 0.0;
+ const double quad = has_quad ? - sgn * ( ( true_level || z_scaled() )
+                                          ? 0.5 : t_stab / 2.0 ) : 0.0;
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ! iterate && ( f_xref_tol > 0.0 ) &&
                    ( int( f_x_ref.size() ) == NumVars );
@@ -5450,7 +5650,7 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
    linear = sgn * f_x_bar[ j ];
   else if( lazy )
    linear = - sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
-  triples.emplace_back( Var_z_idx[ j ] , linear , quad );
+  triples.emplace_back( Var_z_idx[ j ] , linear / z_scale() , quad );
   }
 
  std::vector< double > lower( n ) , upper( n );
@@ -5502,6 +5702,7 @@ void MasterProblemBlock::add_vars( int n ,
 {
  if( n <= 0 )
   return;
+ cut_index_drop();  // the rows get longer
  if( coefficients.size() != HardCmps.size() )
   throw( std::invalid_argument(
        "MasterProblemBlock::add_vars: wrong number of hard components" ) );
@@ -5511,7 +5712,7 @@ void MasterProblemBlock::add_vars( int n ,
 
  // Validate all caller-owned data before changing the master. The matrices
  // are indexed by persistent cut slot; PolyhedralFunction rows, instead,
- // are compact and are reconstructed below through slot_to_local.
+ // are compact and are reconstructed below through slot_local.
  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
   auto * pfb = pfb_at( HardCmps , k , "MasterProblemBlock::add_vars" );
   auto & pf = pfb->get_PolyhedralFunction();
@@ -5526,10 +5727,10 @@ void MasterProblemBlock::add_vars( int n ,
         "MasterProblemBlock::add_vars: inconsistent PFB dimension" ) );
 
   std::vector< bool > seen( nr , false );
-  const auto & slots = slot_to_local[ k ];
+  const int nslots = int( slot_owner.size() );
   const auto & supplied = coefficients[ k ];
-  for( int slot = 0 ; slot < int( slots.size() ) ; ++slot ) {
-   const int loc = slots[ slot ];
+  for( int slot = 0 ; slot < nslots ; ++slot ) {
+   const int loc = local_of( k , slot );
    if( loc < 0 ) {
     if( slot < int( supplied.size() ) && ! supplied[ slot ].empty() )
      throw( std::invalid_argument(
@@ -5550,8 +5751,7 @@ void MasterProblemBlock::add_vars( int n ,
   if( std::find( seen.begin() , seen.end() , false ) != seen.end() )
    throw( std::logic_error(
         "MasterProblemBlock::add_vars: incomplete slot-to-row map" ) );
-  for( int slot = int( slots.size() ) ; slot < int( supplied.size() ) ;
-       ++slot )
+  for( int slot = nslots ; slot < int( supplied.size() ) ; ++slot )
    if( ! supplied[ slot ].empty() )
     throw( std::invalid_argument(
          "MasterProblemBlock::add_vars: cut slot out of range" ) );
@@ -5571,8 +5771,8 @@ void MasterProblemBlock::add_vars( int n ,
     PolyhedralFunction::MultiVector added(
      pf.get_nrows() , PolyhedralFunction::RealVector( n , 0.0 ) );
 
-    for( int slot = 0 ; slot < int( slot_to_local[ k ].size() ) ; ++slot ) {
-     const int loc = slot_to_local[ k ][ slot ];
+    for( int slot = 0 ; slot < int( slot_owner.size() ) ; ++slot ) {
+     const int loc = local_of( k , slot );
      if( loc >= 0 )
       added[ loc ] = std::move( coefficients[ k ][ slot ] );
      }
@@ -5611,6 +5811,7 @@ void MasterProblemBlock::add_vars( int n ,
 
 void MasterProblemBlock::remove_vars( const int * subset , int sz )
 {
+ cut_index_drop();  // the rows get shorter
  if( sz < 0 || sz > NumVars ||
      ( ! subset && sz != 0 && sz != NumVars ) )
   throw( std::invalid_argument(
@@ -5647,7 +5848,7 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
  // it explicit even for a complete removal: an empty SMS++ Subset means
  // "remove all", whereas an empty *coordinate* subset means "do nothing".
  auto names = [ &removed ]() {
-  return Subset( removed.begin() , removed.end() );
+  return( Subset( removed.begin() , removed.end() ) );
   };
  auto compact = [ &removed ]( auto & values ) {
   if( values.empty() )
@@ -5740,9 +5941,9 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
          "MasterProblemBlock::remove_vars: inconsistent cut dimension" ) );
   }
 
- auto * obj = obj_built ? dynamic_cast< FRealObjective * >( get_objective() )
+ auto * obj = obj_built ? memo_cast< FRealObjective * >( get_objective() )
                         : nullptr;
- auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
  if( obj_built && ! dqf )
   throw( std::logic_error(
@@ -5782,7 +5983,7 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
   }
 
  auto * level_lf = IsPrimal && cnst_built
-                  ? dynamic_cast< LinearFunction * >( LevelCns.get_function() )
+                  ? memo_cast< LinearFunction * >( LevelCns.get_function() )
                   : nullptr;
  Subset level_positions;
  if( level_lf ) {
@@ -5909,10 +6110,10 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
   // Every positional map below still contains old objective/level indices.
   // Subtract the number of deleted terms preceding each surviving one.
   auto reindex = []( int p , const Subset & removed_positions ) {
-   return p < 0 ? p :
-    p - int( std::lower_bound( removed_positions.begin() ,
-                              removed_positions.end() ,
-                              Index( p ) ) - removed_positions.begin() );
+   return( p < 0 ? p :
+     p - int( std::lower_bound( removed_positions.begin() ,
+                               removed_positions.end() ,
+                               Index( p ) ) - removed_positions.begin() ) );
    };
   if( dqf ) {
    compact( d_obj_idx );
@@ -5964,9 +6165,9 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
   for( auto & map : EasyLocal2Global ) {
    map.erase( std::remove_if( map.begin() , map.end() ,
               [ &removed , old_n ]( Index j ) {
-               return j < Index( old_n ) &&
-                      std::binary_search( removed.begin() , removed.end() ,
-                                          int( j ) );
+               return( j < Index( old_n ) &&
+                       std::binary_search( removed.begin() , removed.end() ,
+                                           int( j ) ) );
                } ) , map.end() );
    for( auto & j : map )
     if( j < Index( old_n ) )
@@ -5976,8 +6177,8 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
   for( auto & coeffs : EasyObjCoeffs ) {
    coeffs.erase( std::remove_if( coeffs.begin() , coeffs.end() ,
                  [ &removed ]( const auto & term ) {
-                  return std::binary_search( removed.begin() , removed.end() ,
-                                             int( term.first ) );
+                  return( std::binary_search( removed.begin() , removed.end() ,
+                                              int( term.first ) ) );
                   } ) , coeffs.end() );
    for( auto & term : coeffs )
     term.first -= Index( std::lower_bound( removed.begin() , removed.end() ,
@@ -6039,6 +6240,56 @@ void MasterProblemBlock::set_max_time( double t )
 
 /*--------------------------------------------------------------------------*/
 
+void MasterProblemBlock::set_int_feas_tol( double tol )
+{
+ const auto & solvers = this->get_registered_solvers();
+ if( solvers.empty() )
+  return;
+ auto * slv = solvers.front();
+ const auto idx = slv->dbl_par_str2idx( "dblIntFeasTol" );
+ if( idx < slv->get_num_dbl_par() )
+  slv->set_par( idx , tol );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MasterProblemBlock::improvement_cutoff( void ) const
+{
+ // C is only there in the primal MP in raw form, with the proximal
+ // stabilization or the trust region, the values of the function at the
+ // centre and no easy component [see set_improvement_cutoff()]
+ if( ( ! std::isfinite( f_impr_eps ) ) || ( ! IsPrimal ) || ( ! f_v2_form ) ||
+     ( ( StblType != kProximal ) && ( StblType != kTrustRegion ) ) ||
+     ( NoEasyCmps > 0 ) || ( int( d_obj_idx.size() ) != NumVars ) ||
+     ( int( f_F_at_x_bar.size() ) < NoHardCmps ) ||
+     ( int( f_x_bar.size() ) < NumVars ) )
+  return( - Inf< double >() );
+
+ auto * obj = memo_cast< FRealObjective * >( get_objective() );
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
+                  : nullptr;
+ if( ! dqf )
+  return( - Inf< double >() );
+
+ // the Objective at the centre: its own terms on x, and v_k = f_k( x_bar )
+ double C = dqf->get_constant_term();
+ for( int j = 0 ; j < NumVars ; ++j ) {
+  const auto idx = DQuadFunction::Index( d_obj_idx[ j ] );
+  const double x = f_x_bar[ j ];
+  C += ( dqf->get_linear_coefficient( idx ) +
+         dqf->get_quadratic_coefficient( idx ) * x ) * x;
+  }
+ for( int k = 0 ; k < NoHardCmps ; ++k ) {
+  if( ! std::isfinite( f_F_at_x_bar[ k ] ) )
+   return( - Inf< double >() );
+  C += f_F_at_x_bar[ k ];
+  }
+
+ return( C - f_impr_eps );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool MasterProblemBlock::has_initial_level_objective( void ) const
 {
  if( StblType != kLevel )
@@ -6054,8 +6305,8 @@ void MasterProblemBlock::remove_initial_level_objective( void )
  if( ! has_initial_level_objective() )
   return;
 
- auto * obj = dynamic_cast< FRealObjective * >( get_objective() );
- auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto * obj = memo_cast< FRealObjective * >( get_objective() );
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
 
  if( ! IsPrimal ) {
@@ -6125,8 +6376,13 @@ void MasterProblemBlock::remove_initial_level_objective( void )
 
  std::vector< double > linear( NumVars );
  std::vector< double > quadratic( NumVars , 0.5 );
- for( int j = 0 ; j < NumVars ; ++j )
+ for( int j = 0 ; j < NumVars ; ++j ) {
   linear[ j ] = f_v2_form ? - f_x_bar[ j ] : 0.0;
+  if( is_binary( Index( j ) ) ) {  // x_j^2 = x_j [see is_binary()]
+   linear[ j ] += quadratic[ j ];
+   quadratic[ j ] = 0;
+   }
+  }
 
  if( NumVars > 0 ) {
   Subset terms;
@@ -6163,8 +6419,8 @@ void MasterProblemBlock::restore_initial_level_objective( void )
   return;
   }
 
- auto * obj = dynamic_cast< FRealObjective * >( get_objective() );
- auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto * obj = memo_cast< FRealObjective * >( get_objective() );
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
  if( ! dqf )
   return;  // generate_primal_objective() will create the initial probe
@@ -6174,7 +6430,7 @@ void MasterProblemBlock::restore_initial_level_objective( void )
  level_model_obj_idx = int( dqf->get_num_active_var() );
  level_model_obj_num = 0;
  for( auto * block : HardCmps ) {
-  auto * pfb = dynamic_cast< PolyhedralFunctionBlock * >( block );
+  auto * pfb = memo_cast< PolyhedralFunctionBlock * >( block );
   if( ! pfb )
    continue;
   const auto idx = dqf->is_active( pfb->get_v() );
@@ -6203,8 +6459,8 @@ void MasterProblemBlock::refresh_primal_objective( void )
   return;
   }
 
- auto * obj = dynamic_cast< FRealObjective * >( get_objective() );
- auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto * obj = memo_cast< FRealObjective * >( get_objective() );
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
  if( ! dqf )
   throw( std::logic_error(
@@ -6240,9 +6496,13 @@ void MasterProblemBlock::refresh_primal_objective( void )
    else
     linear[ j ] -= f_x_bar[ j ] / t_stab;
    }
-  else
-   if( ! f_rho.empty() )  // the translated form carries rho * x_bar instead
-    linear[ j ] += f_rho[ j ] * f_x_bar[ j ];
+  if( ( ! f_v2_form ) && ( ! f_rho.empty() ) )
+   linear[ j ] += f_rho[ j ] * f_x_bar[ j ];  // only the translated form
+
+  if( is_binary( Index( j ) ) ) {  // x_j^2 = x_j [see is_binary()]
+   linear[ j ] += quadratic[ j ];
+   quadratic[ j ] = 0;
+   }
 
   changed = changed ||
    ( linear[ j ] !=
@@ -6281,7 +6541,7 @@ void MasterProblemBlock::refresh_primal_level_linear_part( Range range )
  if( range.second <= range.first )
   return;
 
- auto * lf = dynamic_cast< LinearFunction * >( LevelCns.get_function() );
+ auto * lf = memo_cast< LinearFunction * >( LevelCns.get_function() );
  if( ! lf )
   return;
  if( level_d_idx.size() != std::size_t( NumVars ) )
@@ -6312,7 +6572,7 @@ void MasterProblemBlock::refresh_primal_level_linear_part(
  if( subset.empty() )
   return;
 
- auto * lf = dynamic_cast< LinearFunction * >( LevelCns.get_function() );
+ auto * lf = memo_cast< LinearFunction * >( LevelCns.get_function() );
  if( ! lf )
   return;
  if( level_d_idx.size() != std::size_t( NumVars ) )
@@ -6344,12 +6604,27 @@ int MasterProblemBlock::solve_master( void )
 
  refresh_primal_objective();
 
+ // the cutoff of set_improvement_cutoff() moves with the centre and the
+ // stabilization, hence it is given again at each solve
+ if( std::isfinite( f_impr_eps ) || f_impr_set ) {
+  const auto idx = slv->dbl_par_str2idx( "dblLwCutOff" );
+  if( idx < slv->get_num_dbl_par() ) {
+   slv->set_par( idx , improvement_cutoff() );
+   f_impr_set = true;
+   }
+  }
+
  int rc = slv->compute();
 
  // A solution returned with kLowPrecision may exist but be infeasible.
  // Neither a missing nor an infeasible solution can be used as a master
- // step; in both cases let the caller handle a failed master solve.
- if( ( rc == Solver::kOK || rc == Solver::kLowPrecision ) &&
+ // step; in both cases let the caller handle a failed master solve. The
+ // point at which the cutoff of set_improvement_cutoff() has stopped the
+ // Solver is a solution as well.
+ const bool has_point = ( rc == Solver::kOK ) ||
+                        ( rc == Solver::kLowPrecision ) ||
+                        ( ( rc == Solver::kCutOff ) && f_impr_set );
+ if( has_point &&
      ( ( ! slv->has_var_solution() ) || ( ! slv->is_var_feasible() ) ) )
   rc = Solver::kError;
 
@@ -6357,7 +6632,7 @@ int MasterProblemBlock::solve_master( void )
  // buffers; the ColVariable on the Block stay at their stale values until
  // get_var_solution() is called. Without this push, the caller
  // would read d* / z* / theta as zeros after every master solve
- if( rc == Solver::kOK || rc == Solver::kLowPrecision ) {
+ if( has_point && ( rc != Solver::kError ) ) {
   // a Solver that cannot hand over the solution it says it has is a failed
   // master problem, which the caller knows how to deal with, and not a
   // reason to terminate the whole run
@@ -6412,7 +6687,7 @@ int MasterProblemBlock::solve_master( void )
 
    for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
     const auto * pfb =
-     dynamic_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+     memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
     if( ! pfb )
      continue;
 
@@ -6453,7 +6728,7 @@ void MasterProblemBlock::set_zeroth_quadratic( const std::vector< double > &
  for( auto rj : rho ) {
   if( rj < 0.0 )
    throw( std::invalid_argument(
-        "MasterProblemBlock::set_zeroth_quadratic: rho must be nonnegative" ) );
+     "MasterProblemBlock::set_zeroth_quadratic: rho must be nonnegative" ) );
   any = any || ( rj > 0.0 );
   }
 
@@ -6463,18 +6738,20 @@ void MasterProblemBlock::set_zeroth_quadratic( const std::vector< double > &
  if( any ) {
   if( ! IsPrimal )
    throw( std::logic_error(
-        "MasterProblemBlock::set_zeroth_quadratic: only the primal MP carries "
-        "the quadratic 0-th component, the dual one would need it dualized" ) );
+    "MasterProblemBlock::set_zeroth_quadratic: only the primal MP carries "
+    "the quadratic 0-th component, the dual one would need it dualized" ) );
 
   if( ( StblType == kLevel ) || ( StblType == kDoublyStabilized ) )
    throw( std::logic_error(
         "MasterProblemBlock::set_zeroth_quadratic: the level row is linear in "
         "the model, hence it cannot carry the quadratic 0-th component" ) );
 
-  if( StblType != kProximal )
+  if( ( StblType != kProximal ) && ( StblType != kTrustRegion ) &&
+      ( StblType != kNone ) )
    throw( std::logic_error(
-        "MasterProblemBlock::set_zeroth_quadratic: only the proximal "
-        "stabilization carries the quadratic 0-th component" ) );
+        "MasterProblemBlock::set_zeroth_quadratic: only the proximal, the "
+        "trust-region and the cutting-plane stabilization carry the "
+        "quadratic 0-th component" ) );
   }
 
  f_rho = rho;
@@ -6583,6 +6860,11 @@ void MasterProblemBlock::local_branching_row( FRowConstraint & row ,
 void MasterProblemBlock::refresh_local_branching( ModParam issueMod ,
                                                   bool building )
 {
+ // which coordinates are binary, and so have a linear proximal term, may
+ // have changed [see is_binary()]
+ if( IsPrimal && f_has_integer )
+  f_primal_objective_dirty = true;
+
  if( ( ! IsPrimal ) ||
      ( ( ! building ) && ( ! ( f_abs_rep & k_mpb_built_cnst ) ) ) )
   return;
@@ -6786,8 +7068,8 @@ void MasterProblemBlock::refresh_linear_constraint_sides( ModParam issueMod )
  if( ! IsPrimal ) {
   if( Var_mu_plus.size() != f_lc_A.size() )
    return;
-  auto * obj = dynamic_cast< FRealObjective * >( get_objective() );
-  auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+  auto * obj = memo_cast< FRealObjective * >( get_objective() );
+  auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                    : nullptr;
   if( ! dqf )
    return;
@@ -6959,7 +7241,7 @@ void MasterProblemBlock::unhost_Block( void )
   // hosting it in between: the one that passes them to this one has to
   // pass them to the father of this one instead
   for( auto * b = f_host->get_f_Block() ; b ; ) {
-   auto * mpb = dynamic_cast< MasterProblemBlock * >( b );
+   auto * mpb = memo_cast< MasterProblemBlock * >( b );
    if( ( ! mpb ) || ( mpb->f_host != f_host ) )
     break;
    if( mpb->f_host_father == this ) {
@@ -7010,8 +7292,8 @@ void MasterProblemBlock::add_dual_linear_constraints( ModParam issueMod )
      ( ( f_abs_rep & k_mpb_built_mask ) != k_mpb_built_mask ) )
   return;
 
- auto * obj = dynamic_cast< FRealObjective * >( get_objective() );
- auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto * obj = memo_cast< FRealObjective * >( get_objective() );
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
  if( ( ! dqf ) || ( int( CouplingCns.size() ) != NumVars ) )
   throw( std::logic_error( "MasterProblemBlock::add_dual_linear_constraints:"
@@ -7096,8 +7378,8 @@ void MasterProblemBlock::remove_dual_linear_constraints( ModParam issueMod )
  if( IsPrimal || Var_mu_plus.empty() )
   return;
 
- auto * obj = dynamic_cast< FRealObjective * >( get_objective() );
- auto * dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+ auto * obj = memo_cast< FRealObjective * >( get_objective() );
+ auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
  if( ( ! dqf ) || ( int( CouplingCns.size() ) != NumVars ) ||
      ( Var_mu_plus.size() != f_lc_A.size() ) )
@@ -7221,6 +7503,7 @@ void MasterProblemBlock::set_t( double t )
   throw( std::invalid_argument(
        "MasterProblemBlock::set_t: t must be strictly positive" ) );
 
+ const double old_t = t_stab;
  t_stab = t;
 
  auto issue_t_mod = [ this ]( void ) {
@@ -7228,6 +7511,44 @@ void MasterProblemBlock::set_t( double t )
    add_Modification( std::make_shared< MasterProblemParamMod >(
                     this , MasterProblemMod::TChanged , t_stab ) );
   };
+
+ // with z' = sqrt( t ) z in Var_z, t is in the coefficient of z'_j in the
+ // j-th coupling row, and in the linear coefficient of z'_j, if any, which
+ // is rescaled from the old sqrt( t ) to the new one; the quadratic term is
+ // fixed [see set_fixed_curvature()]
+ if( z_scaled() ) {
+  const double nscale = std::sqrt( t_stab );
+  const double oscale = std::sqrt( old_t );
+  if( ( int( CouplingCns.size() ) == NumVars ) &&
+      ( NumVars > 0 ) && CouplingCns.front().get_function() ) {
+   auto cpar = open_if_needed( eNoBlck , NumVars );
+   for( auto & row : CouplingCns )
+    static_cast< LinearFunction * >( row.get_function() )->modify_coefficient(
+                                                    0 , 1.0 / nscale , cpar );
+   close_if_needed( cpar , NumVars );
+   }
+  auto obj = ( f_abs_rep & k_mpb_built_obj )
+             ? memo_cast< FRealObjective * >( get_objective() ) : nullptr;
+  auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
+                 : nullptr;
+  if( dqf && ( int( z_obj_idx.size() ) == NumVars ) ) {
+   bool lin = false;
+   for( int i = 0 ; ( ! lin ) && ( i < NumVars ) ; ++i )
+    lin = ( dqf->get_linear_coefficient(
+                        DQuadFunction::Index( z_obj_idx[ i ] ) ) != 0.0 );
+   if( lin ) {
+    auto lpar = open_if_needed( eNoBlck , NumVars );
+    for( int i = 0 ; i < NumVars ; ++i ) {
+     const auto k = DQuadFunction::Index( z_obj_idx[ i ] );
+     dqf->modify_term( k , dqf->get_linear_coefficient( k ) * oscale / nscale ,
+                       dqf->get_quadratic_coefficient( k ) , lpar );
+     }
+    close_if_needed( lpar , NumVars );
+    }
+   }
+  issue_t_mod();
+  return;
+  }
 
  if( ! ( f_abs_rep & k_mpb_built_obj ) ) {
   if( IsPrimal )
@@ -7263,12 +7584,12 @@ void MasterProblemBlock::set_t( double t )
   return;
   }
 
- auto obj = dynamic_cast< FRealObjective * >( get_objective() );
+ auto obj = memo_cast< FRealObjective * >( get_objective() );
  if( ! obj ) {
   issue_t_mod();
   return;
   }
- auto dqf = dynamic_cast< DQuadFunction * >( obj->get_function() );
+ auto dqf = memo_cast< DQuadFunction * >( obj->get_function() );
  if( ! dqf ) {
   issue_t_mod();
   return;
@@ -7356,8 +7677,8 @@ void MasterProblemBlock::set_f_lev( double f )
    }
 
   if( ( f_abs_rep & k_mpb_built_obj ) && omega_obj_idx >= 0 ) {
-   auto obj = dynamic_cast< FRealObjective * >( get_objective() );
-   auto dqf = obj ? dynamic_cast< DQuadFunction * >( obj->get_function() )
+   auto obj = memo_cast< FRealObjective * >( get_objective() );
+   auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                   : nullptr;
    if( dqf ) {
     // The omega-side contribution to the dual objective is
@@ -7411,7 +7732,7 @@ void MasterProblemBlock::set_LB( int k , double LB )
 
  if( k >= int( HardCmps.size() ) || ! HardCmps[ k ] )
   return;
- auto pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ auto pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return;
 
@@ -7506,7 +7827,7 @@ void MasterProblemBlock::set_fictitious_LB( int k , bool on )
 
  if( k >= int( HardCmps.size() ) || ! HardCmps[ k ] )
   return;
- auto pfb = dynamic_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ auto pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
  if( ! pfb )
   return;
  auto & poly = pfb->get_PolyhedralFunction();

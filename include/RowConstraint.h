@@ -11,11 +11,11 @@
  * where LHS and RHS are two extended reals (hopefully at least one of which
  * is finite and LHS <= RHS, but this is not enforced in the class).
  *
- * \author Antonio Frangioni \n
+ * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Rafael Durbano Lobato \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -23,7 +23,7 @@
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*----------------------------- DEFINITIONS --------------------------------*/
@@ -711,11 +711,11 @@ is_feasible( boost::multi_array< T , K > & constraints ,
  is_feasible( C< D< T , DA ... > , CA ... > & constraints ,
               double tolerance = 1e-10 , bool rel_viol = true ) {
   // if empty, std::all_of returns true, i.e., the solution is feasible
-  return std::all_of( constraints.begin() , constraints.end() ,
-                      [ tolerance , rel_viol ]( auto & l_constraints ) {
-                       return RowConstraint::is_feasible
-                        ( l_constraints , tolerance , rel_viol );
-                      } );
+  return( std::all_of( constraints.begin() , constraints.end() ,
+                       [ tolerance , rel_viol ]( auto & l_constraints ) {
+                        return( RowConstraint::is_feasible
+                          ( l_constraints , tolerance , rel_viol ) );
+                       } ) );
  }
 
 /*--------------------------------------------------------------------------*/

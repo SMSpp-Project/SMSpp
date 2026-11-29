@@ -4,15 +4,15 @@
 /** @file
  * Implementation of the FRealObjective class.
  *
- * \author Antonio Frangioni \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Antonio Frangioni, Rafael Durbano Lobato
+ * \author Antonio Frangioni \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Rafael Durbano Lobato, Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*---------------------------- IMPLEMENTATION ------------------------------*/
@@ -49,9 +49,10 @@ void FRealObjective::set_function( Function * const function ,
   f_function->register_Observer();
 
   // also, this Objective is no longer active in the Variable of the Function
-  const auto vend = f_function->end();
-  for( auto vbeg = f_function->begin(); vbeg != vend; ++vbeg )
-   vbeg->remove_active( this );
+  // by index, with no iterator made on the heap
+  const auto nav = f_function->get_num_active_var();
+  for( Index i = 0 ; i < nav ; ++i )
+   f_function->get_active_var( i )->remove_active( this );
   }
 
  // if so instructed, delete the old Function
@@ -66,9 +67,10 @@ void FRealObjective::set_function( Function * const function ,
   f_function->register_Observer( this );
 
   // register this Objective as active in the Variable of the Function
-  const auto vend = f_function->end();
-  for( auto vbeg = f_function->begin() ; vbeg != vend ; ++vbeg )
-   vbeg->add_active( this );
+  // by index, with no iterator made on the heap
+  const auto nav = f_function->get_num_active_var();
+  for( Index i = 0 ; i < nav ; ++i )
+   f_function->get_active_var( i )->add_active( this );
   }
 
  // if so instructed, issue the FRealObjectiveMod; with eNoMod the Block is
@@ -189,7 +191,7 @@ void FRealObjective::add_Modification( sp_Mod mod , c_ChnlName chnl ) {
 
   // GroupModification - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   {
-   const auto tmod = std::dynamic_pointer_cast< GroupModification >( mod );
+   const auto tmod = memo_pointer_cast< GroupModification >( mod );
    if( tmod ) {
     for( const auto & submod : tmod->sub_Modifications() )
      guts_of_aM( submod );
@@ -199,7 +201,7 @@ void FRealObjective::add_Modification( sp_Mod mod , c_ChnlName chnl ) {
   // FunctionMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   // the shift of the Function is that of the objective, whatever the sense
   {
-   const auto tmod = std::dynamic_pointer_cast< FunctionMod >( mod );
+   const auto tmod = memo_pointer_cast< FunctionMod >( mod );
    if( tmod ) {
     const auto shift = tmod->shift();
     Modification::ModConcern c = Modification::eModObj;
@@ -214,7 +216,7 @@ void FRealObjective::add_Modification( sp_Mod mod , c_ChnlName chnl ) {
 
   // FunctionModVars - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   {
-   const auto tmod = std::dynamic_pointer_cast< FunctionModVars >( mod );
+   const auto tmod = memo_pointer_cast< FunctionModVars >( mod );
    if( ! tmod )
     return;
 
