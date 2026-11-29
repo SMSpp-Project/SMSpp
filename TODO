@@ -314,23 +314,6 @@
 	involves a single Variable.
 
 
-2019-12-06 [low] Parameter in BendersBFunction to eliminate small values in A
-
-	BendersBFunction could have parameters that could be used to define
-	what a small number is. This could be used, for instance, to eliminate
-	entries of the mapping matrix A whose absolute values are small. There
-	could be two criteria for that: an absolute one and a relative
-	one. The absolute criterion would state that any number whose absolute
-	value is less than or equal to a threshold (parameter) Ta >= 0 would
-	be a small number that should be considered as zero. The relative
-	criterion could state that any number whose absolute value is less
-	than or equal to a fraction 0 <= T_r < 1 of some reference value (for
-	instance, the largest entry (in absolute value) of a row) would be a
-	small number (and therefore should be considered as zero). The default
-	values for these parameters would be zero and a number could be small
-	if it is absolutely small or relatively small.
-
-
 2019-12-06 [low] Variables in Function should be const
 
 	A Function should be dealing with pointers to const Variable, because,
@@ -346,6 +329,33 @@
 #---------------------------------- DONE -------------------------------------#
 ###############################################################################
 ###############################################################################
+
+2019-12-06 2026-11-29 [low] Parameter in BendersBFunction to eliminate
+	   small values in A
+
+	BendersBFunction could have parameters that could be used to define
+	what a small number is. This could be used, for instance, to eliminate
+	entries of the mapping matrix A whose absolute values are small. There
+	could be two criteria for that: an absolute one and a relative
+	one. The absolute criterion would state that any number whose absolute
+	value is less than or equal to a threshold (parameter) Ta >= 0 would
+	be a small number that should be considered as zero. The relative
+	criterion could state that any number whose absolute value is less
+	than or equal to a fraction 0 <= T_r < 1 of some reference value (for
+	instance, the largest entry (in absolute value) of a row) would be a
+	small number (and therefore should be considered as zero). The default
+	values for these parameters would be zero and a number could be small
+	if it is absolutely small or relatively small.
+
+	Done as written above, by the parameters dblAZeroAbs (T_a) and
+	dblAZeroRel (T_r) of BendersBFunction, the reference value being the
+	largest entry (in absolute value) of the row: an entry is set to 0
+	when it enters A (set_mapping(), the rows added or modified, the
+	columns added, the latter against the whole row) and when either
+	parameter is set, the rows that change then issuing the
+	BendersBFunctionMod of modify_rows(). An entry set to 0 stays so if
+	the parameter is decreased.
+
 
 2019-11-01 2026-10-06 [medium-high] Block and Solver specify which kinds
 	   of Modification they care about, and Modification expose both

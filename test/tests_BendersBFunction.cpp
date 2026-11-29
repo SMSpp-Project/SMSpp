@@ -16,7 +16,8 @@
  *
  * The tests go over the bookkeeping of the rows (added, modified and
  * deleted, one at a time, by range and by unordered subset) and the
- * Modification it issues, which need no Solver; over the sides of the
+ * Modification it issues, which need no Solver, with the small entries of A
+ * set to 0 by dblAZeroAbs and dblAZeroRel; over the sides of the
  * RowConstraint, which are only written by compute(); and over the
  * serialization of a BendersBlock, with the matrix A in both the dense and
  * the sparse format.
@@ -574,6 +575,113 @@ static void test_rows_with_no_variable( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* The small entries of A: with dblAZeroAbs and dblAZeroRel at their default
+ * 0 the matrix is taken as it is given; otherwise an entry is set to 0 when
+ * it is at most the absolute threshold or at most the relative one times the
+ * largest entry (in absolute value) of its row, both at the boundary, when
+ * the threshold is set (with the BendersBFunctionMod of modify_rows() for
+ * the rows that change, and nothing when none does) and when the entry
+ * enters A, by set_mapping(), add_row(), modify_row() and add_variable(),
+ * which leaves the entries already there as they are. */
+
+static void test_small_entries_of_A( void )
+{
+ const BBF::MultiVector A = { { 1 , 1e-12 , -1e-7 } , { 2 , 3 , 4 } };
+ Fixture f( BBF::MultiVector( A ) , { 0 , 0 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } , 3 );
+ auto & mods = f.fake->get_Modification_list();
+ mods.clear();
+
+ // the parameters, with their names and their default
+ assert( f.bbf->get_num_dbl_par() == BBF::dblLastBendersBFPar );
+ for( auto par : { BBF::dblAZeroAbs , BBF::dblAZeroRel } ) {
+  assert( f.bbf->get_dbl_par( par ) == 0 );
+  assert( f.bbf->get_dflt_dbl_par( par ) == 0 );
+  assert( f.bbf->dbl_par_str2idx( f.bbf->dbl_par_idx2str( par ) ) == par );
+  }
+ assert( f.bbf->dbl_par_idx2str( BBF::dblAZeroAbs ) == "dblAZeroAbs" );
+ assert( f.bbf->dbl_par_idx2str( BBF::dblAZeroRel ) == "dblAZeroRel" );
+ assert( f.bbf->dbl_par_str2idx( "dblAAccMlt" ) == BBF::dblAAccMlt );
+
+ // with the default, A is as it was given, however small its entries
+ assert( f.bbf->get_A() == A );
+
+ // the absolute threshold: 1e-12 and -1e-7 (at the boundary) are small
+ f.bbf->set_par( BBF::dblAZeroAbs , 1e-7 );
+ assert( f.bbf->get_dbl_par( BBF::dblAZeroAbs ) == 1e-7 );
+ {
+  auto mod = the_mod< BendersBFunctionModSbst >( f.fake );
+  assert( ( mod->BFtype() == BendersBFunctionMod::ModifyRows ) &&
+	  ( mod->rows() == Subset( { 0 } ) ) &&
+	  ( mod->type() == C05FunctionMod::AllLinearizationChanged ) );
+  }
+ assert( ( f.bbf->get_A() ==
+	   BBF::MultiVector( { { 1 , 0 , 0 } , { 2 , 3 , 4 } } ) ) );
+
+ // the same value again changes nothing, and issues nothing
+ f.bbf->set_par( BBF::dblAZeroAbs , 1e-7 );
+ assert( mods.empty() );
+
+ // a wrong value throws and changes nothing
+ assert( throws( [ & ]() { f.bbf->set_par( BBF::dblAZeroAbs , -1.0 ); } ) );
+ assert( throws( [ & ]() { f.bbf->set_par( BBF::dblAZeroRel , 1.0 ); } ) );
+ assert( throws( [ & ]() { f.bbf->set_par( BBF::dblAZeroRel , -0.5 ); } ) );
+ assert( ( f.bbf->get_dbl_par( BBF::dblAZeroAbs ) == 1e-7 ) &&
+	 ( f.bbf->get_dbl_par( BBF::dblAZeroRel ) == 0 ) );
+ assert( mods.empty() );
+
+ // the relative one, against the largest entry of each row: in the second
+ // row 2 <= 0.5 * 4 is small and 3 is not, in the first nothing is
+ f.bbf->set_par( BBF::dblAZeroRel , 0.5 );
+ {
+  auto mod = the_mod< BendersBFunctionModSbst >( f.fake );
+  assert( mod->rows() == Subset( { 1 } ) );
+  }
+ assert( ( f.bbf->get_A() ==
+	   BBF::MultiVector( { { 1 , 0 , 0 } , { 0 , 3 , 4 } } ) ) );
+
+ // a row added: 1 <= 0.5 * 8 goes, the negative -8 is the largest
+ f.bbf->add_row( { -8 , 1 , 4.5 } , 0 , f.c[ 2 ] , BBF::eBoth );
+ mods.clear();
+ assert( ( f.bbf->get_A()[ 2 ] == BBF::RealVector( { -8 , 0 , 4.5 } ) ) );
+
+ // a row modified: 0.1 <= 0.5 * 0.3 goes, -0.2 does not
+ f.bbf->modify_row( 2 , { 0.1 , -0.2 , 0.3 } , 0 );
+ mods.clear();
+ assert( ( f.bbf->get_A()[ 2 ] == BBF::RealVector( { 0 , -0.2 , 0.3 } ) ) );
+
+ // a column added: its entries against the whole row, the old ones staying
+ // even when the new entry makes them small (-0.2 and 0.3 against 10)
+ auto var = kept( new ColVariable() );
+ f.bbf->add_variable( var , { 0.4 , 1 , 10 } , eNoMod );
+ assert( ( f.bbf->get_A() == BBF::MultiVector(
+   { { 1 , 0 , 0 , 0 } , { 0 , 3 , 4 , 0 } , { 0 , -0.2 , 0.3 , 10 } } ) ) );
+ f.bbf->remove_variable( 3 , eNoMod );
+
+ // lowering a threshold does not give back what has been set to 0
+ f.bbf->set_par( BBF::dblAZeroRel , 0.0 );
+ f.bbf->set_par( BBF::dblAZeroAbs , 0.0 );
+ assert( mods.empty() );
+ assert( ( f.bbf->get_A()[ 1 ] == BBF::RealVector( { 0 , 3 , 4 } ) ) );
+
+ // and back at the default, a row enters A as it is given
+ f.bbf->modify_row( 1 , { 2 , 1e-12 , -1e-7 } , 0 );
+ mods.clear();
+ assert( ( f.bbf->get_A()[ 1 ] == BBF::RealVector( { 2 , 1e-12 , -1e-7 } ) ) );
+
+ // the whole mapping, by set_mapping(), with the absolute threshold only
+ f.bbf->set_par( BBF::dblAZeroAbs , 0.01 );
+ mods.clear();
+ f.bbf->set_mapping( { { 0.005 , 1 , -0.01 } , { -0.02 , 0.02 , 0 } } ,
+		     { 0 , 0 } , { f.c[ 0 ] , f.c[ 1 ] } ,
+		     { BBF::eRHS , BBF::eLHS } , eNoMod );
+ assert( ( f.bbf->get_A() ==
+	   BBF::MultiVector( { { 0 , 1 , 0 } , { -0.02 , 0.02 , 0 } } ) ) );
+
+ std::cout << "small entries of A: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* With BoxSolver on the inner Block, compute() writes M( x ) into the side of
  * each RowConstraint it is mapped to, and nothing into the other side; the
  * value and the linearization are those of phi( x ). With the linear
@@ -820,6 +928,7 @@ int main( int argc , char ** argv )
 {
  test_rows_bookkeeping();
  test_rows_with_no_variable();
+ test_small_entries_of_A();
  test_sides_of_other_rows();
  test_concerned();
  test_sides_and_value( eBoxLinear );
