@@ -301,6 +301,11 @@ void MasterProblemBlock::clear()
  f_lc_u.clear();
  NormalizationCns.set_function( nullptr , eNoMod );
  LevelCns.set_function( nullptr , eNoMod );
+ // so does the Objective, which is also written on the ColVariable of the
+ // easy components, that are not of *this and outlive it: they would keep
+ // it among those active in them
+ if( auto * obj = memo_cast< FRealObjective * >( get_objective() ) )
+  obj->set_function( nullptr , eNoMod );
 
  Var_d_idx.clear();
  Var_d.clear();
@@ -340,6 +345,19 @@ void MasterProblemBlock::clear()
                       stale_hard.end() );
 
  }  // end( MasterProblemBlock::clear )
+
+/*--------------------------------------------------------------------------*/
+
+FRealObjective * MasterProblemBlock::objective_for_rebuild( void )
+{
+ if( auto * obj = memo_cast< FRealObjective * >( get_objective() ) )
+  return( obj );
+
+ auto * obj = new FRealObjective( this );
+ set_objective( obj , eNoMod );
+ return( obj );
+
+ }  // end( MasterProblemBlock::objective_for_rebuild )
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- MODIFICATION ROUTING ------------------------------*/
@@ -1232,10 +1250,9 @@ void MasterProblemBlock::generate_primal_objective( void )
 
  // Keep the root Function dynamically extensible even when it is initially
  // empty (NumVars == 0 and there is no level-probe term).
- auto * obj = new FRealObjective(
-                    this , new DQuadFunction( std::move( triples ) ) );
+ auto * obj = objective_for_rebuild();
+ obj->set_function( new DQuadFunction( std::move( triples ) ) , eNoMod );
  obj->set_sense( Objective::eMin , eNoMod );
- set_objective( obj , eNoMod );
  f_primal_objective_dirty = false;
 }
 
@@ -1852,10 +1869,9 @@ void MasterProblemBlock::generate_dual_objective( void )
    }
   }
 
- auto obj = new FRealObjective( this ,
-                                new DQuadFunction( std::move( triples ) ) );
+ auto * obj = objective_for_rebuild();
+ obj->set_function( new DQuadFunction( std::move( triples ) ) , eNoMod );
  obj->set_sense( IsConvex ? Objective::eMin : Objective::eMax , eNoMod );
- set_objective( obj , eNoMod );
 
  // Easy components are not allocated here: they are registered one by one
  // by configure(), which adds the easy-cmp sub-Block and augments every

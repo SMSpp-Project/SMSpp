@@ -186,6 +186,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coordinates threw, since each of those rows told a column that was not
   there any more that it was no longer active in it
 
+- the Objective of `MasterProblemBlock` gives up its Function in `clear()`,
+  is given a new one when the master is built again and goes with the
+  `MasterProblemBlock`: a new Objective was made at every build and none was
+  ever deleted, so that each of them stayed active in the `ColVariable` of
+  the easy components, which belong to other Block, and a Solver that read
+  them after the `MasterProblemBlock` was deleted, e.g., when its
+  `BundleSolver` was detached from the Block, read freed memory
+
 - The `LagBFunctionMod` that `LagBFunction` issues when an Objective of the
   inner Block changes by a constant has as `shift()` that constant times the
   weight of the Objective in the `LagBFunction`, by which its value and the
