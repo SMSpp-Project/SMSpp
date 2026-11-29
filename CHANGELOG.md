@@ -156,6 +156,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Variable` to the position where it would be among the given ones, which
   gave wrong indices, or threw, when they were not all of them
 
+- `SMSppPluginTable.cmake` runs `smspp_plugin_names` with OpenBLAS on one
+  thread: a plugin linked to OpenBLAS started one thread per core when the
+  tool loaded it, and under a limit on the address space (`ulimit -v`) of a
+  machine with many cores the buffers of those threads did not fit and the
+  tool, and with it the build, hung
+
+- the test of the Modification of concern to a Solver no longer reads the
+  list of a Solver after unregistering and deleting it, a read of freed
+  memory that AddressSanitizer reported
+
 - `MasterProblemBlock::clear()` destroys the rows of the local branching
   before the columns they are written on, as it does with the other rows:
   they outlived it, and the destructor of a `MasterProblemBlock` with binary

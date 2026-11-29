@@ -85,7 +85,8 @@ namespace SMSpp_di_unipi_it
  *
  *     SimpleConfiguration< std::vector< Configuration * > >
  *
- * with (up to) three elements:
+ * with exactly three elements, or set_ComputeConfig() throws
+ * std::invalid_argument:
  *
  * - the Configuration that makes the R3 Block, i.e., the r3bc argument of
  *   Block::get_R3_Block(), Block::map_forward_Modification() and
@@ -93,15 +94,17 @@ namespace SMSpp_di_unipi_it
  *   default R3 Block of the Block (usually its copy);
  *
  * - the BlockConfig of the R3 Block, applied to it as soon as it is made;
- *   it may be nullptr (or missing), in which case the R3 Block is left as
- *   the original Block makes it;
+ *   it may be nullptr, in which case the R3 Block is left as the original
+ *   Block makes it; then the abstract Variable of the R3 Block are
+ *   generated, so that all its sub-Block are there before any Solver is
+ *   registered;
  *
  * - the BlockSolverConfig that attaches the Solver to the R3 Block; it
- *   must be there, and the first Solver that it registers to the R3 Block is
- *   the inner Solver. Other Solver may be registered as well, e.g., to the
- *   sub-Block of the R3 Block, as the inner Solver may need; all of them
- *   receive the Modification of the R3 Block, but only the inner Solver is
- *   compute()-d by R3BSolver.
+ *   must be there and register at least one Solver to the R3 Block, the
+ *   first of which is the inner Solver. Other Solver may be registered as
+ *   well, e.g., to the sub-Block of the R3 Block, as the inner Solver may
+ *   need; all of them receive the Modification of the R3 Block, but only
+ *   the inner Solver is compute()-d by R3BSolver.
  *
  * The R3 Block is made when R3BSolver has both a Block and the extra
  * Configuration, i.e., at the latest of set_Block() and set_ComputeConfig(),
