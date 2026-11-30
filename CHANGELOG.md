@@ -159,6 +159,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the lazy reference of the dual master problem of `MasterProblemBlock`
+  [see `set_xref_tol()`] gives the same problem as the plain displacement
+  form: the linear term on z is sgn ( x_bar - x_ref ), not its opposite,
+  which moved every cut by twice the residual, and the box, the linear
+  constraints and the easy components are written at x_ref as the cuts
+  are, since z also aggregates them and the term moved them by
+  x_bar - x_ref; with vertical rows, moved by 2 ( x_bar - x_ref ), and the
+  box, moved by half as much, the master could have no point, and a
+  `BundleSolver` with `dblMPXRefTol` gave - INF. While there is a linear
+  part, x_ref is re-aligned to x_bar at every move of it, the term having
+  no place on lambda; the battery of `MasterProblemBlock` of the tests
+  compares the dual master problem with and without the lazy reference
+
 - `MasterProblemBlock::set_global_LB()` of the primal master issues its
   `MasterProblemLowerBoundMod` only if someone reads the physical
   representation [see `Observer::anyone_there_for()`], as that of the dual

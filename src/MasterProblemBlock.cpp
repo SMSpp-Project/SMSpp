@@ -536,6 +536,9 @@ void MasterProblemBlock::SetDim( int MxBSz , int NVars ,
  // known, instead of mistaking that update for an uninitialised reference.
  f_x_bar.assign( NumVars , 0.0 );
 
+ // and the lazy reference starts there too, at the first set_reference()
+ f_x_ref.clear();
+
  // the box of the previous master, possibly of another size, does not
  // apply to this one: empty, it is the infinite box until set_box()
  f_L.clear();
@@ -2172,14 +2175,9 @@ void MasterProblemBlock::drop_easy_coupling( Index easy_id , Index j )
                                  [ j ]( const auto & el ) {
                                   return( el.first == j ); } ) ,
                  coeffs.end() );
-   if( dqf && ( coeffs.size() != sz ) ) {
-    double coeff = 0.0;
-    for( const auto & [ jj , a ] : coeffs )
-     if( jj < f_x_bar.size() )
-      coeff += f_x_bar[ jj ] * a;
+   if( dqf && ( coeffs.size() != sz ) )
     dqf->modify_term( DQuadFunction::Index( easy_obj_idx[ h ] ) ,
-                      coeff , 0.0 );
-    }
+                      easy_obj_coeff( h ) , 0.0 );
    }
   }
  }
@@ -2264,14 +2262,9 @@ void MasterProblemBlock::add_easy_objective_terms( Index easy_id , Index j ,
    dqf->add_variable( u , 0.0 , 0.0 , issueMod );
    }
 
-  auto & coeffs = EasyObjCoeffs[ pos ];
-  coeffs.emplace_back( j , gi->get_coefficient( h ) );
-  double coeff = 0.0;
-  for( const auto & [ jj , a ] : coeffs )
-   if( jj < f_x_bar.size() )
-    coeff += f_x_bar[ jj ] * a;
-  dqf->modify_term( DQuadFunction::Index( easy_obj_idx[ pos ] ) , coeff ,
-                    0.0 , issueMod );
+  EasyObjCoeffs[ pos ].emplace_back( j , gi->get_coefficient( h ) );
+  dqf->modify_term( DQuadFunction::Index( easy_obj_idx[ pos ] ) ,
+                    easy_obj_coeff( pos ) , 0.0 , issueMod );
   }
  }
 
@@ -4394,7 +4387,10 @@ void MasterProblemBlock::primal_box( Index j , double & lhs ,
        ? - Inf< double >() : f_L[ j ];
  rhs = ( ( j >= f_U.size() ) || ( ! std::isfinite( f_U[ j ] ) ) )
        ? Inf< double >() : f_U[ j ];
- const double xj = j < f_x_bar.size() ? f_x_bar[ j ] : 0.0;
+ // the box is written at x_ref under the lazy reference of the dual, which
+ // is never there with the trust region [see set_xref_tol()]
+ const auto & xa = dual_anchor();
+ const double xj = j < xa.size() ? xa[ j ] : 0.0;
 
  // the trust region || x - x_bar ||_inf <= t [see #kTrustRegion], which
  // leaves the binary coordinates to the local branching if there is one
@@ -4850,8 +4846,9 @@ void MasterProblemBlock::set_reference(
  //    old_x_bar ) at every move of the centre;
  //  - lazy reference ( f_xref_tol > 0 ): shift by g . ( x_bar - x_ref ) and
  //    re-align x_ref to x_bar ONLY when || x_bar - x_ref ||_inf exceeds the
- //    tolerance; otherwise defer the whole g . ( x_bar - x_ref ) to the lin-z
- //    and shift the cut constants by the uniform dF alone.
+ //    tolerance, or when there is a linear part [see set_xref_tol()];
+ //    otherwise defer the whole g . ( x_bar - x_ref ) to the lin-z and shift
+ //    the cut constants by the uniform dF alone.
  // ( iterate form: with_gx is false, dxbar stays empty -> dF-only refresh. )
  std::vector< double > dxbar;
  if( ( ! IsPrimal ) && with_gx && old_x_bar.size() == x_bar.size() ) {
@@ -4861,7 +4858,7 @@ void MasterProblemBlock::set_reference(
    double drift = 0.0;
    for( std::size_t j = 0 ; j < x_bar.size() ; ++j )
     drift = std::max( drift , std::abs( x_bar[ j ] - f_x_ref[ j ] ) );
-   if( drift > f_xref_tol ) {
+   if( ( drift > f_xref_tol ) || ( ( drift > 0.0 ) && has_linear_part() ) ) {
     dxbar.resize( x_bar.size() );
     for( std::size_t j = 0 ; j < x_bar.size() ; ++j )
      dxbar[ j ] = x_bar[ j ] - f_x_ref[ j ];
@@ -5009,6 +5006,21 @@ void MasterProblemBlock::set_reference(
 
 /*--------------------------------------------------------------------------*/
 
+void MasterProblemBlock::align_reference( void )
+{
+ // the lin-z of a deferred residual would also move the linear part [see
+ // set_xref_tol()]: set_reference() re-aligns x_ref when it is given the
+ // reference that is already there
+ if( IsPrimal || ( ! has_linear_part() ) || ( cut_ref() == f_x_bar ) )
+  return;
+
+ const auto x_bar = f_x_bar;
+ const auto F = f_F_at_x_bar;
+ set_reference( x_bar , F );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
 {
  if( int( x_bar.size() ) != NumVars )
@@ -5082,12 +5094,17 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  //  iterate form ( f_v2_form == 1 ): the cuts carry NO g . x_bar at all, so
  //   the master objective reproduces it as the explicit +x_bar^T z cross-term
  //   in the textbook max form, lin_coeff = sgn * x_bar_j;
- //  lazy reference ( displacement, f_xref_tol > 0 ): the cuts bake g . x_ref,
- //   so only the deferred residual rides here, lin_coeff = -sgn (x_bar_j -
+ //  lazy reference ( displacement, f_xref_tol > 0 ): the master is the
+ //   displacement one written at x_ref instead of x_bar, i.e., the iterate
+ //   form with x_ref in place of 0. The cuts bake g . x_ref, and so do the
+ //   box, the linear constraints and the easy components [see
+ //   dual_anchor()], and the residual rides here, lin_coeff = sgn (x_bar_j -
  //   x_ref_j) ( = 0 when x_ref tracks x_bar, i.e. tol == 0 -> plain frame ).
- // ( for the convex / eMin master sgn = -1, giving + the gap, matching the
- // plain displacement frame bit-for-bit at the optimum ). The sign convention
- // ±t/2 follows the Objective sense (negated under IsConvex).
+ //   As z also has the slacks of the box and of the linear constraints and
+ //   the easy components, whatever of them were left at x_bar would be
+ //   moved by the residual as well, e.g., the box by x_bar - x_ref.
+ // The sign convention ±t/2 follows the Objective sense (negated under
+ // IsConvex).
  const double sgn = IsConvex ? -1.0 : 1.0;
  const bool level_probe = has_initial_level_objective();
  const bool true_level = ( StblType == kLevel ) && ( ! level_probe );
@@ -5105,18 +5122,19 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
   if( iterate )
    lin_coeff = sgn * f_x_bar[ j ];
   else if( lazy )
-   lin_coeff = - sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
+   lin_coeff = sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
   dqf->modify_term( DQuadFunction::Index( z_obj_idx[ j ] ) ,
                     lin_coeff / z_scale() , quad_coeff );
   }
 
  // refresh the Lambda-box slack coefficients: in the displacement form
  // s^+_j carries sgn*(L_j - x_bar_j) and s^-_j carries -sgn*(U_j - x_bar_j),
- // both moving with the stability centre; in the iterate form the box stays
- // invariant ( s^+_j = sgn*L_j, s^-_j = -sgn*U_j ) because x_bar lives in the
- // Var_z linear coefficient instead, unless it is intersected with the trust
- // region, which moves with the centre in both forms. Entries with a
- // non-finite bound keep their fixed-to-0 slack and 0 coefficient
+ // both moving with the stability centre ( with x_ref in place of x_bar
+ // under the lazy reference [see dual_anchor()] ); in the iterate form the
+ // box stays invariant ( s^+_j = sgn*L_j, s^-_j = -sgn*U_j ) because x_bar
+ // lives in the Var_z linear coefficient instead, unless it is intersected
+ // with the trust region, which moves with the centre in both forms. Entries
+ // with a non-finite bound keep their fixed-to-0 slack and 0 coefficient
  if( ( int( s_plus_obj_idx.size() ) == NumVars ) &&
      ( int( s_minus_obj_idx.size() ) == NumVars ) &&
      ( ( ! f_L.empty() ) || ( ! f_U.empty() ) ||
@@ -5129,16 +5147,12 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
 
  // Displacement form has no explicit x_bar * z term. Restore its exact easy
  // component part directly as x_bar * g^k(u^k), using the cached sparse map
- // built in CreateDualMP(). Iterate form needs no such correction.
+ // built in CreateDualMP(), x_ref * g^k(u^k) under the lazy reference, whose
+ // lin-z gives the rest. Iterate form needs no such correction.
  if( ( ! iterate ) && ( ! easy_obj_idx.empty() ) )
-  for( std::size_t h = 0 ; h < EasyObjCoeffs.size() ; ++h ) {
-   double coeff = 0.0;
-   for( const auto & [ j , a ] : EasyObjCoeffs[ h ] )
-    if( j < f_x_bar.size() )
-     coeff += f_x_bar[ j ] * a;
+  for( std::size_t h = 0 ; h < EasyObjCoeffs.size() ; ++h )
    dqf->modify_term( DQuadFunction::Index( easy_obj_idx[ h ] ) ,
-                     coeff , 0.0 );
-   }
+                     easy_obj_coeff( h ) , 0.0 );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -5211,6 +5225,7 @@ void MasterProblemBlock::set_linear_part( const std::vector< double > & b )
    }
 
   close_channel( chnl );
+  align_reference();
   }
 
  if( anyone_there_for( Modification::eModPhys ) )
@@ -5269,6 +5284,7 @@ void MasterProblemBlock::set_linear_part( std::vector< double > b ,
    }
 
   close_channel( chnl );
+  align_reference();
   }
 
  if( anyone_there_for( Modification::eModPhys ) )
@@ -5351,6 +5367,7 @@ void MasterProblemBlock::set_linear_part( std::vector< double > b ,
    }
 
   close_channel( chnl );
+  align_reference();
   }
 
  if( anyone_there_for( Modification::eModPhys ) )
@@ -5672,8 +5689,8 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
   double linear = 0.0;
   if( iterate )
    linear = sgn * f_x_bar[ j ];
-  else if( lazy )
-   linear = - sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
+  else if( lazy )  // [see set_x_bar()]
+   linear = sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
   triples.emplace_back( Var_z_idx[ j ] , linear / z_scale() , quad );
   }
 
@@ -6222,13 +6239,9 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
   // projected reference; all other surviving objective terms retain theirs.
   refresh_easy_BBF_sides( cpar );
   if( dqf && ( ! easy_obj_idx.empty() ) )
-   for( std::size_t h = 0 ; h < EasyObjCoeffs.size() ; ++h ) {
-    double coeff = 0.0;
-    for( const auto & [ j , a ] : EasyObjCoeffs[ h ] )
-     coeff += f_x_bar[ j ] * a;
+   for( std::size_t h = 0 ; h < EasyObjCoeffs.size() ; ++h )
     dqf->modify_term( DQuadFunction::Index( easy_obj_idx[ h ] ) ,
-                      coeff , 0.0 , cpar );
-    }
+                      easy_obj_coeff( h ) , 0.0 , cpar );
 
   refresh_local_branching( cpar );
   }
@@ -7037,13 +7050,15 @@ void MasterProblemBlock::linear_constraint_sides( Index i , double & lhs ,
  rhs = f_lc_u[ i ];
 
  // in raw form the Variable is x, in displacement form it is x - x_bar
+ // ( x - x_ref under the lazy reference of the dual [see dual_anchor()] )
  if( f_v2_form )
   return;
 
+ const auto & xa = dual_anchor();
  double ax = 0;
  for( const auto & [ j , a ] : f_lc_A[ i ] )
-  if( j < f_x_bar.size() )
-   ax += a * f_x_bar[ j ];
+  if( j < xa.size() )
+   ax += a * xa[ j ];
 
  if( lhs > - Inf< double >() )
   lhs -= ax;

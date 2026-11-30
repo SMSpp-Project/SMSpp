@@ -1470,11 +1470,18 @@ class MasterProblemBlock : public Block {
   * x_bar: the residual g . ( x_bar - x_ref ) is carried by the explicit lin-z
   * coefficient on Var_z ( O( NumVars ) per move, no per-cut dot product ), and
   * x_ref is re-aligned to x_bar ( paying the per-cut shift once ) only when
-  * || x_bar - x_ref ||_inf > tol. The master Problem is UNCHANGED for any tol
-  * ( exact identity ); tol only trades the per-move cost against the
-  * per-cut constant magnitude. tol == 0 is a strict no-op. The dual MP
-  * under #kTrustRegion has Var_z fixed to 0, hence no place for the
-  * residual: there tol is always 0. */
+  * || x_bar - x_ref ||_inf > tol. As Var_z also aggregates the slacks of
+  * the box and of the linear constraints and the easy components, these are
+  * written at x_ref as well, i.e., the master is the displacement one at
+  * x_ref with the linear term sgn ( x_bar - x_ref ) on z, sgn being -1 for a
+  * convex function and 1 for a concave one. The linear part b of the 0-th
+  * component, which enters z with the mass lambda, would have the term
+  * sgn b . ( x_bar - x_ref ) on lambda, which the master has no place for:
+  * while b is not 0, x_ref is re-aligned at every move of x_bar. The master
+  * Problem is UNCHANGED for any tol ( exact identity ); tol only trades the
+  * per-move cost against the per-cut constant magnitude. tol == 0 is a
+  * strict no-op. The dual MP under #kTrustRegion has Var_z fixed to 0, hence
+  * no place for the residual: there tol is always 0. */
 
  void set_xref_tol( double tol ) noexcept {
   f_xref_tol =
@@ -2720,6 +2727,25 @@ class MasterProblemBlock : public Block {
             ( f_x_ref.size() == f_x_bar.size() ) ) ? f_x_ref : f_x_bar );
   }
 
+ // the point the displacement form is written at: cut_ref() in the dual
+ // master, where the box, the linear constraints and the easy components
+ // follow the cuts, x_bar in the primal one
+ const std::vector< double > & dual_anchor() const {
+  return( IsPrimal ? f_x_bar : cut_ref() );
+  }
+
+ // the coefficient in the Objective of the h-th Variable of EasyObjVars in
+ // the displacement form, i.e., \f$ \sum_j a_j \bar{x}_j \f$ over the pairs
+ // ( j , a_j ) of EasyObjCoeffs[ h ], at dual_anchor() for \f$ \bar{x} \f$
+ double easy_obj_coeff( std::size_t h ) const {
+  const auto & xa = dual_anchor();
+  double coeff = 0.0;
+  for( const auto & [ j , a ] : EasyObjCoeffs[ h ] )
+   if( j < xa.size() )
+    coeff += xa[ j ] * a;
+  return( coeff );
+  }
+
  [[nodiscard]] double get_master_objective_value() const;
 
  std::vector< double > f_LB_raw;
@@ -2942,6 +2968,16 @@ class MasterProblemBlock : public Block {
  void refresh_easy_BBF_sides( ModParam issueMod );
                     ///< make the sides of the absorbed BendersBFunction
                     ///< rows follow the centre (displacement form only)
+
+ void align_reference( void );
+                    ///< re-align the lazy reference of the dual MP to x_bar
+                    ///< if there is a linear part [see set_xref_tol()]
+
+ bool has_linear_part( void ) const {
+  return( std::any_of( f_linear_part.begin() , f_linear_part.end() ,
+                       []( double bj ) { return( bj != 0.0 ); } ) );
+  }
+                    ///< true if the linear part b is not 0
 
  void primal_box( Index j , double & lhs , double & rhs ) const;
 
