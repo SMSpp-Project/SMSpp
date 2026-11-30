@@ -42,6 +42,7 @@
 #include "GlobalInformation.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
+#include "QuadFunction.h"
 #include "R3BSolver.h"
 #include "UpdateSolver.h"
 
@@ -964,6 +965,27 @@ static void test_BoxSolver_relaxed( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* An Objective with a QuadFunction, whose x0 x1 term makes it not
+ * separable, is refused, rather than solved as the DQuadFunction it derives
+ * from, which would leave the term out. */
+
+static void test_BoxSolver_not_separable( void )
+{
+ BoxModel m( { 0 , 0 } , { 1 , 1 } , { 0 , 0 } , {} , Objective::eMin );
+ auto & x = x_of( m.block );
+ QuadFunction::v_coeff_triple ct = { { & x[ 0 ] , 0 , 1 } ,
+				     { & x[ 1 ] , 0 , 1 } };
+ QuadFunction::v_off_diag_term nd = { { 0 , 1 , -4 } };
+ m.obj->set_function( new QuadFunction( std::move( ct ) , std::move( nd ) ) ,
+		      eNoMod );
+ expect( throws< std::invalid_argument >( [ & ]() {
+	   (void) m.solver->compute(); } ) ,
+	 "box QP with a QuadFunction: compute() does not refuse it" );
+
+ std::cout << "BoxSolver, not separable: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*------------------------------ UpdateSolver ------------------------------*/
 /*--------------------------------------------------------------------------*/
 /* An UpdateSolver attached to a Block passes the Modification it receives,
@@ -1531,6 +1553,7 @@ int main( int argc , char ** argv )
  test_BoxSolver_empty_box();
  test_BoxSolver_unbounded();
  test_BoxSolver_relaxed();
+ test_BoxSolver_not_separable();
  test_UpdateSolver();
  test_R3BSolver();
  test_R3BSolver_dual();

@@ -191,6 +191,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BoxSolver` refuses with `std::invalid_argument` an Objective, or an
+  alternative Function, that is a `QuadFunction`, which it took for the
+  `DQuadFunction` it derives from, leaving out its off-diagonal terms and
+  answering for a problem other than the given one; `Misc_unit_test`
+  checks it
+
 - the lazy reference of the dual master problem of `MasterProblemBlock`
   [see `set_xref_tol()`] gives the same problem as the plain displacement
   form: the linear term on z is sgn ( x_bar - x_ref ), not its opposite,
