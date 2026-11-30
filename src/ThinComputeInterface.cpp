@@ -946,6 +946,7 @@ void ComputeConfig::merge_overrides( std::istream & input )
    checkfail( input , sre );
    input.seekg( pos );
    checkfail( input , sre );
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
    if( Configuration::f_factory().find( SMSpp_classname_normalise(
 				 std::move( next ) ) ) ==
        Configuration::f_factory().end() )

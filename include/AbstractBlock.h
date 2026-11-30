@@ -878,12 +878,14 @@ class AbstractBlock : public Block
  * @{ */
 
  /// print information about the AbstractBlock on an ostream 
- /** Protected method intended to print information about the AbstractBlock.
+ /** Prints information about the AbstractBlock.
   *
   * With default verbosity (vlvl == 0) prints some basic statistics.
   *
-  * vlvl == 'M' and vlvl == 'L' should correspond to output in MPS format
-  * and LP format as required by load(), but these are not implemented yet.
+  * vlvl == 'M' and vlvl == 'L' write the model in MPS and LP format, as
+  * load() reads it [see write_mps() and write_lp()], and vlvl == 'I' the
+  * rows a dual ray says cannot hold together [see write_is()]; nothing
+  * else is printed then.
   *
   * With any other verbosity goes over all the abstract representation
   * (static and dynamic Variable and Constraint, Objective, and inner Block)

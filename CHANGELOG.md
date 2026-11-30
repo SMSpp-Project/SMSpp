@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `dblAZeroAbs` and `dblAZeroRel` of `BendersBFunction`, an
+  absolute threshold and one relative to the largest entry (in absolute
+  value) of the row, under which (or at which) an entry of the matrix A of
+  the mapping is set to 0 when it enters A and when either is set, the rows
+  that change issuing the `BendersBFunctionMod` of `modify_rows()`; both are
+  0 by default, which takes A as it is given
+  [see `BendersBFunction::dbl_par_type_BendersBF`].
+
 - `SMSpp_load_plugin()`, by which `Solver::new_Solver()`,
   `Solver::has_Solver()` and `Block::new_Block()` load the shared library
   that registers a class that the program is not linked to, a plugin, and
@@ -92,6 +100,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
+  active `Variable` of the `Function` by index, with no iterator made on the
+  heap
+
+- `AbstractBlock::sync_linear()` and the dual representation of
+  `PolyhedralFunctionBlock` look many `Variable` up among the active ones of
+  a `LinearFunction` by walking these once, rather than by one linear
+  `is_active()` each
+
+- `BoxSolver` finds the position of a `Variable` in the `LinearFunction` or
+  `DQuadFunction` of an `Objective` by a binary search among its active
+  `Variable` sorted once, rather than by a linear `is_active()` for each
+  `Variable`
+
+- `MasterProblemBlock::find_identical_cut()` finds the copies of a cut
+  among the rows with the same hash, kept in a table updated as the cuts
+  change, rather than comparing it with every row, in a hard component with
+  at least 32 rows; in a smaller one it still compares them one by one, as
+  hashing every new and changed row costs more than the comparisons it saves
+
+- `MasterProblemBlock::remove_cuts()` removes many cuts of a hard component
+  with one `delete_rows()` of its `PolyhedralFunction`, hence with one
+  Modification rather than one per cut
+
+- `MasterProblemBlock` keeps the owner and the row of each slot, and the
+  slot of each row of each hard component, in place of a matrix of the slots
+  times the components: its memory is linear in the slots, a slot is
+  re-claimed in O(1), and removing a cut renumbers only the rows of its
+  component that follow it
+
 - the name under which the `SMSpp_insert_in_factory_cpp_*` macros register a
   class, stripped of the whitespaces and of the enclosing parentheses, is
   computed at compile time [see `SMSFactory.h`].
@@ -122,6 +160,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock::set_global_LB()` of the primal master issues its
+  `MasterProblemLowerBoundMod` only if someone reads the physical
+  representation [see `Observer::anyone_there_for()`], as that of the dual
+  master does, rather than whenever anyone listens
+
+- the factories of `Configuration`, `Solution`, `Change` and `State`, and the
+  methods factories of `Block`, are read under the shared lock of the
+  factories [see `SMSpp_factory_mutex()`], as those of `Solver` and `Block`
+  already were, since the loading of a plugin writes them under the
+  exclusive one
+
+- `UpdateSolver::add_Modification()` unlocks the R3 Block also when the
+  mapping of the Modification throws, the exception being passed on
+
+- `MasterProblemBlock::SetDim()` empties the box of the previous master,
+  which `set_box()` read beyond its end when the new master has more
+  variables
+
+- `LagBFunction::map_active()` with `ordered` true maps each of the given
+  `Variable` to its index among the active ones, as
+  `ThinVarDepInterface::map_active()` does, rather than mapping every active
+  `Variable` to the position where it would be among the given ones, which
+  gave wrong indices, or threw, when they were not all of them
+
 - `SMSppPluginTable.cmake` runs `smspp_plugin_names` with OpenBLAS on one
   thread: a plugin linked to OpenBLAS started one thread per core when the
   tool loaded it, and under a limit on the address space (`ulimit -v`) of a
@@ -137,6 +199,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they outlived it, and the destructor of a `MasterProblemBlock` with binary
   coordinates threw, since each of those rows told a column that was not
   there any more that it was no longer active in it
+
+- the Objective of `MasterProblemBlock` gives up its Function in `clear()`,
+  is given a new one when the master is built again and goes with the
+  `MasterProblemBlock`: a new Objective was made at every build and none was
+  ever deleted, so that each of them stayed active in the `ColVariable` of
+  the easy components, which belong to other Block, and a Solver that read
+  them after the `MasterProblemBlock` was deleted, e.g., when its
+  `BundleSolver` was detached from the Block, read freed memory
 
 - The `LagBFunctionMod` that `LagBFunction` issues when an Objective of the
   inner Block changes by a constant has as `shift()` that constant times the
@@ -426,6 +496,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.9.0] - 2026-11-03
 
 ### Added
+
+- the differential override `*file.txt +` of the text format also for a
+  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
+  Configuration * > >`: each entry of the body replaces the one of the same
+  key or is added, the others being kept, so that a meta-configuration that
+  differs from another in some classes is written as the other one followed
+  by those classes alone
 
 - the getters `get_stabilization()`, `is_primal()`, `get_level()`,
   `get_zeroth_quadratic()`, `get_hard_cmp_scaling()` and `get_primal_box()`

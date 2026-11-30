@@ -78,8 +78,8 @@
  * - **Level**: an additional level constraint v <= f_lev together with a
  *   non-negative multiplier omega in the dual;
  *
- * - **Doubly-Stabilized**: combines both, see [Astorino, Frangioni,
- *   Fuduli, Gorgone, MP 2017];
+ * - **Doubly-Stabilized**: combines both, see [de Oliveira, Solodov,
+ *   MP 2016];
  *
  * - **None**: no stabilization, i.e., the cutting-plane (Kelley) master;
  *
@@ -154,6 +154,7 @@
 #include "ColVariable.h"
 #include "ColVariableSolution.h"
 #include "RowConstraintSolution.h"
+#include "FRealObjective.h"
 #include "FRowConstraint.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
@@ -166,6 +167,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -327,11 +329,12 @@ class MasterProblemBlock : public Block {
  /** The destructor releases the dynamic Variable/Constraint that
   * MasterProblemBlock owns via the abstract representation, and detaches any
   * registered Solver. The actual cleanup is delegated to clear(), save for
-  * the Block of the hard components [see v_stale_hard], which can only go
-  * here. */
+  * the Objective, which clear() leaves without a Function, and the Block of
+  * the hard components [see v_stale_hard], which can only go here. */
 
  ~MasterProblemBlock() override {
   clear();
+  delete get_objective();
   for( auto * hard : v_stale_hard )
    delete hard;
   v_stale_hard.clear();
@@ -1000,6 +1003,15 @@ class MasterProblemBlock : public Block {
  void remove_cut( int k , int slot );
 
 /*--------------------------------------------------------------------------*/
+ /// remove the cuts occupying the slots in \p slots from B^k
+ /** Like calling remove_cut( k , s ) for every s in \p slots, but the rows
+  * of the PolyhedralFunction are deleted all at once with delete_rows(),
+  * hence with one Modification rather than one per cut; the empty slots in
+  * \p slots are ignored. */
+
+ void remove_cuts( int k , const std::vector< int > & slots );
+
+/*--------------------------------------------------------------------------*/
  /// replace the cut at slot \p slot of B^k with (g, alpha)
  /** Overwrites both the subgradient and the linearization error of the
   * cut at slot \p slot of B^k. \p g and \p alpha follow the same sign
@@ -1274,8 +1286,8 @@ class MasterProblemBlock : public Block {
  /// bulk replacement of the linearization errors of B^k
  /** Replaces the constant terms of the cuts B^k with the values in
   * \p alphas; \p alphas must have size at least equal to MaxBSize and is
-  * read slot-by-slot
-  * through slot_to_local[k], skipping empty slots. The underlying
+  * read at the slots holding a cut of HardCmps[k], in increasing order of
+  * slot, the other slots being skipped. The underlying
   * PolyhedralFunction issues one C05FunctionModLin per touched row (a future
   * optimisation could collapse them with a single modify_constants call). */
 
@@ -2719,7 +2731,8 @@ class MasterProblemBlock : public Block {
 
  double f_lev;      ///< current value of the level f_lev (level / doubly only)
 
- bool f_fix_curv = false;  ///< fixed quadratic term [see set_fixed_curvature()]
+ bool f_fix_curv = false;  ///< fixed quadratic term
+                           ///< [see set_fixed_curvature()]
 
  /// whether Var_z holds z' = sqrt( t ) z [see set_fixed_curvature()]
  [[nodiscard]] bool z_scaled( void ) const {
@@ -2887,6 +2900,11 @@ class MasterProblemBlock : public Block {
                     ///< the sides of the i-th linear constraint in the
                     ///< frame of the Variable [see set_linear_constraints()]
 
+ FRealObjective * objective_for_rebuild( void );
+                    ///< the Objective of the master, made the first time:
+                    ///< a rebuild gives it a new Function, so that it is
+                    ///< never lost and whoever holds it holds it still
+
  void build_linear_constraints( ModParam issueMod );
                     ///< replace the rows of LinCns with the current
                     ///< linear constraints
@@ -2960,17 +2978,76 @@ class MasterProblemBlock : public Block {
  static PolyhedralFunctionBlock *
  pfb_at( const std::vector< Block * > & HardCmps , int k , const char * fn );
 
+ int local_of( int k , int slot ) const {
+  return( ( slot >= 0 ) && ( slot < int( slot_owner.size() ) ) &&
+	       ( slot_owner[ slot ] == k )
+	     ? slot_local[ slot ]
+	     : -1 );
+  }
+ ///< the local row of the cut of HardCmps[ k ] in \p slot
+ ///< (in range), -1 if the slot holds no cut of k
+
+ /// records in cut_index[ k ] that \p slot holds \p row, as it is stored
+ /** Nothing is done if cut_index[ k ] is not there, as find_identical_cut()
+  * then builds it from the rows. */
+
+ void cut_index_add( int k , int slot , const std::vector< double > & row ,
+		     bool is_vert ) const;
+
+ /// makes find_identical_cut() build cut_index again from the rows
+
+ void cut_index_drop( void ) const { cut_index.clear(); }
+
+ /// the hash of cut_index: the hash of a row is already a hash
+
+ struct RowHashHash
+ {
+  std::size_t operator()( std::size_t x ) const { return( x ); }
+  };
+
 /*--------------------------------------------------------------------------*/
 /*---------------------------- PRIVATE FIELDS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
- /// slot -> local-row mapping into PolyhedralFunction::v_A of HardCmps[k]
- /** slot_to_local[k] has size MaxBSize: slot_to_local[k][s] is the local
-  * index of the cut occupying slot s in the PolyhedralFunction of the k-th
-  * hard component, or -1 if the slot is empty. PolyhedralFunction rows shift
-  * on delete_row(); this map absorbs the shift so that the slot, the
-  * persistent name of a cut, stays intact across remove_cut() calls. */
- std::vector< std::vector< int > > slot_to_local;
+ /// hard component owning each slot
+ /** slot_owner has size MaxBSize: slot_owner[ s ] is the index k of the
+  * hard component whose cut occupies slot s, or -1 if the slot is empty; a
+  * slot has at most one occupant across all the components. */
+ std::vector< int > slot_owner;
+
+ /// local row of the cut occupying each slot
+ /** slot_local[ s ] is the index of the row of the cut occupying slot s in
+  * the PolyhedralFunction of HardCmps[ slot_owner[ s ] ], or -1 if the slot
+  * is empty. PolyhedralFunction rows shift on delete_row(); this map absorbs
+  * the shift so that the slot, the persistent name of a cut, stays intact
+  * across remove_cut() calls. */
+ std::vector< int > slot_local;
+
+ /// slot of each row of the PolyhedralFunction of HardCmps[ k ]
+ /** local_to_slot[ k ][ i ] is the slot of the cut stored in row i of the
+  * PolyhedralFunction of HardCmps[ k ], or -1 if that row has no slot; it
+  * is the inverse of slot_local, and lets remove_cut() renumber only the
+  * rows of the component that follow the deleted one. */
+ std::vector< std::vector< int > > local_to_slot;
+
+ /// the slots of the cuts of each hard component by the hash of their row
+ /** cut_index[ k ] maps the hash of a row of the PolyhedralFunction of
+  * HardCmps[ k ], as it is stored, by a hash_combine() of its values
+  * (+0 for -0) from seed 1 for a vertical row and 0 for a diagonal one,
+  * to the slots that
+  * were given that row. A slot may since have been emptied or given another
+  * row: find_identical_cut() compares the row of each slot it finds, so
+  * cut_index[ k ] need only have the current row of every slot. It is
+  * built by find_identical_cut() when cut_index has not one table per hard
+  * component, or when cut_index_n[ k ] exceeds twice the rows by more than
+  * a constant, the stale slots being then too many; it is not kept for a
+  * component with fewer rows than a threshold, whose rows find_identical_cut()
+  * compares one by one. */
+ mutable std::vector< std::unordered_map< std::size_t , std::vector< int > ,
+					  RowHashHash > > cut_index;
+
+ /// the slots recorded in cut_index[ k ], Inf if it is not built
+ mutable std::vector< std::size_t > cut_index_n;
 
  /// set of sub-Blocks the inner Solver must ignore; populated by
  /// configure() (and/or by the two-argument register_Solver() overload)
