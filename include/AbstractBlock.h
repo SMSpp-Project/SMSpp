@@ -49,6 +49,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 
 #include "Block.h"
 
@@ -756,9 +757,10 @@ class AbstractBlock : public Block
  * to get_R3_Block() by a SimpleConfiguration< int > whose value is
  * kDualR3B. Since any Block has a mirror [see mirror()], this gives the
  * dual of the abstract representation of any Block. The dual is made from
- * the current state of the AbstractBlock and does not follow its changes:
- * no Modification is mapped to it [see Block::map_forward_Modification()],
- * and after a change it has to be made again.
+ * the current state of the AbstractBlock, and it follows the changes of
+ * the costs and of the sides of the AbstractBlock, which by LP duality are
+ * the sides and the costs of the dual [see map_forward_Modification()];
+ * after any other change it has to be made again.
  *  @{ */
 
  /// the value of the SimpleConfiguration< int > that asks for the dual
@@ -804,16 +806,26 @@ class AbstractBlock : public Block
   * (P) (the FRowConstraint and the OneVarConstraint of each Block, the Block
   * in breadth-first order from this one, then the rows of the ColVariable),
   * one static group of FRowConstraint, the row of (D) of each ColVariable of
-  * (P) in the same order, and an FRealObjective; it knows what it is the
+  * (P) in the same order, and an FRealObjective in which every dual
+  * Variable is, with coefficient 0 if its side is; it knows what it is the
   * dual of [see get_dualized()].
+  *
+  * A Variable that is outside of the subtree, which a Constraint or an
+  * Objective coupling this AbstractBlock to something else is written in,
+  * is a constant of (P): its term, with the value that the Variable has
+  * when the dual is made, moves to the sides of the row, or to \f$ c_0 \f$
+  * for an Objective, as the constant term of the LinearFunction of a row
+  * does. The value \f$ v \f$ of a fixed ColVariable is read in the same
+  * way. Since changing the value of a Variable issues no Modification, a
+  * later change of either value is not followed by the dual, which then has
+  * to be made again.
   *
   * std::logic_error is thrown, and nothing is made, if (P) is not a Linear
   * Program: an integer ColVariable, a Variable group that is not of
   * ColVariable, a Constraint group that is neither of FRowConstraint nor of
   * OneVarConstraint, a FRowConstraint or an Objective whose Function is not
-  * a LinearFunction, an Objective that is not a FRealObjective, two
-  * Objective of opposite sense, or a Constraint or an Objective written on a
-  * Variable that is outside of the subtree. */
+  * a LinearFunction, an Objective that is not a FRealObjective, or two
+  * Objective of opposite sense. */
 
  Block * get_R3_Block( Configuration * r3bc = nullptr ,
                        Block * base = nullptr ,
@@ -828,7 +840,16 @@ class AbstractBlock : public Block
   * minus the dual value of its row in (D), the two problems being each the
   * dual of the other; a RowConstraint with no finite side has dual value 0.
   * Otherwise, it does what Block::map_back_solution() does. \p r3bc and
-  * \p solc are not used for the dual, which is told by \p R3B alone. */
+  * \p solc are not used for the dual, which is told by \p R3B alone.
+  *
+  * The dual Variable of the rows of the bounds of the ColVariable have no
+  * Constraint to be written into, and they are lost. For a ColVariable with
+  * a single finite bound, such as the sign condition \f$ x_j \ge 0 \f$, or
+  * a fixed one, this loses nothing, as their value is the reduced cost
+  * \f$ c_j - \sum_i a_{ij} ( w_i + z_i ) \f$ that the dual values of the
+  * RowConstraint give anyway; what is lost is how the reduced cost of a
+  * ColVariable with both bounds finite, i.e., with an upper bound, splits
+  * between its lower and its upper bound. */
 
  void map_back_solution( Block * R3B , Configuration * r3bc = nullptr ,
                          Configuration * solc = nullptr ) override;
@@ -847,6 +868,56 @@ class AbstractBlock : public Block
 
  void map_forward_solution( Block * R3B , Configuration * r3bc = nullptr ,
                             Configuration * solc = nullptr ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// maps forward a Modification to the dual, or what Block does
+ /** If \p R3B is the dual of this AbstractBlock [see get_R3_Block()], maps
+  * \p mod to it, issuing the Modification of the dual as \p issueAMod
+  * says, and returns true if it can; \p r3bc and \p issuePMod are not used
+  * for the dual. By LP duality the costs of (P) are the sides of the rows
+  * of (D) and the sides of (P) are the costs of (D), hence what is mapped
+  * is
+  *
+  * - a change of the coefficients of the LinearFunction of the Objective
+  *   of a Block of the subtree [see C05FunctionModLin], i.e., of
+  *   \f$ c_j \f$, which becomes a change of the sides of the row of (D) of
+  *   \f$ x_j \f$ (or of \f$ c_0 \f$, for a Variable outside of the
+  *   subtree);
+  *
+  * - a change of the constant term of that LinearFunction, i.e., of
+  *   \f$ c_0 \f$, which becomes one of the constant of the Objective of
+  *   (D), and a change of the constant term of the LinearFunction of a
+  *   FRowConstraint, which moves its sides;
+  *
+  * - a change of the sides of a FRowConstraint or of a OneVarConstraint
+  *   [see RowConstraintMod], i.e., of \f$ l_i \f$ and \f$ u_i \f$, which
+  *   becomes a change of the coefficients of \f$ w_i \f$ and \f$ z_i \f$
+  *   in the Objective of (D), provided that the finite sides stay finite,
+  *   the infinite ones infinite, and an equality does not become a range;
+  *   otherwise a dual Variable should appear, or go, which the static group
+  *   of the dual Variable cannot do, and false is returned (a range that
+  *   becomes an equality is mapped, \f$ w_i + z_i \f$ then being its free
+  *   dual Variable); the sides of a relaxed RowConstraint, which is not in
+  *   (P), need no mapping;
+  *
+  * - a physical Modification, which the abstract representation is not
+  *   concerned with, and a GroupModification whose sub-Modification are all
+  *   mapped.
+  *
+  * Any other change, i.e., of the coefficients of a row, of the type, the
+  * bounds or the fixing of a ColVariable, of the sense or the Function of
+  * an Objective, of the weights, of the relaxing of a Constraint, or the
+  * Variable and Constraint that come and go, is not mapped and false is
+  * returned: the dual is then out of date, and it has to be made again. The
+  * sides are read from this AbstractBlock when \p mod is mapped, hence
+  * \p mod is to be mapped as soon as it is issued, as R3BSolver and
+  * UpdateSolver do. Otherwise, it does what Block::map_forward_Modification()
+  * does. */
+
+ bool map_forward_Modification( Block * R3B , c_p_Mod mod ,
+                                Configuration * r3bc = nullptr ,
+                                ModParam issuePMod = eNoBlck ,
+                                ModParam issueAMod = eModBlck ) override;
 
 /*--------------------------------------------------------------------------*/
  /// the Block this AbstractBlock is the dual of, nullptr if none
@@ -1220,6 +1291,29 @@ class AbstractBlock : public Block
 
  void dual_read( void );
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// maps to this dual a Modification of the Block it is the dual of
+
+ bool dual_forward_Modification( c_p_Mod mod , ModParam issueMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes in the Objective of this dual the sides of the i-th row
+
+ bool dual_sides( Index i , ModParam issueMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// adds \p delta to the constant of the Objective of this dual
+
+ void dual_shift( double delta , ModParam issueMod );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// one past the last dual Variable of the i-th row
+
+ [[nodiscard]] Index dual_last( Index i ) const {
+  return( i + 1 < f_dual_rows.size() ? f_dual_rows[ i + 1 ].f_first
+	                             : Index( f_dual_y->size() ) );
+  }
+
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PROTECTED FIELDS  ----------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1286,6 +1380,7 @@ class AbstractBlock : public Block
   RowConstraint * f_cns;  ///< its RowConstraint, nullptr for that of a column
   Index f_first;          ///< the first of its dual Variable
   Index f_col;            ///< the column of a row that has no RowConstraint
+  double f_shift;         ///< the constant of the row, out of its sides
   };
 
  /// the rows of the Block this one is the dual of, in the order of the dual
@@ -1298,6 +1393,12 @@ class AbstractBlock : public Block
  std::vector< ColVariable > * f_dual_y = nullptr;  ///< the dual Variable
 
  std::vector< FRowConstraint > * f_dual_c = nullptr;  ///< the dual rows
+
+ /// the column of each ColVariable of the Block this one is the dual of
+ std::unordered_map< const Variable * , Index > f_dual_col_of;
+
+ /// the row of each RowConstraint of the Block this one is the dual of
+ std::unordered_map< const RowConstraint * , Index > f_dual_row_of;
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/

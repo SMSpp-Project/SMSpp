@@ -4281,6 +4281,18 @@ bool AbstractBlock::mirror_forward_Modification( c_p_Mod mod ,
 /*---------------------- THE DUAL OF THE AbstractBlock ---------------------*/
 /*--------------------------------------------------------------------------*/
 
+// a side of a row out of which the constant k is moved, an infinite side
+// staying as it is
+
+static RowConstraint::RHSValue moved( RowConstraint::RHSValue side ,
+				      double k )
+{
+ const auto INF = Inf< RowConstraint::RHSValue >();
+ return( ( side == - INF ) || ( side == INF ) ? side : side - k );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
 				     Block * father )
 {
@@ -4338,13 +4350,25 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
   take( b->get_dynamic_variable_groups() );
   }
 
- auto column = [ & ]( const Variable * v , const Block * b ) {
+ // the column of a Variable, Inf< Index >() for one outside of the
+ // subtree, which is a constant of (P)
+ auto column = [ & ]( const Variable * v ) {
   auto it = col_of.find( v );
-  if( it == col_of.end() )
-   throw( std::logic_error( _prfx + "a Constraint or the Objective of " +
-			    b->name() + " is written on a Variable outside "
-			    "of the subtree" ) );
-  return( it->second );
+  return( it == col_of.end() ? Inf< Index >() : it->second );
+  };
+
+ // the weight of a Variable in a row of b [see
+ // Block::get_variable_weight( const Block * )], 1 for one of another tree
+ auto root_of = []( const Block * c ) {
+  while( c->get_f_Block() )
+   c = c->get_f_Block();
+  return( c );
+  };
+ auto weight = [ & ]( const Variable * v , const Block * b ) -> double {
+  const Block * vb = v->get_Block();
+  if( ( ! vb ) || ( vb == b ) || ( root_of( vb ) != root_of( b ) ) )
+   return( 1 );
+  return( vb->get_variable_weight( b ) );
   };
 
  // the rows: those of the Constraint, then those of the columns - - - - - -
@@ -4352,6 +4376,7 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
  struct p_row {
   RowConstraint * cns;
   RHSValue lhs , rhs;
+  double shift;  // the constant of the row, out of its sides
   std::vector< std::pair< Index , double > > terms;
   };
  std::vector< p_row > rows;
@@ -4360,20 +4385,22 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
   auto frow = [ & ]( FRowConstraint & c ) {
    if( c.is_relaxed() )
     return;
-   p_row r{ & c , c.get_lhs() , c.get_rhs() , {} };
+   p_row r{ & c , c.get_lhs() , c.get_rhs() , 0 , {} };
    if( auto f = c.get_function() ) {
     auto lf = memo_cast< const LinearFunction * >( f );
     if( ! lf )
      throw( std::logic_error( _prfx + "a FRowConstraint of " + b->name() +
 			      " is not written on a LinearFunction" ) );
+    r.shift = lf->get_constant_term();
     for( const auto & [ var , coeff ] : lf->get_v_var() ) {
      if( coeff == 0 )
       continue;
-     const Index j = column( var , b );
-     const Block * vb = var->get_Block();
-     const double s = ( ( ! vb ) || ( vb == b ) ) ? 1
-                      : vb->get_variable_weight( b );
-     r.terms.emplace_back( j , s * coeff );
+     const double a = weight( var , b ) * coeff;
+     const Index j = column( var );
+     if( j < Inf< Index >() )
+      r.terms.emplace_back( j , a );
+     else
+      r.shift += a * var->get_value();
      }
     }
    rows.push_back( std::move( r ) );
@@ -4382,8 +4409,14 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
   auto onevar = [ & ]( OneVarConstraint & c ) {
    if( c.is_relaxed() )
     return;
-   rows.push_back( { & c , c.get_lhs() , c.get_rhs() ,
-		     { { column( c.get_active_var( 0 ) , b ) , 1 } } } );
+   p_row r{ & c , c.get_lhs() , c.get_rhs() , 0 , {} };
+   auto var = static_cast< const ColVariable * >( c.get_active_var( 0 ) );
+   const Index j = column( var );
+   if( j < Inf< Index >() )
+    r.terms.emplace_back( j , 1 );
+   else
+    r.shift = var->get_value();
+   rows.push_back( std::move( r ) );
    };
 
   auto take = [ & ]( const Vec_Group & groups ) {
@@ -4407,7 +4440,7 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
   if( v->is_fixed() )
    lb = ub = v->get_value();
   if( ( lb > - INF ) || ( ub < INF ) )
-   rows.push_back( { nullptr , lb , ub , { { j , 1 } } } );
+   rows.push_back( { nullptr , lb , ub , 0 , { { j , 1 } } } );
   }
 
  // the costs, each Objective with its weight - - - - - - - - - - - - - - -
@@ -4438,8 +4471,13 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
    throw( std::logic_error( _prfx + "the Objective of " + b->name() +
 			    " is not written on a LinearFunction" ) );
   const double w = b->get_objective_weight( this );
-  for( const auto & [ var , coeff ] : lf->get_v_var() )
-   cost[ column( var , b ) ] += w * coeff;
+  for( const auto & [ var , coeff ] : lf->get_v_var() ) {
+   const Index j = column( var );
+   if( j < Inf< Index >() )
+    cost[ j ] += w * coeff;
+   else
+    c0 += w * coeff * var->get_value();
+   }
   c0 += w * lf->get_constant_term();
   }
 
@@ -4448,24 +4486,28 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
  // the dual Variable, one or two per row - - - - - - - - - - - - - - - - -
  /* A row l <= a x <= u has w >= 0 for l and z <= 0 for u when (P) is a
   * minimization, the opposite signs when it is a maximization, and a single
-  * free one when l == u; a row with no finite side has none. */
+  * free one when l == u; a row with no finite side has none. The sides are
+  * those out of which the constant of the row is moved. */
 
  std::vector< dual_row > drows;
  std::vector< std::pair< ColVariable::col_var_type , double > > dvars;
  drows.reserve( rows.size() );
  for( const auto & r : rows ) {
   drows.push_back( { r.cns , Index( dvars.size() ) ,
-		     r.cns ? Inf< Index >() : r.terms.front().first } );
-  if( ( r.lhs == r.rhs ) && ( r.lhs > - INF ) && ( r.lhs < INF ) ) {
-   dvars.emplace_back( ColVariable::kContinuous , r.lhs );
+		     r.cns ? Inf< Index >() : r.terms.front().first ,
+		     r.shift } );
+  const RHSValue l = moved( r.lhs , r.shift );
+  const RHSValue u = moved( r.rhs , r.shift );
+  if( ( l == u ) && ( l > - INF ) && ( l < INF ) ) {
+   dvars.emplace_back( ColVariable::kContinuous , l );
    continue;
    }
-  if( r.lhs > - INF )
+  if( l > - INF )
    dvars.emplace_back( is_min ? ColVariable::kNonNegative
-			      : ColVariable::kNonPositive , r.lhs );
-  if( r.rhs < INF )
+			      : ColVariable::kNonPositive , l );
+  if( u < INF )
    dvars.emplace_back( is_min ? ColVariable::kNonPositive
-			      : ColVariable::kNonNegative , r.rhs );
+			      : ColVariable::kNonNegative , u );
   }
 
  // all is known: now the dual is made - - - - - - - - - - - - - - - - - - -
@@ -4478,8 +4520,9 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
  for( Index k = 0 ; k < dvars.size() ; ++k ) {
   ( *y )[ k ].set_Block( dual );
   ( *y )[ k ].set_type( dvars[ k ].first , eNoMod );
-  if( dvars[ k ].second != 0 )
-   dobj.emplace_back( & ( *y )[ k ] , dvars[ k ].second );
+  // every dual Variable is in the Objective, so that a side of (P) that
+  // changes from 0 has its coefficient there [see dual_sides()]
+  dobj.emplace_back( & ( *y )[ k ] , dvars[ k ].second );
   }
 
  // the row of (D) of each column: sum_i a_ij ( w_i + z_i ) = c_j
@@ -4518,8 +4561,12 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
  dual->f_own_obj = dfo;
 
  dual->f_dualized = this;
+ for( Index i = 0 ; i < drows.size() ; ++i )
+  if( drows[ i ].f_cns )
+   dual->f_dual_row_of[ drows[ i ].f_cns ] = i;
  dual->f_dual_rows = std::move( drows );
  dual->f_dual_cols = std::move( cols );
+ dual->f_dual_col_of = std::move( col_of );
  dual->f_dual_y = y;
  dual->f_dual_c = c;
 
@@ -4559,10 +4606,8 @@ void AbstractBlock::dual_write( void )
  for( Index i = 0 ; i < f_dual_rows.size() ; ++i ) {
   if( ! f_dual_rows[ i ].f_cns )
    continue;
-  const Index last = ( i + 1 < f_dual_rows.size() )
-                     ? f_dual_rows[ i + 1 ].f_first : Index( y.size() );
   double v = 0;
-  for( Index k = f_dual_rows[ i ].f_first ; k < last ; ++k )
+  for( Index k = f_dual_rows[ i ].f_first ; k < dual_last( i ) ; ++k )
    v += y[ k ].get_value();
   f_dual_rows[ i ].f_cns->set_dual( - v );
   }
@@ -4591,15 +4636,10 @@ void AbstractBlock::dual_read( void )
    }
   };
 
- auto last_of = [ & ]( Index i ) {
-  return( ( i + 1 < f_dual_rows.size() ) ? f_dual_rows[ i + 1 ].f_first
-	                                  : Index( y.size() ) );
-  };
-
  // the rows of the Constraint first, those of the columns at 0
  for( Index i = 0 ; i < f_dual_rows.size() ; ++i ) {
   const auto & r = f_dual_rows[ i ];
-  put( r.f_first , last_of( i ) , r.f_cns ? - r.f_cns->get_dual() : 0 );
+  put( r.f_first , dual_last( i ) , r.f_cns ? - r.f_cns->get_dual() : 0 );
   }
 
  // then the row of each column takes what the equality of (D) leaves
@@ -4612,11 +4652,183 @@ void AbstractBlock::dual_read( void )
   double v = row.get_rhs();
   for( const auto & [ var , coeff ] : lf->get_v_var() )
    v -= coeff * var->get_value();
-  put( r.f_first , last_of( i ) , v );
+  put( r.f_first , dual_last( i ) , v );
   }
 
  for( Index j = 0 ; j < f_dual_cols.size() ; ++j )
   ( *f_dual_c )[ j ].set_dual( - f_dual_cols[ j ]->get_value() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool AbstractBlock::map_forward_Modification( Block * R3B , c_p_Mod mod ,
+					      Configuration * r3bc ,
+					      ModParam issuePMod ,
+					      ModParam issueAMod )
+{
+ auto dual = dynamic_cast< AbstractBlock * >( R3B );
+ if( dual && ( dual->f_dualized == this ) )
+  return( dual->dual_forward_Modification( mod , issueAMod ) );
+
+ return( Block::map_forward_Modification( R3B , mod , r3bc , issuePMod ,
+					  issueAMod ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool AbstractBlock::dual_forward_Modification( c_p_Mod mod ,
+					       ModParam issueMod )
+{
+ if( ! mod )
+  return( false );
+
+ if( auto gm = memo_cast< const GroupModification * >( mod ) ) {
+  bool all = true;
+  for( auto & sm : gm->sub_Modifications() )
+   all = dual_forward_Modification( sm.get() , issueMod ) && all;
+  return( all );
+  }
+
+ // everything changed, which only get_R3_Block() can follow
+ if( memo_cast< const NBModification * >( mod ) )
+  return( false );
+
+ // a physical Modification says nothing about the abstract representation
+ if( ! memo_cast< const AModification * >( mod ) )
+  return( true );
+
+ // the weight of the Objective of the Block of an Objective
+ auto weight = [ & ]( const FRealObjective * obj ) {
+  return( obj->get_Block()->get_objective_weight( f_dualized ) );
+  };
+
+ // the costs: the sides of the rows of (D), or the constant for a Variable
+ // outside of the subtree; a coefficient of a row is not mapped
+ if( auto lm = memo_cast< const C05FunctionModLin * >( mod ) ) {
+  auto obj = memo_cast< const FRealObjective * >(
+					   lm->function()->get_Observer() );
+  if( ! obj )
+   return( false );
+  const double w = weight( obj );
+  double shift = 0;
+  for( Index k = 0 ; k < lm->vars().size() ; ++k ) {
+   const auto var = lm->vars()[ k ];
+   const double d = w * lm->delta()[ k ];
+   auto it = f_dual_col_of.find( var );
+   if( it == f_dual_col_of.end() )
+    shift += d * static_cast< const ColVariable * >( var )->get_value();
+   else {
+    auto & row = ( *f_dual_c )[ it->second ];
+    row.set_both( row.get_rhs() + d , issueMod );
+    }
+   }
+  dual_shift( shift , issueMod );
+  return( true );
+  }
+
+ // the constant term of a LinearFunction: that of the Objective of (D),
+ // or the sides of a row
+ if( auto cm = memo_cast< const C05FunctionMod * >( mod ) ) {
+  auto lf = memo_cast< const LinearFunction * >( cm->function() );
+  if( ( ! lf ) || ( cm->type() != C05FunctionMod::NothingChanged ) )
+   return( false );
+  auto obs = lf->get_Observer();
+  if( auto obj = memo_cast< const FRealObjective * >( obs ) ) {
+   dual_shift( weight( obj ) * cm->shift() , issueMod );
+   return( true );
+   }
+  auto cns = memo_cast< const RowConstraint * >( obs );
+  if( ! cns )
+   return( false );
+  auto it = f_dual_row_of.find( cns );
+  if( it == f_dual_row_of.end() )
+   return( cns->is_relaxed() );
+  f_dual_rows[ it->second ].f_shift += cm->shift();
+  return( dual_sides( it->second , issueMod ) );
+  }
+
+ // the sides of a RowConstraint: the costs of (D)
+ if( auto rm = memo_cast< const RowConstraintMod * >( mod ) ) {
+  const int t = rm->type();
+  if( ( t != RowConstraintMod::eChgLHS ) &&
+      ( t != RowConstraintMod::eChgRHS ) &&
+      ( t != RowConstraintMod::eChgBTS ) )
+   return( false );
+  auto cns = static_cast< const RowConstraint * >( rm->constraint() );
+  auto it = f_dual_row_of.find( cns );
+  if( it == f_dual_row_of.end() )
+   return( cns->is_relaxed() );
+  return( dual_sides( it->second , issueMod ) );
+  }
+
+ return( false );   // one this does not map
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool AbstractBlock::dual_sides( Index i , ModParam issueMod )
+{
+ using RHSValue = RowConstraint::RHSValue;
+ const RHSValue INF = Inf< RHSValue >();
+ auto & y = *f_dual_y;
+ const auto & r = f_dual_rows[ i ];
+ const RHSValue l = moved( r.f_cns->get_lhs() , r.f_shift );
+ const RHSValue u = moved( r.f_cns->get_rhs() , r.f_shift );
+
+ // the side that each dual Variable of the row has as its cost, which of
+ // l and u being told by its sign [see get_R3_Block()]
+ const bool is_min = ( get_objective()->get_sense() == Objective::eMax );
+ std::vector< std::pair< Index , RHSValue > > costs;
+ bool has_l = false;
+ bool has_u = false;
+ for( Index k = r.f_first ; k < dual_last( i ) ; ++k ) {
+  if( ( ! y[ k ].is_positive() ) && ( ! y[ k ].is_negative() ) ) {
+   // the free one of an equality, which stays one
+   if( ( l != u ) || ( l == - INF ) || ( l == INF ) )
+    return( false );
+   has_l = has_u = true;
+   costs.emplace_back( k , l );
+   continue;
+   }
+  const bool of_l = ( y[ k ].is_positive() == is_min );
+  ( of_l ? has_l : has_u ) = true;
+  costs.emplace_back( k , of_l ? l : u );
+  }
+
+ // a side that becomes finite, or infinite, has no dual Variable, or one
+ // too many
+ if( ( has_l != ( l > - INF ) ) || ( has_u != ( u < INF ) ) )
+  return( false );
+
+ auto lf = static_cast< LinearFunction * >(
+	     static_cast< FRealObjective * >( get_objective() )->get_function()
+	     );
+ const auto & vv = lf->get_v_var();
+ for( const auto & [ k , c ] : costs ) {
+  // the k-th dual Variable is the k-th of the Objective, unless something
+  // else has changed the Objective
+  Index p = k;
+  if( ( p >= vv.size() ) || ( vv[ p ].first != & y[ k ] ) )
+   p = lf->is_active( & y[ k ] );
+  if( p >= vv.size() )
+   return( false );
+  lf->modify_coefficient( p , c , issueMod );
+  }
+
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void AbstractBlock::dual_shift( double delta , ModParam issueMod )
+{
+ if( delta == 0 )
+  return;
+
+ auto lf = static_cast< LinearFunction * >(
+	     static_cast< FRealObjective * >( get_objective() )->get_function()
+	     );
+ lf->set_constant_term( lf->get_constant_term() + delta , issueMod );
  }
 
 /*--------------------------------------------------------------------------*/

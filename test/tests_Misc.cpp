@@ -4,9 +4,10 @@
 /** @file
  * Unit tests for the smaller pieces of the core that have no test of their
  * own: GlobalInformation and its Collection, SimpleDataMapping, Change and
- * GroupChange, BoxSolver, UpdateSolver, R3BSolver, and what the base Solver
- * class does by itself (registration to a Block, the queue of Modification,
- * the tables of the parameters, the log file).
+ * GroupChange, BoxSolver, UpdateSolver, R3BSolver (also on the LP dual of
+ * an AbstractBlock), and what the base Solver class does by itself
+ * (registration to a Block, the queue of Modification, the tables of the
+ * parameters, the log file).
  *
  * BoxSolver is taken over box LPs and separable box QPs whose optimum is
  * known in closed form, in both senses, and over the two cases where there
@@ -31,11 +32,13 @@
 #include "AbstractChange.h"
 #include "AbstractPath.h"
 #include "BoxSolver.h"
+#include "CDASolver.h"
 #include "Change.h"
 #include "DataMapping.h"
 #include "DQuadFunction.h"
 #include "FakeSolver.h"
 #include "FRealObjective.h"
+#include "FRowConstraint.h"
 #include "GlobalInformation.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
@@ -1148,6 +1151,107 @@ static void test_R3BSolver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* An R3BSolver whose R3 Block is the LP dual of an AbstractBlock [see
+ * AbstractBlock::get_R3_Block()], read from R3BSCfg-dual.txt: the x of the
+ * primal are minus the dual values of the rows of the dual, hence they come
+ * back only if the inner Solver writes its dual solution too, which
+ * intR3BDualSol asks. The inner Solver is a DualProbe, which gives the
+ * optimal solution of the dual of
+ *
+ *   min x , x >= 2
+ *
+ * i.e., max 2 w , w = 1 , w >= 0, with the dual value -2 of its row. */
+
+/// a CDASolver that gives the solution it is told, its "optimal" one
+
+class DualProbe : public CDASolver {
+ public:
+ int compute( bool changedvars = true ) override { return( kOK ); }
+
+ void get_var_solution( Configuration * solc = nullptr ) override {
+  auto & y = *f_Block->get_static_variable_v< ColVariable >( 0 );
+  for( Index k = 0 ; k < y.size() ; ++k )
+   y[ k ].set_value( f_y[ k ] );
+  }
+
+ void get_dual_solution( Configuration * solc = nullptr ) override {
+  auto & c = *f_Block->get_static_constraint_v< FRowConstraint >( 0 );
+  for( Index j = 0 ; j < c.size() ; ++j )
+   c[ j ].set_dual( f_d[ j ] );
+  }
+
+ std::vector< double > f_y;  ///< the values of the ColVariable
+ std::vector< double > f_d;  ///< the dual values of the FRowConstraint
+
+ private:
+ SMSpp_insert_in_factory_h;
+ };
+
+SMSpp_insert_in_factory_cpp_0( DualProbe );
+
+static void test_R3BSolver_dual( void )
+{
+ auto block = new AbstractBlock;
+ block->add_static_variable( *kept( new std::vector< ColVariable >( 1 ) ) ,
+			     "x" );
+ auto & x = x_of( block );
+ auto rows = kept( new std::vector< FRowConstraint >( 1 ) );
+ ( *rows )[ 0 ].set_function( new LinearFunction( { { & x[ 0 ] , 1 } } ) ,
+			      eNoMod );
+ ( *rows )[ 0 ].set_lhs( 2 , eNoMod );
+ ( *rows )[ 0 ].set_rhs( INF , eNoMod );
+ block->add_static_constraint( *rows , "r" );
+ auto obj = kept( new FRealObjective( block ,
+				      new LinearFunction( { { & x[ 0 ] , 1 } } )
+				      ) );
+ block->set_objective( obj , eNoMod );
+
+ auto slv = new R3BSolver();
+ block->register_Solver( slv );
+ auto cfg = dynamic_cast< ComputeConfig * >(
+			     Configuration::deserialize( "R3BSCfg-dual.txt" ) );
+ if( ! cfg ) {
+  expect( false , "R3BSCfg-dual.txt is not a ComputeConfig" );
+  block->unregister_Solver( slv );
+  delete slv;
+  delete block;
+  return;
+  }
+ slv->set_ComputeConfig( cfg );
+ delete cfg;
+ assert( slv->get_int_par( R3BSolver::intR3BDualSol ) == 1 );
+ auto dual = dynamic_cast< AbstractBlock * >( slv->get_R3B() );
+ auto probe = dynamic_cast< DualProbe * >( slv->get_inner_Solver() );
+ assert( dual && ( dual->get_dualized() == block ) && probe );
+ probe->f_y = { 1 };
+ probe->f_d = { -2 };
+ assert( slv->compute() == Solver::kOK );
+
+ // the primal solution alone: the dual values of the rows of the dual are
+ // not written, and x is what they are
+ slv->set_par( R3BSolver::intR3BDualSol , 0 );
+ slv->get_var_solution();
+ assert( equal( ( *rows )[ 0 ].get_dual() , -1 ) );
+ expect( equal( x[ 0 ].get_value() , 0 ) , "R3BSolver: without "
+	 "intR3BDualSol, x = " + std::to_string( x[ 0 ].get_value() ) +
+	 ", expected 0" );
+
+ // the dual solution too: x is the optimal one
+ slv->set_par( R3BSolver::intR3BDualSol , 1 );
+ slv->get_var_solution();
+ expect( equal( x[ 0 ].get_value() , 2 ) , "R3BSolver: with intR3BDualSol, "
+	 "x = " + std::to_string( x[ 0 ].get_value() ) + ", expected 2" );
+ assert( throws< std::invalid_argument >( [ & ]() {
+	  slv->set_par( R3BSolver::intR3BDualSol , 2 ); } ) );
+
+ block->unregister_Solver( slv );
+ delete slv;
+ delete block;
+
+ std::cout << "R3BSolver on the LP dual: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*------------------------------ Solver base -------------------------------*/
 /*--------------------------------------------------------------------------*/
 /* The list of Solver registered to a Block: in the order they came, at the
@@ -1353,6 +1457,12 @@ static void test_Solver_parameters( void )
  assert( box.get_dflt_dbl_par( CDASolver::dblFAccDSol ) == 0 );
  check_tables( box , "BoxSolver" );
 
+ R3BSolver r3b;
+ assert( r3b.get_num_int_par() == R3BSolver::intLastParR3BS );
+ assert( r3b.int_par_str2idx( "intR3BDualSol" ) == R3BSolver::intR3BDualSol );
+ assert( r3b.get_dflt_int_par( R3BSolver::intR3BDualSol ) == 0 );
+ check_tables( r3b , "R3BSolver" );
+
  // intPDSol is kept to its three bits
  box.set_par( BoxSolver::intPDSol , 13 );
  assert( box.get_int_par( BoxSolver::intPDSol ) == 5 );
@@ -1423,6 +1533,7 @@ int main( int argc , char ** argv )
  test_BoxSolver_relaxed();
  test_UpdateSolver();
  test_R3BSolver();
+ test_R3BSolver_dual();
  test_Solver_registration();
  test_Solver_Modification_queue();
  test_Solver_parameters();
