@@ -154,6 +154,7 @@
 #include "ColVariable.h"
 #include "ColVariableSolution.h"
 #include "RowConstraintSolution.h"
+#include "FRealObjective.h"
 #include "FRowConstraint.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
@@ -328,11 +329,12 @@ class MasterProblemBlock : public Block {
  /** The destructor releases the dynamic Variable/Constraint that
   * MasterProblemBlock owns via the abstract representation, and detaches any
   * registered Solver. The actual cleanup is delegated to clear(), save for
-  * the Block of the hard components [see v_stale_hard], which can only go
-  * here. */
+  * the Objective, which clear() leaves without a Function, and the Block of
+  * the hard components [see v_stale_hard], which can only go here. */
 
  ~MasterProblemBlock() override {
   clear();
+  delete get_objective();
   for( auto * hard : v_stale_hard )
    delete hard;
   v_stale_hard.clear();
@@ -2729,7 +2731,8 @@ class MasterProblemBlock : public Block {
 
  double f_lev;      ///< current value of the level f_lev (level / doubly only)
 
- bool f_fix_curv = false;  ///< fixed quadratic term [see set_fixed_curvature()]
+ bool f_fix_curv = false;  ///< fixed quadratic term
+                           ///< [see set_fixed_curvature()]
 
  /// whether Var_z holds z' = sqrt( t ) z [see set_fixed_curvature()]
  [[nodiscard]] bool z_scaled( void ) const {
@@ -2896,6 +2899,11 @@ class MasterProblemBlock : public Block {
  void linear_constraint_sides( Index i , double & lhs , double & rhs ) const;
                     ///< the sides of the i-th linear constraint in the
                     ///< frame of the Variable [see set_linear_constraints()]
+
+ FRealObjective * objective_for_rebuild( void );
+                    ///< the Objective of the master, made the first time:
+                    ///< a rebuild gives it a new Function, so that it is
+                    ///< never lost and whoever holds it holds it still
 
  void build_linear_constraints( ModParam issueMod );
                     ///< replace the rows of LinCns with the current
