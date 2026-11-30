@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Solver::has_Solver()` and `Block::new_Block()` load the shared library
   that registers a class that the program is not linked to, a plugin, and
   keep it loaded; which plugin registers which class is told by the table
-  of the plugin, the `.smspp` file next to it [see `SMSFactory.h`].
+  of the plugin, the `.smspp` file next to it [see `SMSFactory.h`]; the
+  libraries that a plugin links are looked for also in its directory, where
+  a DLL finds those copied next to it.
 - `smspp_plugin()` in `SMSppModule.cmake`, which makes a shared library a
   plugin, with its table written by the tool `smspp_plugin_names` of the
   core, and `Solver::get_factory_names()` and `Block::get_factory_names()`,
