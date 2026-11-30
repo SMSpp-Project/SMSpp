@@ -61,6 +61,7 @@
 #include "FRowConstraint.h"
 #include "LagBFunction.h"
 #include "LinearFunction.h"
+#include "MasterProblemBlock.h"
 #include "OneVarConstraint.h"
 #include "PolyhedralFunction.h"
 #include "QuadFunction.h"
@@ -2752,6 +2753,49 @@ static void test_concern_physical( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* The global lower bound of a primal MasterProblemBlock is a physical
+ * Modification [see MasterProblemBlock::set_global_LB()]: it reaches the
+ * reader of the physical representation, and with only a reader of the
+ * abstract one it is not even issued, which anyone_there_for() says. */
+
+static void test_concern_global_LB( void )
+{
+ using M = Modification;
+
+ auto mpb = new MasterProblemBlock();
+ mpb->configure( true , 10 , 2 , 1 , {} , {} ,
+		 MasterProblemBlock::kProximal );
+ assert( mpb->is_primal() );
+ auto phys = new ReadsSolver( M::eModPhys );
+ auto abst = new ReadsSolver( M::eModAbst );
+ mpb->register_Solver( phys );
+ mpb->register_Solver( abst );
+ auto lb_mods = []( ReadsSolver * s ) {
+  std::size_t n = 0;
+  for( const auto & mod : s->get_Modification_list() )
+   if( std::dynamic_pointer_cast< MasterProblemLowerBoundMod >( mod ) )
+    ++n;
+  return( n );
+  };
+
+ phys->get_Modification_list().clear();
+ abst->get_Modification_list().clear();
+ mpb->set_global_LB( -5 );
+ assert( lb_mods( phys ) == 1 );
+ assert( lb_mods( abst ) == 0 );
+
+ mpb->unregister_Solver( phys , true );
+ assert( mpb->anyone_there() );
+ assert( ! mpb->anyone_there_for( M::eModPhys ) );
+ abst->get_Modification_list().clear();
+ mpb->set_global_LB( -3 );
+ assert( lb_mods( abst ) == 0 );
+
+ mpb->unregister_Solver( abst , true );
+ delete mpb;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The modifying methods of the core ask issue_mod() with the kind of the
  * Modification they would issue [see Observer::issue_mod()]: with the only
  * Solver reading the sides of the Constraint, under eNoBlck a change of the
@@ -3207,6 +3251,7 @@ int main( void )
  test_changes();
  test_concerned();
  test_concern_physical();
+ test_concern_global_LB();
  test_function_concerned();
  test_adapt();
 

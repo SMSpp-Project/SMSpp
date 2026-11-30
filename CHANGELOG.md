@@ -9,18 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `dblAZeroAbs` and `dblAZeroRel` of `BendersBFunction`, an
+  absolute threshold and one relative to the largest entry (in absolute
+  value) of the row, under which (or at which) an entry of the matrix A of
+  the mapping is set to 0 when it enters A and when either is set, the rows
+  that change issuing the `BendersBFunctionMod` of `modify_rows()`; both are
+  0 by default, which takes A as it is given
+  [see `BendersBFunction::dbl_par_type_BendersBF`].
+
 - `SMSpp_load_plugin()`, by which `Solver::new_Solver()`,
   `Solver::has_Solver()` and `Block::new_Block()` load the shared library
   that registers a class that the program is not linked to, a plugin, and
   keep it loaded; which plugin registers which class is told by the table
-  of the plugin, the `.smspp` file next to it [see `SMSFactory.h`].
+  of the plugin, the `.smspp` file next to it [see `SMSFactory.h`]; the
+  libraries that a plugin links are looked for also in its directory, where
+  a DLL finds those copied next to it.
 - `smspp_plugin()` in `SMSppModule.cmake`, which makes a shared library a
   plugin, with its table written by the tool `smspp_plugin_names` of the
   core, and `Solver::get_factory_names()` and `Block::get_factory_names()`,
   the names of the classes in the factories; the shared library of every
   module is a plugin as well, its table written by `smspp_keep_module()`,
   so that a program linked to the core alone builds any `:Block` and any
-  `:Solver` of the modules that are built or installed.
+  `:Solver` of the modules that are built or installed; a plugin goes in
+  `SMSpp_PLUGIN_DIR` itself also with a generator of several configurations
+  (e.g., Visual Studio), which would put it in a sub-directory named after
+  the configuration, where the loader does not look.
 
 - `MasterProblemBlock::set_fixed_curvature()`, by which the dual master
   problem of the proximal stabilization has z' = sqrt(t) z in place of z:
@@ -99,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
+  the theta of the row through a vector of pointers to them, rebuilt when
+  the rows change, rather than walking the list up to the row, so that
+  reading all the multipliers is linear in the rows rather than quadratic
+
 - `set_function()` of `FRowConstraint` and of `FRealObjective` walk the
   active `Variable` of the `Function` by index, with no iterator made on the
   heap
@@ -159,6 +177,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the lazy reference of the dual master problem of `MasterProblemBlock`
+  [see `set_xref_tol()`] gives the same problem as the plain displacement
+  form: the linear term on z is sgn ( x_bar - x_ref ), not its opposite,
+  which moved every cut by twice the residual, and the box, the linear
+  constraints and the easy components are written at x_ref as the cuts
+  are, since z also aggregates them and the term moved them by
+  x_bar - x_ref; with vertical rows, moved by 2 ( x_bar - x_ref ), and the
+  box, moved by half as much, the master could have no point, and a
+  `BundleSolver` with `dblMPXRefTol` gave - INF. While there is a linear
+  part, x_ref is re-aligned to x_bar at every move of it, the term having
+  no place on lambda; the battery of `MasterProblemBlock` of the tests
+  compares the dual master problem with and without the lazy reference
+
+- `MasterProblemBlock::set_global_LB()` of the primal master issues its
+  `MasterProblemLowerBoundMod` only if someone reads the physical
+  representation [see `Observer::anyone_there_for()`], as that of the dual
+  master does, rather than whenever anyone listens
+
+- `MasterProblemBlock::clear()` forgets the quadratic 0-th component and the
+  integer coordinates, which a master built again after it kept, and which
+  `set_zeroth_quadratic()` and `set_integer()` then took as already given
+  when given the same values again
+
 - the factories of `Configuration`, `Solution`, `Change` and `State`, and the
   methods factories of `Block`, are read under the shared lock of the
   factories [see `SMSpp_factory_mutex()`], as those of `Solver` and `Block`
@@ -193,6 +234,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they outlived it, and the destructor of a `MasterProblemBlock` with binary
   coordinates threw, since each of those rows told a column that was not
   there any more that it was no longer active in it
+
+- the Objective of `MasterProblemBlock` gives up its Function in `clear()`,
+  is given a new one when the master is built again and goes with the
+  `MasterProblemBlock`: a new Objective was made at every build and none was
+  ever deleted, so that each of them stayed active in the `ColVariable` of
+  the easy components, which belong to other Block, and a Solver that read
+  them after the `MasterProblemBlock` was deleted, e.g., when its
+  `BundleSolver` was detached from the Block, read freed memory
 
 - The `LagBFunctionMod` that `LagBFunction` issues when an Objective of the
   inner Block changes by a constant has as `shift()` that constant times the
