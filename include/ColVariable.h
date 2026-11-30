@@ -48,6 +48,8 @@
 ///< namespace for the Structured Modeling System++ (SMS++)
 namespace SMSpp_di_unipi_it {
 
+ class Objective;  // forward definition of Objective
+
 /*--------------------------------------------------------------------------*/
 /*------------------------------- CLASSES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -95,8 +97,8 @@ namespace SMSpp_di_unipi_it {
  * (Convex) Programs, these bounds may be active at an optimal solution and
  * have non-zero dual variables (often called the "reduced cost" of the
  * variable). However, there is no place in the ColVariable to store this
- * information. Yet, it is usually possible to reconstruct this the reduced
- * cost out of the rest of the dual solution if necessary. Also, very many
+ * information. Yet, the reduced cost can be reconstructed out of the rest
+ * of the dual solution, which reduced_cost() does. Also, very many
  * variables in practical models only have these very special (bound)
  * constraints imposed on them, which means that it is possible to save a
  * significant amount of memory by not having to implement them through an
@@ -613,6 +615,69 @@ class ColVariable : public Variable
 };  // end( class( ColVariable ) )
 
 /** @} end( group( ColVariable_CLASSES ) ) ---------------------------------*/
+/*--------------------------------------------------------------------------*/
+/*------------------- ColVariable-RELATED FUNCTIONS ------------------------*/
+/*--------------------------------------------------------------------------*/
+/** @defgroup ColVariable_FUNCTIONS ColVariable-related functions.
+ *  @{ */
+
+/// the reduced cost of a ColVariable out of the dual values of its rows
+/** Returns the reduced cost of \p x reconstructed out of the dual values
+ * stored in the RowConstraint where \p x is active, i.e.,
+ * \f[
+ *   d = \frac{\partial f}{\partial x}( \bar{x} ) +
+ *       \sum_i \pi_i \frac{\partial g_i}{\partial x}( \bar{x} )
+ * \f]
+ * where \f$ f \f$ is the objective, \f$ \pi_i \f$ the dual value
+ * [see RowConstraint::get_dual()] and \f$ g_i \f$ the Function of the i-th
+ * row, and \f$ \bar{x} \f$ the current value of the Variable; for a linear
+ * program, \f$ d_j = c_j + \sum_i \pi_i a_{ij} \f$. The dual value of a
+ * RowConstraint is the coefficient of its row in the Lagrangian function,
+ * for a minimization as for a maximization [see RowConstraint]; hence, d is
+ * the derivative of the Lagrangian function with respect to \p x, and at
+ * an optimal primal-dual pair it lies in the normal cone of the bounds not
+ * counted among the rows: for a minimization d > 0 means that \p x is on
+ * its lower bound and d < 0 on its upper one, the opposite for a
+ * maximization, and - d is the dual value that a OneVarConstraint holding
+ * those bounds would have.
+ *
+ * The rows are the RowConstraint among the active stuff of \p x that are
+ * not relaxed, each counted once, and the coefficient of \p x in a row of
+ * a Block other than that of \p x is multiplied by the weight of the
+ * Variable [see Block::get_variable_weight( const Block * )]. The
+ * OneVarConstraint on \p x (its explicit bounds) are among the rows only if
+ * \p bounds is true, when their dual values are added to d, which is then
+ * the part of the reduced cost left to the bounds implied by the type of
+ * \p x [see ColVariable::var_type], for which the ColVariable stores no
+ * dual value. If \p bounds is false (the default), d is the reduced cost
+ * with respect to all the bounds of \p x. Thus, when a Solver writes the
+ * opposite of the reduced cost in the OneVarConstraint that is tight [see
+ * RowConstraint], d is 0 with \p bounds true.
+ *
+ * If \p obj is not nullptr the objective is \p obj, taken as it is.
+ * Otherwise it is the sum of the Objective among the active stuff of \p x,
+ * each multiplied by the weight of its Block [see
+ * Block::get_objective_weight( const Block * )] within \p block, or within
+ * the root of its tree if \p block is nullptr, and std::logic_error is
+ * thrown if two of them have different senses. If \p block is not nullptr,
+ * the rows and the Objective of a Block that is neither \p block nor one of
+ * its descendants are ignored, as a Solver attached to \p block does not
+ * see them.
+ *
+ * The Function of the objective, and that of a row with nonzero dual
+ * value, must be a LinearFunction or a DQuadFunction (not a QuadFunction,
+ * whose off-diagonal terms are not counted), whose derivative
+ * \f$ 2 a_j \bar{x}_j + b_j \f$ is taken at the current value of \p x [see
+ * DQuadFunction]; a row with zero dual value adds nothing, whatever its
+ * Function. Otherwise std::logic_error is thrown, as it is when the
+ * Objective is not an FRealObjective or a row is neither an FRowConstraint
+ * nor a OneVarConstraint. The cost is a scan of the active stuff of \p x
+ * and of the Function of each of them. */
+
+double reduced_cost( const ColVariable & x , const Objective * obj = nullptr ,
+		     bool bounds = false , const Block * block = nullptr );
+
+/** @} end( group( ColVariable_FUNCTIONS ) ) -------------------------------*/
 /*--------------------------------------------------------------------------*/
 
 }  /* namespace SMSpp_di_unipi_it */

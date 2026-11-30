@@ -144,6 +144,7 @@ export namespace SMSpp_di_unipi_it {
 
  // ColVariable.h
  using SMSpp_di_unipi_it::ColVariable;
+ using SMSpp_di_unipi_it::reduced_cost;
 
  // ColVariableSolution.h
  using SMSpp_di_unipi_it::ColVariableSolution;
