@@ -120,8 +120,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
 - `Misc_unit_test` covers `GlobalInformation`, `SimpleDataMapping`, `Change`
   and `GroupChange`, `BoxSolver` (box LPs and QPs in both senses, empty
   boxes, unbounded directions, dual values), `UpdateSolver`, `R3BSolver`
-  (on a mirror solved by `BoxSolver`), and what the base `Solver` does by
-  itself: registration, the queue of Modification and the tables of the
+  (on a mirror solved by `BoxSolver`, and on the LP dual of an
+  `AbstractBlock`, read from `R3BSCfg-dual.txt`, whose primal solution comes
+  back with `intR3BDualSol`), and what the base `Solver` does by itself:
+  registration, the queue of Modification and the tables of the
   parameters.
 - `NetCDF_test` covers the round trips through the netCDF format of the rows,
   the bounds and the `FRealObjective` of an `AbstractBlock`, of the

@@ -1116,6 +1116,11 @@ class Block : public Observer {
   *   relative to that prefix (in the sense that the prefix is prefix to
   *   \p filename).
   *
+  * If \p f is not nullptr, *f is called on the :Block as soon as the factory
+  * has built it, before it is deserialize()-d or load()-ed [see
+  * new_Block( netCDF::NcGroup )]; almost_deserialize() is the same in two
+  * steps, for netCDF files only.
+  *
   * If anything goes wrong with the entire operation, nullptr is returned.
   *
   * Note that the method is static, hence it is to be called as
@@ -1201,7 +1206,9 @@ class Block : public Observer {
   * (the file is not there, the "SMS++_file_type" attribute is not there,
   * there is no required "Prob_<idx>" or "Block_<idx>" child group, there
   * is any fatal error during the process, ...) results in nullptr being
-  * returned.
+  * returned. If \p f is not nullptr, *f is called on the :Block before it is
+  * deserialize()-d [see new_Block( netCDF::NcGroup )]; almost_deserialize()
+  * is the same in two steps.
   *
   * Note that the method is static, hence it is to be called as
   *
@@ -1268,7 +1275,7 @@ class Block : public Observer {
   * copied, and are not needed after the method returns. Anything going
   * wrong (\p image is not a netCDF file, or any of the reasons for which
   * deserialize( netCDF::NcFile , unsigned int ) fails) results in nullptr
-  * being returned.
+  * being returned. \p f is as in new_Block( netCDF::NcGroup ).
   *
   * Together with serialize( std::vector< unsigned char > & ), this gives a
   * copy of a :Block as it is now, the changes made to it after it was
@@ -1316,6 +1323,18 @@ class Block : public Observer {
   *
   * In case \p group contains both "type" and "filename", the first takes the
   * precedence (direct groups have precedence over indirect ones).
+  *
+  * If \p f is not nullptr, *f is called on the newly minted :Block after the
+  * factory has built it and before it is deserialize()-d (or load()-ed, if
+  * \p group is indirect and points to a text file), so that the caller can
+  * act on the :Block at that moment, e.g., give it something that is not in
+  * the file. Only the :Block that is returned is passed to *f: the inner
+  * Block it builds while deserialize()-ing itself are not, since
+  * deserialize( netCDF::NcGroup ) has no such argument. The same can be done
+  * by hand with almost_new_Block(), which returns the :Block not yet
+  * deserialize()-d together with the netCDF::NcGroup to deserialize it
+  * from: *f fits an operation that is written once and passed along, the
+  * other way one that needs the group or the result of other calls.
   *
   * Note that this method is static (see the previous versions for comments
   * about it) and returns a pointer to Block, hence it has to have a
@@ -1607,7 +1626,10 @@ class Block : public Observer {
   *   whole description of the :Block is. Furthermore, by calling
   *   load( std::string & ) the first case directly supports the case where
   *   :Block input format is a multi-file one, see the comment to that
-  *   version of load() for details. */
+  *   version of load() for details.
+  *
+  * If \p f is not nullptr, *f is called on the newly constructed :Block
+  * before it is load()-ed [see new_Block( netCDF::NcGroup )]. */
 
  static Block * deserialize( std::istream & input ,
                              Block * father = nullptr ,

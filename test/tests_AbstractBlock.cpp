@@ -2474,6 +2474,514 @@ static void test_dynamic_edges( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/*---------------------------- THE DUAL R3 Block ---------------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// the dual of \p b [see AbstractBlock::get_R3_Block()], nullptr if none
+
+static AbstractBlock * dual_of( AbstractBlock & b , Block * base = nullptr )
+{
+ SimpleConfiguration< int > cfg( AbstractBlock::kDualR3B );
+ return( static_cast< AbstractBlock * >( b.get_R3_Block( & cfg , base ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the i-th ColVariable, or FRowConstraint, of the only group of the dual
+
+static ColVariable & y_of( AbstractBlock * d , Block::Index i )
+{
+ return( * d->get_static_variable_groups()[ 0 ]->get_as< ColVariable >( i ) );
+ }
+
+static FRowConstraint & x_of( AbstractBlock * d , Block::Index j )
+{
+ return( * d->get_static_constraint_groups()[ 0 ]->get_as<
+                                                    FRowConstraint >( j ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the value of the Objective of \p b with its current solution
+
+static double value_of( Block * b )
+{
+ auto obj = static_cast< FRealObjective * >( b->get_objective() );
+ obj->compute();
+ return( obj->value() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether the solution of \p b is feasible, with an absolute tolerance
+
+static bool dual_feasible( AbstractBlock * b )
+{
+ SimpleConfiguration< std::pair< double , int > > tol( { 1e-9 , 0 } );
+ return( b->is_feasible( false , & tol ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* The dual of an empty AbstractBlock is an empty maximization knowing what
+ * it is the dual of, and the solution goes both ways with nothing to move;
+ * any other Configuration gives what Block gives, i.e., nothing for a Block
+ * with no sub-Block and no base. */
+
+static void test_dual_of_an_empty_Block( void )
+{
+ AbstractBlock primal;
+ assert( ! primal.get_R3_Block() );
+ SimpleConfiguration< int > other( 0 );
+ assert( ! primal.get_R3_Block( & other ) );
+
+ auto dual = dual_of( primal );
+ assert( dual && ( dual->get_dualized() == & primal ) );
+ assert( dual->get_static_variable_groups().size() == 1 );
+ assert( dual->get_static_variable_groups()[ 0 ]->get_num_elements() == 0 );
+ assert( dual->get_static_constraint_groups().size() == 1 );
+ assert( dual->get_static_constraint_groups()[ 0 ]->get_num_elements() == 0 );
+ assert( dual->get_objective()->get_sense() == Objective::eMax );
+ assert( value_of( dual ) == 0 );
+ primal.map_forward_solution( dual );
+ primal.map_back_solution( dual );
+
+ // the dual goes into an empty base, not into one that is not
+ AbstractBlock base;
+ assert( dual_of( primal , & base ) == & base );
+ assert( base.get_dualized() == & primal );
+ bool refused = false;
+ try { dual_of( primal , dual ); }
+ catch( const std::invalid_argument & ) { refused = true; }
+ assert( refused );
+
+ delete dual;
+ std::cout << "dual of an empty Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A small LP with an equality, a ranged row, a row with one side, a free,
+ * a non-negative, a bounded and a fixed column:
+ *
+ *   min  x0 + 2 x1 - x2 + 4 x3 + 3
+ *        x0 + x1 = 2 , -1 <= x1 - x2 <= 1 , x0 + x2 + x3 >= 2 , x2 <= 3 ,
+ *        x0 >= 0 , x1 free , x2 free , x3 = 1
+ *
+ * whose optimal value is 8, at x = ( 2 , 0 , 1 , 1 ) with the multipliers
+ * y = ( 1 , 1 , 0 , 0 ) of the four rows (and 0 for x0 >= 0, 4 for x3 = 1),
+ * i.e., the dual values - y with the sign convention of RowConstraint. The
+ * dual is checked by construction (its sizes, coefficients and signs), by
+ * the solution mapped to it, which has to be feasible and of the same
+ * value (strong duality), and by the solution mapped back. With the
+ * Objective negated and maximized all signs swap, and the value is -8. */
+
+static void test_dual_of_an_LP( int sense )
+{
+ const double INF = Inf< double >();
+ const double s = ( sense == Objective::eMin ) ? 1 : -1;
+ AbstractBlock primal;
+
+ auto x = kept( new std::vector< ColVariable >( 4 ) );
+ (*x)[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+ (*x)[ 3 ].set_value( 1 );
+ (*x)[ 3 ].is_fixed( true , eNoMod );
+ primal.add_static_variable( *x , "x" );
+ for( auto & v : *x )
+  v.set_Block( & primal );
+
+ auto rows = kept( new std::vector< FRowConstraint >( 3 ) );
+ auto row = [ & ]( int i , LinearFunction::v_coeff_pair && t , double l ,
+                   double u ) {
+  (*rows)[ i ].set_function( new LinearFunction( std::move( t ) ) , eNoMod );
+  (*rows)[ i ].set_lhs( l , eNoMod );
+  (*rows)[ i ].set_rhs( u , eNoMod );
+  };
+ row( 0 , { { & (*x)[ 0 ] , 1 } , { & (*x)[ 1 ] , 1 } } , 2 , 2 );
+ row( 1 , { { & (*x)[ 1 ] , 1 } , { & (*x)[ 2 ] , -1 } } , -1 , 1 );
+ row( 2 , { { & (*x)[ 0 ] , 1 } , { & (*x)[ 2 ] , 1 } , { & (*x)[ 3 ] , 1 } } ,
+      2 , INF );
+ primal.add_static_constraint( *rows , "r" );
+
+ auto ub = kept( new std::vector< UBConstraint >( 1 ) );
+ (*ub)[ 0 ].set_variable( & (*x)[ 2 ] , eNoMod );
+ (*ub)[ 0 ].set_rhs( 3 , eNoMod );
+ primal.add_static_constraint( *ub , "ub" );
+
+ auto obj = kept( new FRealObjective( & primal , new LinearFunction(
+		  { { & (*x)[ 0 ] , s } , { & (*x)[ 1 ] , 2 * s } ,
+		    { & (*x)[ 2 ] , - s } , { & (*x)[ 3 ] , 4 * s } } ,
+		  3 * s ) ) );
+ obj->set_sense( sense , eNoMod );
+ primal.set_objective( obj , eNoMod );
+
+ auto dual = dual_of( primal );
+ assert( dual->get_dualized() == & primal );
+ assert( dual->get_objective()->get_sense() == - sense );
+
+ // one dual Variable for r0, two for r1, one each for r2, x2 <= 3, x0 >= 0
+ // and x3 = 1, none for the free x1 and x2; one row per column
+ assert( dual->get_static_variable_groups()[ 0 ]->get_num_elements() == 7 );
+ assert( dual->get_static_constraint_groups()[ 0 ]->get_num_elements() ==
+	 4 );
+ const auto lo = ( sense == Objective::eMin ) ? ColVariable::kNonNegative
+                                              : ColVariable::kNonPositive;
+ const auto up = ( sense == Objective::eMin ) ? ColVariable::kNonPositive
+                                              : ColVariable::kNonNegative;
+ const std::vector< int > types = {
+  ColVariable::kContinuous , lo , up , lo , up , lo , ColVariable::kContinuous
+  };
+ for( Block::Index k = 0 ; k < types.size() ; ++k )
+  assert( int( y_of( dual , k ).get_type() ) == types[ k ] );
+
+ // the row of x2: - w1 - z1 + w2 + z_ub = - c2
+ auto & r2 = x_of( dual , 2 );
+ assert( ( r2.get_lhs() == - s ) && ( r2.get_rhs() == - s ) );
+ const LinearFunction::v_coeff_pair expected = {
+  { & y_of( dual , 1 ) , -1 } , { & y_of( dual , 2 ) , -1 } ,
+  { & y_of( dual , 3 ) , 1 } , { & y_of( dual , 4 ) , 1 } };
+ assert( static_cast< const LinearFunction * >( r2.get_function()
+					      )->get_v_var() == expected );
+
+ // the optimal solution of (P), mapped forward, is optimal for (D)
+ (*x)[ 0 ].set_value( 2 );
+ (*x)[ 1 ].set_value( 0 );
+ (*x)[ 2 ].set_value( 1 );
+ const std::vector< double > d = { - s , - s , 0 };
+ for( int i = 0 ; i < 3 ; ++i )
+  (*rows)[ i ].set_dual( d[ i ] );
+ (*ub)[ 0 ].set_dual( 0 );
+ assert( std::abs( value_of( & primal ) - 8 * s ) < 1e-12 );
+
+ primal.map_forward_solution( dual );
+ const std::vector< double > yv = { s , s , 0 , 0 , 0 , 0 , 4 * s };
+ for( Block::Index k = 0 ; k < yv.size() ; ++k )
+  assert( std::abs( y_of( dual , k ).get_value() - yv[ k ] ) < 1e-12 );
+ assert( dual_feasible( dual ) );
+ assert( std::abs( value_of( dual ) - 8 * s ) < 1e-12 );
+ for( Block::Index j = 0 ; j < 4 ; ++j )
+  assert( x_of( dual , j ).get_dual() == - (*x)[ j ].get_value() );
+
+ // and comes back as it was
+ for( int i = 0 ; i < 3 ; ++i )
+  (*rows)[ i ].set_dual( 7 );
+ (*ub)[ 0 ].set_dual( 7 );
+ for( int j = 0 ; j < 3 ; ++j )
+  (*x)[ j ].set_value( 7 );
+ primal.map_back_solution( dual );
+ for( int i = 0 ; i < 3 ; ++i )
+  assert( (*rows)[ i ].get_dual() == d[ i ] );
+ assert( (*ub)[ 0 ].get_dual() == 0 );
+ assert( ( (*x)[ 0 ].get_value() == 2 ) && ( (*x)[ 1 ].get_value() == 0 ) &&
+	 ( (*x)[ 2 ].get_value() == 1 ) && ( (*x)[ 3 ].get_value() == 1 ) );
+
+ // the dual of the dual is an LP as well, of the opposite sense
+ auto dual2 = dual_of( *dual );
+ assert( dual2->get_dualized() == dual );
+ assert( dual2->get_objective()->get_sense() == sense );
+ assert( dual2->get_static_constraint_groups()[ 0 ]->get_num_elements() ==
+	 7 );
+
+ delete dual2;
+ delete dual;
+ std::cout << "dual of an LP, "
+	   << ( sense == Objective::eMin ? "min" : "max" ) << ": OK"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* The dual of a Block with a sub-Block is that of the whole subtree, the
+ * Objective of the sub-Block being multiplied by its weight:
+ *
+ *   min 3 x + 2 u , x + u >= 1 , x >= 0 , u >= 0
+ *
+ * with u and the Objective u (of weight 2) in the sub-Block has value 2 at
+ * ( 0 , 1 ), with multiplier 2, and the dual max y , y <= 3 , y <= 2 has
+ * the same value. */
+
+static void test_dual_of_a_tree( void )
+{
+ const double INF = Inf< double >();
+ AbstractBlock root;
+ auto sub = new AbstractBlock( & root );
+ root.add_nested_Block( sub );
+ sub->set_objective_weight( 2 , eNoMod );
+
+ auto x = kept( new std::vector< ColVariable >( 1 ) );
+ (*x)[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+ root.add_static_variable( *x , "x" );
+ (*x)[ 0 ].set_Block( & root );
+ auto u = kept( new std::vector< ColVariable >( 1 ) );
+ (*u)[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+ sub->add_static_variable( *u , "u" );
+ (*u)[ 0 ].set_Block( sub );
+
+ auto rows = kept( new std::vector< FRowConstraint >( 1 ) );
+ (*rows)[ 0 ].set_function( sum_of( { & (*x)[ 0 ] , & (*u)[ 0 ] } ) ,
+			    eNoMod );
+ (*rows)[ 0 ].set_lhs( 1 , eNoMod );
+ (*rows)[ 0 ].set_rhs( INF , eNoMod );
+ root.add_static_constraint( *rows , "r" );
+
+ auto ro = kept( new FRealObjective( & root , new LinearFunction(
+		 { { & (*x)[ 0 ] , 3 } } ) ) );
+ root.set_objective( ro , eNoMod );
+ auto so = kept( new FRealObjective( sub , new LinearFunction(
+		 { { & (*u)[ 0 ] , 1 } } ) ) );
+ sub->set_objective( so , eNoMod );
+
+ auto dual = dual_of( root );
+ assert( dual->get_static_variable_groups()[ 0 ]->get_num_elements() == 3 );
+ assert( x_of( dual , 0 ).get_rhs() == 3 );
+ assert( x_of( dual , 1 ).get_rhs() == 2 );
+
+ (*x)[ 0 ].set_value( 0 );
+ (*u)[ 0 ].set_value( 1 );
+ (*rows)[ 0 ].set_dual( -2 );
+ root.map_forward_solution( dual );
+ assert( dual_feasible( dual ) );
+ assert( std::abs( value_of( dual ) - 2 ) < 1e-12 );
+ assert( ( y_of( dual , 1 ).get_value() == 1 ) &&
+	 ( y_of( dual , 2 ).get_value() == 0 ) );
+
+ // a sub-Block that minimizes when the root maximizes has no LP dual
+ ro->set_sense( Objective::eMax , eNoMod );
+ bool refused = false;
+ try { dual_of( root ); }
+ catch( const std::logic_error & ) { refused = true; }
+ assert( refused );
+ ro->set_sense( Objective::eMin , eNoMod );
+
+ // nor has one with an integer ColVariable
+ (*u)[ 0 ].set_type( ColVariable::kNatural , eNoMod );
+ refused = false;
+ try { dual_of( root ); }
+ catch( const std::logic_error & ) { refused = true; }
+ assert( refused );
+ (*u)[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+
+ delete dual;
+ std::cout << "dual of a tree: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* What is not a Linear Program has no LP dual, and nothing is made: a
+ * quadratic Objective, a quadratic row. */
+
+static void test_dual_refusals( void )
+{
+ auto refuses = []( AbstractBlock & b ) {
+  try { delete dual_of( b ); }
+  catch( const std::logic_error & ) { return( true ); }
+  return( false );
+  };
+
+ AbstractBlock primal;
+ auto x = kept( new std::vector< ColVariable >( 1 ) );
+ primal.add_static_variable( *x , "x" );
+ (*x)[ 0 ].set_Block( & primal );
+
+ auto obj = kept( new FRealObjective( & primal , new DQuadFunction(
+		  { { & (*x)[ 0 ] , 1 , 1 } } ) ) );
+ primal.set_objective( obj , eNoMod );
+ assert( refuses( primal ) );
+ primal.reset_objective();
+
+ // with no Objective it is a feasibility problem, whose dual is fine
+ assert( ! refuses( primal ) );
+
+ auto q = kept( new std::vector< FRowConstraint >( 1 ) );
+ (*q)[ 0 ].set_function( new DQuadFunction( { { & (*x)[ 0 ] , 0 , 1 } } ) ,
+			 eNoMod );
+ (*q)[ 0 ].set_rhs( 1 , eNoMod );
+ primal.add_static_constraint( *q , "q" );
+ assert( refuses( primal ) );
+ primal.reset_static_constraints();
+
+ std::cout << "dual refusals: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A Variable outside of the subtree is a constant of (P), with the value it
+ * has when the dual is made:
+ *
+ *   min x + 2 v , x + v >= 5 , x >= 0
+ *
+ * with v = 3 in another Block is min x + 6 , x >= 2, of value 8 at x = 2
+ * with multiplier 1, and the dual max 2 w + 6 , w + w' = 1 , w , w' >= 0
+ * has the same value; a later change of v is not followed. */
+
+static void test_dual_with_an_outside_Variable( void )
+{
+ const double INF = Inf< double >();
+ AbstractBlock primal;
+ auto x = kept( new std::vector< ColVariable >( 1 ) );
+ (*x)[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+ primal.add_static_variable( *x , "x" );
+ (*x)[ 0 ].set_Block( & primal );
+
+ AbstractBlock other;
+ auto v = kept( new std::vector< ColVariable >( 1 ) );
+ other.add_static_variable( *v , "v" );
+ (*v)[ 0 ].set_Block( & other );
+ (*v)[ 0 ].set_value( 3 );
+
+ auto r = kept( new std::vector< FRowConstraint >( 1 ) );
+ (*r)[ 0 ].set_function( sum_of( { & (*x)[ 0 ] , & (*v)[ 0 ] } ) , eNoMod );
+ (*r)[ 0 ].set_lhs( 5 , eNoMod );
+ (*r)[ 0 ].set_rhs( INF , eNoMod );
+ primal.add_static_constraint( *r , "r" );
+ auto obj = kept( new FRealObjective( & primal , new LinearFunction(
+		  { { & (*x)[ 0 ] , 1 } , { & (*v)[ 0 ] , 2 } } ) ) );
+ primal.set_objective( obj , eNoMod );
+
+ auto dual = dual_of( primal );
+ assert( dual->get_static_variable_groups()[ 0 ]->get_num_elements() == 2 );
+ assert( dual->get_static_constraint_groups()[ 0 ]->get_num_elements() ==
+	 1 );
+
+ (*x)[ 0 ].set_value( 2 );
+ (*r)[ 0 ].set_dual( -1 );
+ assert( std::abs( value_of( & primal ) - 8 ) < 1e-12 );
+ primal.map_forward_solution( dual );
+ assert( dual_feasible( dual ) );
+ assert( std::abs( value_of( dual ) - 8 ) < 1e-12 );
+
+ (*x)[ 0 ].set_value( 7 );
+ primal.map_back_solution( dual );
+ assert( ( (*x)[ 0 ].get_value() == 2 ) && ( (*r)[ 0 ].get_dual() == -1 ) );
+
+ (*v)[ 0 ].set_value( 4 );
+ assert( std::abs( value_of( dual ) - 8 ) < 1e-12 );
+
+ delete dual;
+ std::cout << "dual with an outside Variable: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* The dual follows the changes of the costs and of the sides of
+ *
+ *   min x0 + 2 x1 , x0 + x1 >= 2 , -1 <= x0 - x1 <= 1 , x0 <= 3 ,
+ *       x0 , x1 >= 0
+ *
+ * whose optimal value is 2.5 at ( 1.5 , 0.5 ) with the multipliers
+ * ( 1.5 , -0.5 , 0 ) of the rows; with the cost 3 of x1 and the constant 1
+ * it is 4 at the same point with ( 2 , -1 , 0 ), and with the rows
+ * x0 + x1 + 1 >= 5 , -1 <= x0 - x1 <= 0 , x0 <= 5 it is 9 at ( 2 , 2 ) with
+ * the same multipliers, also when the second row becomes an equality. The
+ * Modification are mapped as they come, and after each change the optimal
+ * solution of (P), mapped forward, is feasible for (D) and of the same
+ * value. What is not mapped is told by false: a side that becomes finite,
+ * an equality that becomes a range, a coefficient of a row. */
+
+static void test_dual_follows_changes( void )
+{
+ const double INF = Inf< double >();
+ AbstractBlock primal;
+ auto x = kept( new std::vector< ColVariable >( 2 ) );
+ for( auto & v : *x ) {
+  v.set_type( ColVariable::kNonNegative , eNoMod );
+  v.set_Block( & primal );
+  }
+ primal.add_static_variable( *x , "x" );
+
+ auto rows = kept( new std::vector< FRowConstraint >( 2 ) );
+ (*rows)[ 0 ].set_function( new LinearFunction(
+		  { { & (*x)[ 0 ] , 1 } , { & (*x)[ 1 ] , 1 } } ) , eNoMod );
+ (*rows)[ 0 ].set_lhs( 2 , eNoMod );
+ (*rows)[ 0 ].set_rhs( INF , eNoMod );
+ (*rows)[ 1 ].set_function( new LinearFunction(
+		  { { & (*x)[ 0 ] , 1 } , { & (*x)[ 1 ] , -1 } } ) , eNoMod );
+ (*rows)[ 1 ].set_lhs( -1 , eNoMod );
+ (*rows)[ 1 ].set_rhs( 1 , eNoMod );
+ primal.add_static_constraint( *rows , "r" );
+ auto ub = kept( new std::vector< UBConstraint >( 1 ) );
+ (*ub)[ 0 ].set_variable( & (*x)[ 0 ] , eNoMod );
+ (*ub)[ 0 ].set_rhs( 3 , eNoMod );
+ primal.add_static_constraint( *ub , "ub" );
+
+ auto lf = new LinearFunction( { { & (*x)[ 0 ] , 1 } , { & (*x)[ 1 ] , 2 } } );
+ auto obj = kept( new FRealObjective( & primal , lf ) );
+ primal.set_objective( obj , eNoMod );
+
+ auto dual = dual_of( primal );
+
+ // the Modification of (P) are collected, and mapped to (D)
+ auto fake = new FakeSolver();
+ primal.register_Solver( fake );
+ auto mapped = [ & ]() {
+  bool all = true;
+  auto & mods = fake->get_Modification_list();
+  for( const auto & mod : mods )
+   all = primal.map_forward_Modification( dual , mod.get() ) && all;
+  mods.clear();
+  return( all );
+  };
+
+ // the optimal solution of (P) is mapped to (D), of the same value
+ auto optimal = [ & ]( double x0 , double x1 , double y0 , double y1 ,
+		       double value ) {
+  (*x)[ 0 ].set_value( x0 );
+  (*x)[ 1 ].set_value( x1 );
+  (*rows)[ 0 ].set_dual( - y0 );
+  (*rows)[ 1 ].set_dual( - y1 );
+  (*ub)[ 0 ].set_dual( 0 );
+  assert( std::abs( value_of( & primal ) - value ) < 1e-12 );
+  primal.map_forward_solution( dual );
+  assert( dual_feasible( dual ) );
+  assert( std::abs( value_of( dual ) - value ) < 1e-12 );
+  };
+
+ optimal( 1.5 , 0.5 , 1.5 , -0.5 , 2.5 );
+
+ // the costs: a coefficient and the constant
+ lf->modify_coefficient( 1 , 3 );
+ lf->set_constant_term( 1 );
+ assert( mapped() );
+ assert( x_of( dual , 1 ).get_rhs() == 3 );
+ optimal( 1.5 , 0.5 , 2 , -1 , 4 );
+
+ // the sides, the constant of a row and the bound of a OneVarConstraint
+ (*rows)[ 0 ].set_lhs( 5 );
+ static_cast< LinearFunction * >( (*rows)[ 0 ].get_function()
+				  )->set_constant_term( 1 );
+ (*rows)[ 1 ].set_rhs( 0 );
+ (*ub)[ 0 ].set_rhs( 5 );
+ assert( mapped() );
+ optimal( 2 , 2 , 2 , -1 , 9 );
+
+ // a range that becomes an equality
+ (*rows)[ 1 ].set_lhs( 0 );
+ assert( mapped() );
+ optimal( 2 , 2 , 2 , -1 , 9 );
+
+ // a side that becomes finite has no dual Variable, nor has a coefficient
+ // of a row any mapping
+ (*rows)[ 0 ].set_rhs( 10 );
+ assert( ! mapped() );
+ (*rows)[ 0 ].set_rhs( INF );
+ assert( mapped() );
+ static_cast< LinearFunction * >( (*rows)[ 1 ].get_function()
+				  )->modify_coefficient( 1 , -2 );
+ assert( ! mapped() );
+
+ // an equality that becomes a range would need a second dual Variable
+ auto dual2 = dual_of( primal );
+ (*rows)[ 1 ].set_rhs( 1 );
+ auto & mods = fake->get_Modification_list();
+ assert( mods.size() == 1 );
+ assert( ! primal.map_forward_Modification( dual2 , mods.front().get() ) );
+ mods.clear();
+
+ primal.unregister_Solver( fake );
+ delete fake;
+ delete dual2;
+ delete dual;
+ std::cout << "dual follows the changes: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -2508,6 +3016,13 @@ int main( int argc , char ** argv )
  test_load_of_a_missing_file();
  test_check_of_a_Solution_that_throws();
  test_dynamic_edges();
+ test_dual_of_an_empty_Block();
+ test_dual_of_an_LP( Objective::eMin );
+ test_dual_of_an_LP( Objective::eMax );
+ test_dual_of_a_tree();
+ test_dual_refusals();
+ test_dual_with_an_outside_Variable();
+ test_dual_follows_changes();
 
  while( ! given.empty() )
   given.pop_back();
