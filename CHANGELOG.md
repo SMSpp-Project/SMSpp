@@ -106,6 +106,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Block (both for a Reformulation, the dual one for a Relaxation, the primal
   one for a Restriction)
 
+- the LP dual of an `AbstractBlock` as one of its R3 Block, asked to
+  `AbstractBlock::get_R3_Block()` by a `SimpleConfiguration< int >` of value
+  `AbstractBlock::kDualR3B`: the dual of the problem of the whole subtree,
+  with the weights of its Objective and Variable, as an `AbstractBlock` with
+  one dual Variable per finite side of each row (a free one for an equality)
+  and one row per column, the bounds of the ColVariable and their fixing
+  being rows as well, and a Variable outside of the subtree being a
+  constant, with the value it has when the dual is made;
+  `map_back_solution()` writes the dual values of the RowConstraint and the
+  values of the ColVariable that the solution of the dual gives (the dual
+  values of the bounds of the ColVariable, which have no Constraint, are
+  lost), `map_forward_solution()` the reverse, `map_forward_Modification()`
+  maps the changes of the costs and of the constants of (P) to the sides
+  and the constant of the dual, and those of the sides of (P) to the costs
+  of the dual unless a dual Variable should appear or go, returning false
+  for any other change, after which the dual has to be made again; anything
+  that is not a Linear Program throws `std::logic_error`; since a mirror is
+  an `AbstractBlock`, this is the dual of the abstract representation of
+  any Block
+
+- `R3BSolver::intR3BDualSol`, by which `get_var_solution()` has the inner
+  Solver, if it is a CDASolver, write its dual solution in the R3 Block as
+  well before the solution is mapped back, as the LP dual of an
+  `AbstractBlock` needs, the values of the ColVariable being minus the dual
+  values of the rows of the dual; 0 by default, which writes the primal
+  solution alone
+
 ### Changed
 
 - `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
@@ -172,6 +199,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build modules (e.g., Unix Makefiles), whose configuration goes on
 
 ### Fixed
+
+- `BoxSolver` refuses with `std::invalid_argument` an Objective, or an
+  alternative Function, that is a `QuadFunction`, which it took for the
+  `DQuadFunction` it derives from, leaving out its off-diagonal terms and
+  answering for a problem other than the given one; `Misc_unit_test`
+  checks it
 
 - the lazy reference of the dual master problem of `MasterProblemBlock`
   [see `set_xref_tol()`] gives the same problem as the plain displacement
