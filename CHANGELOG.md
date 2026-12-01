@@ -191,6 +191,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `put_State( State && )` of `LagBFunction` moves the Solution of the
+  `LagBFunctionState` out of the one it is given also when compiled by
+  MSVC, which made of the `dynamic_cast` to an rvalue reference a copy of
+  it, so that the `LagBFunctionState` deleted the Solution that the
+  `LagBFunction` held and `NetCDF_test` died of a corrupted heap; the
+  same cast of `PolyhedralFunction` and `BendersBFunction`, which only
+  copied what they meant to move, is to an lvalue reference as well, and
+  a `LagBFunctionState` can no longer be copied
+
 - `BoxSolver` refuses with `std::invalid_argument` an Objective, or an
   alternative Function, that is a `QuadFunction`, which it took for the
   `DQuadFunction` it derives from, leaving out its off-diagonal terms and
