@@ -232,7 +232,7 @@ class CDASolver : public Solver {
                                  /**< The algorithmic parameter for setting
                                   * the relative accuracy of the accepted dual
    * solutions. It instructs the CDASolver not to even consider a solution
-   * among the ones to be reported (see kMaxDSol) if its objective function
+   * among the ones to be reported (see intMaxDSol) if its objective function
    * value is "too" bad. If the original problem is a minimization one, its
    * dual is a maximization one. Hence, the objective function value of a dual
    * solution provides a lower bound "lb" on the optimal dual value (which
@@ -269,7 +269,7 @@ class CDASolver : public Solver {
    * with the same notation as in dblRAccDSol and the same provisions about
    * the case of a maximization problem. The default is Inf< OFValue >. */
 
-  dblFAccDSol ,    ///< maximum absolute error in any dual solution
+  dblFAccDSol ,    ///< maximum constraint violation in any dual solution
                    /**< The algorithmic parameter for setting the maximum
                     * relative allowed violation of *dual* constraints,
    * assuming of course something like that exists in the specific dual that

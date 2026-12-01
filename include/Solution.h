@@ -187,11 +187,17 @@ class Solution
  static Solution * new_Solution( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  const auto it = Solution::f_factory().find( classname_ );
-  if( it == Solution::f_factory().end() )
+  SolutionFactory f;
+  {
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+   const auto it = Solution::f_factory().find( classname_ );
+   if( it != Solution::f_factory().end() )
+    f = it->second;
+   }
+  if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Solution factory" ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
 /*--------------------------------------------------------------------------*/

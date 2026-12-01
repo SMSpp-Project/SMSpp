@@ -113,7 +113,7 @@ class Block;                // forward definition of Block
  * - a Solver can (attempt at) solve the model, i.e., obtain at least one 
  *   feasible solution (to within the required tolerance for each Block,
  *   see Block::is_feasible()) that is also provably optimal to within the
- *   required accuracy, see SetPar() below; upon termination it will provide
+ *   required accuracy, see set_par() below; upon termination it will provide
  *   a full account about how the solution attempt went [see sol_type below];
  *
  * - a Solver may be able to provide multiple solutions to the problem for
@@ -163,7 +163,7 @@ class Solver : public ThinComputeInterface
   *
   * - kOK has to be taken to specifically mean that the Solver obtained at
   *   least one feasible solution (to within the required tolerance for each
-  *   Block, see Block::set_BlockConfiguration()) that is also provably
+  *   Block, see Block::is_feasible()) that is also provably
   *   optimal to within the required accuracy; in other words, it stands for
   *   "optimal solution found". Note that this usually means that Solver has
   *   some "certificate of optimality", which may be of extreme interest for
@@ -197,7 +197,7 @@ class Solver : public ThinComputeInterface
   * chosen (large or small enough) value, see set_unbounded_threshold(). This
   * is by no means a "failure" to find an optimal solution, but rather one of
   * the "good ways" in which compute() can end. Also, note that this usually
-  * means that Solver has some "certificate of infeasibility", which may be of
+  * means that Solver has some "certificate of unboundedness", which may be of
   * extreme interest for the user. However, the actual form of the certificate
   * (a ray of the polyhedron, a directed cycle of negative weight, ...) is
   * highly dependent on the nature of the problem solved, and therefore it is
@@ -221,7 +221,7 @@ class Solver : public ThinComputeInterface
   * tolerance for each Block) and/or to reach the required accuracy, not
   * because it is not in principle capable of doing so (see kLowPrecision) or
   * for some kind of error (see kError), but because the maximum running time
-  * it is allowed to operate [see SetPar() and the corresponding dblMaxTime
+  * it is allowed to operate [see set_par() and the corresponding dblMaxTime
   * value] is elapsed. Note that calling compute() again resets the time
   * counter, allowing the Solver to proceed further in the solution process.
   * An *exact* Solver should always eventually return one among kOK,
@@ -236,7 +236,7 @@ class Solver : public ThinComputeInterface
   * Block) and/or to reach the required accuracy, not because it is not in
   * principle capable of doing so (see kLowPrecision) or for some kind of
   * error (see kError), but because the maximum "number of iterations" it is
-  * allowed to execute [see SetPar() and the corresponding intMaxIter value]
+  * allowed to execute [see set_par() and the corresponding intMaxIter value]
   * has been expended already. The concept of "what exactly an iteration is"
   * is clearly solver-dependent, and the user of the Solver need supposedly be
   * aware of which concrete :Solver it is actually using to be able to
@@ -1175,9 +1175,9 @@ class Solver : public ThinComputeInterface
   * base ThinComputeInterface class.
   *
   * As a partial exception to this rule, if a Solver has been asked to
-  * provide "all" its stored solutions [see kMaxSol, kRAccSol, kAAccSol and
-  * kFAccSol above and new_var_solution() below], be them feasible or not, a
-  * new call to compute() after a return value of kOK is interpreted as
+  * provide "all" its stored solutions [see intMaxSol, dblRAccSol, dblAAccSol
+  * and dblFAccSol above and new_var_solution() below], be them feasible or
+  * not, a new call to compute() after a return value of kOK is interpreted as
   * "please do provide more solutions". The return value of compute() should
   * be the same (unless, for instance, a kError occurs), but the list of
   * available solutions might be replenished.
@@ -1646,7 +1646,7 @@ class Solver : public ThinComputeInterface
   * don't have the concept of real objective function.
   *
   * Note that a Solver returning kUnbounded usually means that it has produced
-  * some "certificate of infeasibility", which may be of extreme interest for
+  * some "certificate of unboundedness", which may be of extreme interest for
   * the user. However, the actual form of the certificate (a ray of the
   * polyhedron, a directed cycle of negative weight, ...) is highly dependent
   * on the nature of the problem solved, and therefore it is not possible to
@@ -1996,8 +1996,8 @@ class Solver : public ThinComputeInterface
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
   static const std::array< int , 5 > dflt_int_par = {
    Inf< int >() ,  // intMaxIter
-   0 ,             // intEverykIt
    0 ,             // intMaxThread
+   0 ,             // intEverykIt
    1 ,             // intMaxSol
    0               // intLogVerb
    };

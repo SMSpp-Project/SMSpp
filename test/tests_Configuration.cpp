@@ -9,8 +9,9 @@
  * cloned, and each of these has to give back what was put in; the text
  * format is also taken through the ways it has to redirect to a file ("*"
  * followed by a filename, with the executable-wide prefix and the "[idx]"
- * position in a netCDF file) and through the cascade override "*file +" of
- * a ComputeConfig, with and without the slot of its extra Configuration. The
+ * position in a netCDF file) and through the differential override "*file +"
+ * of a ComputeConfig, with and without the slot of its extra Configuration,
+ * and of a meta-configuration, whose entries replace or add classes. The
  * Configuration of a Block are got from a Block and applied to another, in
  * both modes, and cleared; the BlockSolverConfig register their Solver, and
  * the cleared ones remove all and only these. The "meta" Configuration that
@@ -924,7 +925,7 @@ static void test_ComputeConfig_set_par_entry_of_new_name( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// the base of the cascade overrides
+/// the base of the differential overrides
 
 static const char * base_ComputeConfig =
  "ComputeConfig 1\n"
@@ -1008,7 +1009,7 @@ static void test_ComputeConfig_override( void )
 	 ( cc->int_pars[ 1 ].second == 20 ) );
  delete c;
 
- std::cout << "ComputeConfig cascade override: OK" << std::endl;
+ std::cout << "ComputeConfig differential override: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1051,7 +1052,7 @@ static void test_ComputeConfig_override_in_a_container( void )
  assert( ! p->f_value.second );
  delete c;
 
- std::cout << "ComputeConfig cascade override in a container: OK"
+ std::cout << "ComputeConfig differential override in a container: OK"
 	   << std::endl;
  }
 
@@ -2534,6 +2535,45 @@ static void test_override_in_a_map( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* The differential override "*file.txt +" of a meta-configuration itself:
+ * each entry of the body replaces the one of the same key, whose
+ * Configuration goes, or is added, and the others are kept [see
+ * SimpleConfiguration::merge_overrides()]. */
+
+static void test_map_override( void )
+{
+ write_tmp_file( "map.txt" ,
+		 "SimpleConfiguration<std::map<std::string,Configuration*>>"
+		 " 3\n"
+		 "A SimpleConfiguration<int> 1\n"
+		 "B SimpleConfiguration<int> 2\n"
+		 "C SimpleConfiguration<int> 3\n" );
+
+ auto m = text_as< SC_map >( "*" + file( "map.txt" ) + " + 2 "
+			     "B SimpleConfiguration<int> 20 "
+			     "D SimpleConfiguration<int> 4" );
+ assert( m && ( m->f_value.size() == 4 ) );
+ assert( value_of< int >( m->f_value.at( "A" ) ) == 1 );
+ assert( value_of< int >( m->f_value.at( "B" ) ) == 20 );
+ assert( value_of< int >( m->f_value.at( "C" ) ) == 3 );
+ assert( value_of< int >( m->f_value.at( "D" ) ) == 4 );
+ delete m;
+
+ // an entry given as nothing is kept as nothing
+ m = text_as< SC_map >( "*" + file( "map.txt" ) + " + 1 A *" );
+ assert( m && ( m->f_value.size() == 3 ) && ( ! m->f_value.at( "A" ) ) );
+ assert( value_of< int >( m->f_value.at( "C" ) ) == 3 );
+ delete m;
+
+ // an empty body changes nothing
+ m = text_as< SC_map >( "*" + file( "map.txt" ) + " + 0" );
+ assert( m && ( m->f_value.size() == 3 ) );
+ delete m;
+
+ std::cout << "override of a meta-configuration: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* BlockConfig: the ten slots compared field by field after the netCDF round
  * trip, the copy, the move and print(), which writes what load() reads. */
 
@@ -2983,6 +3023,7 @@ int main( void )
  test_ComputeConfig_copy();
  test_ComputeConfig_apply();
  test_override_in_a_map();
+ test_map_override();
  test_BlockConfig_fields();
  test_BlockConfig_apply_nothing();
  test_handlers();

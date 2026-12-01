@@ -413,7 +413,7 @@ class C05Function : public Function {
   intGPMaxSz,  ///< maximum size of the "global pool"
                /**< The algorithmic parameter for setting the size of the 
                 * "global pool", that is, the maximum number of
-   * linearizations that should be stored in the local pool. The default is 0,
+   * linearizations that should be stored in the global pool. The default is 0,
    * which corresponds to the fact that the Function cannot store any
    * linearization (for it is, say, smooth and therefore there is no need to).
    */

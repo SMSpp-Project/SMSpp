@@ -85,6 +85,60 @@ static constexpr int k_cfg_no_objective = 0x10; // bit 4
 static constexpr double k_global_rescale_ratio = 100.0;
 
 /*--------------------------------------------------------------------------*/
+// the positions of some Variable among the active ones of a LinearFunction,
+// as LinearFunction::is_active() gives them: with few of them each is looked
+// up by is_active(), with many the active Variable are walked once, each
+// being searched among those sought, sorted, in O( log ) time
+
+namespace
+{
+
+class ActivePos
+{
+ public:
+ template< class Ptr >
+ ActivePos( const LinearFunction * lf , const std::vector< Ptr > & keys )
+     : f_lf( lf ) , f_walk( keys.size() > k_few ) {
+  if( ! f_walk )
+   return;
+  f_keys.assign( keys.begin() , keys.end() );
+  std::sort( f_keys.begin() , f_keys.end() );
+  f_keys.erase( std::unique( f_keys.begin() , f_keys.end() ) , f_keys.end() );
+  f_pos.assign( f_keys.size() , Inf< Block::Index >() );
+  const auto n = lf->get_num_active_var();
+  for( Block::Index i = 0 ; i < n ; ++i ) {
+   const auto k = find( lf->get_active_var( i ) );
+   if( ( k < f_keys.size() ) && ( f_pos[ k ] == Inf< Block::Index >() ) )
+    f_pos[ k ] = i;  // the first position, as is_active() gives it
+   }
+  }
+
+ Block::Index operator()( const Variable * var ) const {
+  if( ! f_walk )
+   return( f_lf->is_active( var ) );
+  const auto k = find( var );
+  return( k < f_keys.size() ? f_pos[ k ] : Inf< Block::Index >() );
+  }
+
+ private:
+ static constexpr std::size_t k_few = 8;
+
+ std::size_t find( const Variable * var ) const {
+  const auto it = std::lower_bound( f_keys.begin() , f_keys.end() , var );
+  return( ( it != f_keys.end() ) && ( *it == var )
+	     ? std::size_t( it - f_keys.begin() )
+	     : f_keys.size() );
+  }
+
+ const LinearFunction * f_lf;
+ bool f_walk;
+ std::vector< const Variable * > f_keys;
+ std::vector< Block::Index > f_pos;
+ };
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
 /*----------------- METHODS of PolyhedralFunctionBlock ---------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -148,6 +202,7 @@ void PolyhedralFunctionBlock::generate_abstract_variables(
     }
    f_1st_dyn_var = 1;
    add_dynamic_variable( f_theta , "PolyF_theta" , true );
+   f_row_ptr_dirty = true;
    }
  // else (natural): nothing to do here
 
@@ -191,6 +246,7 @@ void PolyhedralFunctionBlock::generate_abstract_constraints(
 
   // add the linear constraints
   f_const.resize( PF().get_A().size() );
+  f_row_ptr_dirty = true;
   auto cit = f_const.begin();
   for( Index i = 0 ; i < PF().get_A().size() ; )
    ConstructLPConstraint( i++ , *(cit++) );
@@ -198,6 +254,7 @@ void PolyhedralFunctionBlock::generate_abstract_constraints(
   // note: the linear constraints are added "in front"
   f_1st_dyn_cnst = 1;
   add_dynamic_constraint( f_const , "" , true );
+  f_row_ptr_dirty = true;
   }
  else
   if( is_dual() ) {
@@ -495,9 +552,8 @@ PolyhedralFunctionBlock::get_row_multiplier( Index i ) const
    throw( std::logic_error(
            "PolyhedralFunctionBlock::get_row_multiplier: requires generated "
            "abstract constraints" ) );
-  auto cit = f_const.cbegin();
-  std::advance( cit , i );
-  return( - ScaledRowFactor( i ) * cit->get_dual() );
+  index_rows();
+  return( - ScaledRowFactor( i ) * v_const_ptr[ i ]->get_dual() );
   }
 
  if( is_dual() ) {
@@ -505,9 +561,8 @@ PolyhedralFunctionBlock::get_row_multiplier( Index i ) const
    throw( std::logic_error(
              "PolyhedralFunctionBlock::get_row_multiplier: requires generated "
              "abstract variables" ) );
-  auto vit = f_theta.cbegin();
-  std::advance( vit , i );
-  return( ScaledRowFactor( i ) * vit->get_value() );
+  index_rows();
+  return( ScaledRowFactor( i ) * v_theta_ptr[ i ]->get_value() );
   }
 
  throw( std::logic_error(
@@ -515,6 +570,27 @@ PolyhedralFunctionBlock::get_row_multiplier( Index i ) const
             "linearized representation" ) );
 
  }  // end( PolyhedralFunctionBlock::get_row_multiplier )
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunctionBlock::index_rows( void ) const
+{
+ if( ( ! f_row_ptr_dirty ) && ( v_const_ptr.size() == f_const.size() ) &&
+     ( v_theta_ptr.size() == f_theta.size() ) )
+  return;
+
+ v_const_ptr.clear();
+ v_const_ptr.reserve( f_const.size() );
+ for( const auto & c : f_const )
+  v_const_ptr.push_back( & c );
+
+ v_theta_ptr.clear();
+ v_theta_ptr.reserve( f_theta.size() );
+ for( const auto & t : f_theta )
+  v_theta_ptr.push_back( & t );
+
+ f_row_ptr_dirty = false;
+ }
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- Methods for R3 Blocks --------------------------*/
@@ -931,6 +1007,7 @@ void PolyhedralFunctionBlock::guts_of_destructor( void )
    // along with it; no explicit clear is needed (ColVariable has no
    // clear()), but f_theta gets emptied to release the storage now
    f_theta.clear();
+   f_row_ptr_dirty = true;
 
    // ensure that the LinearFunction inside the Objective is deleted
    if( obj )
@@ -1056,6 +1133,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
 
   if( tmod->PFtype() == PolyhedralFunctionMod::DeleteRows ) {
    remove_dynamic_constraints( f_const , tmod->range() , par );
+   f_row_ptr_dirty = true;
    RescaleGlobalIfNeeded( chnl );
    }
   else {
@@ -1123,6 +1201,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   if( tmod->PFtype() == PolyhedralFunctionMod::DeleteRows ) {
    remove_dynamic_constraints( f_const , Subset( tmod->rows() ) , true ,
 			       par );
+   f_row_ptr_dirty = true;
    RescaleGlobalIfNeeded( chnl );
    }
   else
@@ -1176,6 +1255,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF( c_p_Mod mod ,
   for( Index i = nr - tmod->addedrows() ; i < nr ; )
    ConstructLPConstraint( i++ , *(cit++) );
   add_dynamic_constraints( f_const , newc , make_par( eNoBlck , chnl ) );
+  f_row_ptr_dirty = true;
   return( false );
   }
 
@@ -1361,8 +1441,8 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
 
  // BlockModRmvRngd< FRowConstraint > - - - - - - - - - - - - - - - - - - - -
  // removing a range of dynamic Constraint = rows of PolyhedralFunction
- if( auto tmod = dynamic_cast< const BlockModRmvRngd< FRowConstraint > *
-                               >( mod ) ) {
+ if( auto tmod = memo_cast< const BlockModRmvRngd< FRowConstraint > * >(
+                                                                  mod ) ) {
   if( & tmod->whc() != & f_const )   // if it's not about f_const
    return( false );                  // none of my business
 
@@ -1891,6 +1971,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
   auto par = make_par( eNoBlck , gchnl );
 
   add_dynamic_variables( f_theta , newt , par );
+  f_row_ptr_dirty = true;
 
   // 2) append (theta_new , b_new) to the FRealObjective LinearFunction
   {
@@ -1979,8 +2060,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     Subset to_rm;
     to_rm.reserve( rem_ptrs.size() );
+    const ActivePos nrm_pos( nrm_lf , rem_ptrs );
     for( auto p : rem_ptrs ) {
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      if( k < nrm_lf->get_num_active_var() )
       to_rm.push_back( k );
      }
@@ -1997,8 +2079,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset to_rm;
      to_rm.reserve( rem_ptrs.size() );
+     const ActivePos cf_pos( cf , rem_ptrs );
      for( auto p : rem_ptrs ) {
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() )
        to_rm.push_back( k );
       }
@@ -2011,6 +2094,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    // 4) finally remove the theta variables themselves from the dynamic
    //    list (this delivers a BlockModRmv<ColVariable> to the Solver)
    remove_dynamic_variables( f_theta , Range( strt , stop ) , par );
+   f_row_ptr_dirty = true;
 
    gowner->close_channel( gchnl );
    par = make_par( eNoBlck , chnl );
@@ -2035,6 +2119,13 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
 
    const auto & A = PF().get_A();
 
+   // the theta of the rows [strt, stop)
+   std::vector< ColVariable * > mod_ptrs;
+   mod_ptrs.reserve( stop - strt );
+   for( auto thit = std::next( f_theta.begin() , strt ) ;
+	mod_ptrs.size() < stop - strt ; ++thit )
+    mod_ptrs.push_back( &*thit );
+
    // 1) obj_lf: update b for rows [strt, stop) at positions [strt+1, stop+1)
    {
     LinearFunction::Vec_FunctionValue nb( stop - strt );
@@ -2050,10 +2141,11 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     LinearFunction::v_coeff_pair to_add;
     Subset to_rm;
+    const ActivePos nrm_pos( nrm_lf , mod_ptrs );
     auto thit = std::next( f_theta.begin() , strt );
     for( Index i = strt ; i < stop ; ++i , ++thit ) {
      ColVariable * p = & *thit;
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      const bool in_nrm = ( k < nrm_lf->get_num_active_var() );
      const bool should_in = ! PF().is_row_vertical( i );
      if( in_nrm && ! should_in )
@@ -2076,10 +2168,12 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset nms;
      LinearFunction::Vec_FunctionValue ncoef;
+     // the Variable added in the loop are not looked up again
+     const ActivePos cf_pos( cf , mod_ptrs );
      auto thit = std::next( f_theta.begin() , strt );
      for( Index i = strt ; i < stop ; ++i , ++thit ) {
       ColVariable * p = & *thit;
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() ) {
        nms.push_back( k );
        ncoef.push_back( ScaledRowFactor( i ) * A[ i ][ j ] );
@@ -2148,8 +2242,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     Subset to_rm;
     to_rm.reserve( sub_ptrs.size() );
+    const ActivePos nrm_pos( nrm_lf , sub_ptrs );
     for( auto p : sub_ptrs ) {
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      if( k < nrm_lf->get_num_active_var() )
       to_rm.push_back( k );
      }
@@ -2165,8 +2260,9 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset to_rm;
      to_rm.reserve( sub_ptrs.size() );
+     const ActivePos cf_pos( cf , sub_ptrs );
      for( auto p : sub_ptrs ) {
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() )
        to_rm.push_back( k );
       }
@@ -2178,6 +2274,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
 
    // 4) finally remove from f_theta
    remove_dynamic_variables( f_theta , Subset( rows ) , true , par );
+   f_row_ptr_dirty = true;
    RescaleGlobalIfNeeded( chnl );
 
    return( false );
@@ -2203,9 +2300,10 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    {
     LinearFunction::v_coeff_pair to_add;
     Subset to_rm;
+    const ActivePos nrm_pos( nrm_lf , sub_ptrs );
     for( Index i = 0 ; i < rows.size() ; ++i ) {
      ColVariable * p = sub_ptrs[ i ];
-     const Index k = nrm_lf->is_active( p );
+     const Index k = nrm_pos( p );
      const bool in_nrm = ( k < nrm_lf->get_num_active_var() );
      const bool should_in = ! PF().is_row_vertical( rows[ i ] );
      if( in_nrm && ! should_in )
@@ -2228,9 +2326,11 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset nms;
      LinearFunction::Vec_FunctionValue ncoef;
+     // the Variable added in the loop are not looked up again
+     const ActivePos cf_pos( cf , sub_ptrs );
      for( Index i = 0 ; i < rows.size() ; ++i ) {
       ColVariable * p = sub_ptrs[ i ];
-      const Index k = cf->is_active( p );
+      const Index k = cf_pos( p );
       if( k < cf->get_num_active_var() ) {
        nms.push_back( k );
        ncoef.push_back( ScaledRowFactor( rows[ i ] ) *
@@ -2682,6 +2782,7 @@ void PolyhedralFunctionBlock::RebuildLinearizedPrimal( void )
                   std::make_pair( & f_v , - f_global_scale ) } ) , eNoMod );
 
  f_const.resize( PF().get_A().size() );
+ f_row_ptr_dirty = true;
  auto cit = f_const.begin();
  for( Index i = 0 ; i < PF().get_A().size() ; ++i , ++cit ) {
   cit->set_Block( this );
@@ -2801,6 +2902,7 @@ void PolyhedralFunctionBlock::RebuildLinearizedDual( void )
   }
 
  f_theta.swap( new_theta );
+ f_row_ptr_dirty = true;
 
  AbstractBlock::add_Modification( std::make_shared< NBModification >( this ) );
 

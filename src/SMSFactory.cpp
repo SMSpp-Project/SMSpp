@@ -159,11 +159,16 @@ bool SMSpp_di_unipi_it::SMSpp_load_plugin( const std::string & classname )
  if( ( it == p.table.end() ) || p.loaded.count( it->second ) )
   return( false );
 
- // its symbols are global and resolved at once, as if it were linked
+ // its symbols are global and resolved at once, as if it were linked, and
+ // the libraries it links are looked for also in its directory first, as a
+ // DLL is not otherwise, by its absolute path (the modes that a system does
+ // not have are 0 there)
  try {
-  p.loaded.emplace( it->second , boost::dll::shared_library( it->second ,
+  p.loaded.emplace( it->second , boost::dll::shared_library(
+			  fs::absolute( it->second ) ,
 			  boost::dll::load_mode::rtld_global |
-			  boost::dll::load_mode::rtld_now ) );
+			  boost::dll::load_mode::rtld_now |
+			  boost::dll::load_mode::load_with_altered_search_path ) );
   }
  catch( const std::exception & e ) {
   throw( std::runtime_error( "SMSpp_load_plugin: " + classname +
