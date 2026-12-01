@@ -40,6 +40,8 @@
 #include "ColVariable.h"
 
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- NAMESPACE ----------------------------------*/
@@ -67,7 +69,9 @@ namespace SMSpp_di_unipi_it
  *   are "inherent" in the ColVariable or :OneVarConstraint;
  *
  * - a separable Objective, i.e., a FRealObjective with either a
- *   LinearFunction or a DQuadFunction inside.
+ *   LinearFunction or a DQuadFunction inside, not a QuadFunction, which
+ *   std::invalid_argument refuses since its off-diagonal terms are not
+ *   separable.
  *
  * This only rarely is a significant problem in itself (although it may
  * indeed appear in the context of relaxation methods where everything else
@@ -167,7 +171,7 @@ public:
   *
   * - LinearFunction
   *
-  * - DQuadFunction
+  * - DQuadFunction (not a QuadFunction, which is not separable)
   *
   * Note that since all the other Objective are disregarded, each Variable in
   * the Block that is not active un \p newf does not contribute to the
@@ -416,6 +420,12 @@ public:
  void resetf( void ) { reset(); f_feas = false; }
 
 /*--------------------------------------------------------------------------*/
+ // the position of var among the active Variable of the Function f of an
+ // Objective, as f->is_active( var ) gives it, in O( log n ) time
+
+ Block::Index obj_pos( Function * f , const Variable * var );
+
+/*--------------------------------------------------------------------------*/
  // returns true if var belongs to f_Block
 
  bool is_mine( ColVariable & var ) {
@@ -535,6 +545,12 @@ public:
 
  /// the weight in f_Block of the Objective obj, 1 if it is not in f_desc_w
  double objective_weight( const Objective * obj ) const;
+ std::unordered_map<
+   const Function * ,
+   std::vector< std::pair< const Variable * , Block::Index > > >
+   f_obj_pos;
+ ///< the position of each active Variable of the
+ ///< Function of an Objective [see obj_pos()]
 
 /*--------------------------------------------------------------------------*/
 

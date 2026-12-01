@@ -3392,15 +3392,25 @@ void LagBFunction::map_active( c_Vec_p_Var & vars , Subset & map ,
  if( map.size() < vars.size() )
   map.resize( vars.size() );
 
- if( ordered )
+ if( ordered ) {
+  // each of vars has to be found among the active ones, which may be more
+  std::vector< bool > found( vars.size() , false );
+  Index nfound = 0;
   for( Index i = 0 ; i < LagPairs.size() ; ++i ) {
    auto itvi = std::lower_bound( vars.begin() , vars.end() ,
                                  LagPairs[ i ].first );
-   if( itvi != vars.end() )
-    map[ std::distance( vars.begin() , itvi ) ] = i;
-   else
-    throw( std::invalid_argument( "map_active: some Variable not active" ) );
+   if( ( itvi != vars.end() ) && ( *itvi == LagPairs[ i ].first ) ) {
+    const auto k = std::distance( vars.begin() , itvi );
+    map[ k ] = i;
+    if( ! found[ k ] ) {
+     found[ k ] = true;
+     ++nfound;
+     }
+    }
    }
+  if( nfound < vars.size() )
+   throw( std::invalid_argument( "map_active: some Variable not active" ) );
+  }
  else {
   auto it = map.begin();
   for( auto var : vars ) {
@@ -4085,15 +4095,17 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    // the only remaining FunctionMod is the C05FunctionMod with type() ==
    // NothingChanged corresponding to the change of the constant term from
    // c_0 to c'_0; hence the whole Lagrangian function is shifted by the
-   // same amount, i.e., issue a LagBFunctionMod with type() ==
-   // NothingChanged, what() == 1 and the very same shift() == c'_0 - c_0;
-   // the constants of the global pool are shifted with it
-   eager_pool_shift( obj_w( h ) * tmod->shift() );
+   // same amount times the weight of obj in it, i.e., issue a
+   // LagBFunctionMod with type() == NothingChanged, what() == 1 and
+   // shift() == obj_w( h ) * ( c'_0 - c_0 ); the constants of the global
+   // pool are shifted with it
+   const auto sh = obj_w( h ) * tmod->shift();
+   eager_pool_shift( sh );
 
    if( f_Observer )
     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
                                     this , C05FunctionMod::NothingChanged ,
-                                    Subset() , 1 , tmod->shift() , true ) ,
+                                    Subset() , 1 , sh , true ) ,
 				  chnl );
    return( 0 );  // all done
 
@@ -4111,20 +4123,21 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( ( ! std::isnan( tmod->shift() ) ) &&
        ( tmod->shift() < INF ) && ( tmod->shift() > -INF ) ) {
     // a finite shift() == a predictable change == the whole Objective has
-    // changed by shift(): like in the case of obj, issue a LagBFunctionMod
-    // with type() == NothingChanged, what() == 1 and the very same shift(),
-    // and shift the constants of the global pool by it times the weight of
-    // the Objective in the LagBFunction
+    // changed by shift(), and the LagBFunction by it times the weight of the
+    // Objective in the LagBFunction: like in the case of obj, issue a
+    // LagBFunctionMod with type() == NothingChanged, what() == 1 and that
+    // shift(), and shift the constants of the global pool by it
     double w = inner_weight();
     auto b = memo_cast< Objective * >( f->get_Observer() )->get_Block();
     for( ; b && ( b != v_Block.front() ) ; b = b->get_f_Block() )
      w *= b->get_objective_weight();
-    eager_pool_shift( w * tmod->shift() );
+    const auto sh = w * tmod->shift();
+    eager_pool_shift( sh );
 
     if( f_Observer )
      f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
                                      this , C05FunctionMod::NothingChanged ,
-                                     Subset() , 1 , tmod->shift() , true ) ,
+                                     Subset() , 1 , sh , true ) ,
 				   chnl );
     }
    else {  // an unpredictable change in an Objective
@@ -4394,30 +4407,50 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // reported as unknown (128), the pool being checked anyway; the Objective
  // changed by a physical one is seen through the abstract Objective, which
  // the inner Block keeps in step and whose Modification are dealt with
- // above. Any other cannot take away the feasibility of the pool, and
- // nothing has to be done.
+ // above. One that may only grow the region cannot take away the
+ // feasibility of the pool, but it changes the value of the function all
+ // the same (which does not increase if the inner Block is a minimization
+ // one), and so a LagBFunctionMod with shift() == NaN is issued right away,
+ // as it is for one that removes linearizations, lest the Solver of the
+ // LagBFunction keep the value it had found; any other has nothing to do.
 
- if( mod->may_shrink_region() || mod->may_grow_region() )
+ const bool shrink = mod->may_shrink_region();
+ const bool grow = mod->may_grow_region();
+ if( shrink || grow )
   f_Lc = -1;
 
- if( ! mod->may_shrink_region() )
-  return( mod->is_abstract() && mod->changes_objective() ? char( 128 ) : 0 );
-
- const auto abst = Modification::eModAbst;
- if( mod->is_physical() || ( ( mod->changes() & abst ) == abst ) )
-  return( 64 );
+ const char other =
+   mod->is_abstract() && mod->changes_objective() ? char( 128 ) : 0;
+ if( ! ( shrink || grow ) )
+  return( other );
 
  char what = 0;
- if( mod->changes_structure() )
-  what |= 32;
+ const auto abst = Modification::eModAbst;
+ if( mod->is_physical() || ( ( mod->changes() & abst ) == abst ) )
+  what = 64;
  else {
-  if( mod->changes_variables() )
-   what |= 8;
-  if( mod->changes_constraints() )
-   what |= mod->changes_only_sides() ? 2 : 4;
+  if( mod->changes_structure() )
+   what |= 32;
+  else {
+   if( mod->changes_variables() )
+    what |= 8;
+   if( mod->changes_constraints() )
+    what |= mod->changes_only_sides() ? 2 : 4;
+   }
+  if( ! what )
+   what = 64;
   }
 
- return( what ? what : char( 64 ) );
+ if( shrink )
+  return( what );
+
+ if( f_Observer && f_Observer->issue_mod( eModBlck ) )
+  f_Observer->add_Modification(
+    std::make_shared< LagBFunctionMod >( this ,
+					 C05FunctionMod::NothingChanged ,
+					 Subset() , what , NaN , true ) ,
+    chnl );
+ return( other );
 
  }  // end( LagBFunction::guts_of_guts_of_add_Modification )
 

@@ -145,7 +145,7 @@ class Change {
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyChange< int > one could
-  * pass "MyChange< int >" or "MyChange< int >" (even " M y C h a n g e < int >
+  * pass "MyChange<int>" or "MyChange< int >" (even " M y C h a n g e < int >
   * would work).
   *
   * @param classname The name of the :Change class that must be constructed */
@@ -153,11 +153,17 @@ class Change {
  static Change * new_Change( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
         std::string( classname ) ) );
-  const auto it = Change::f_factory().find( classname_ );
-  if( it == Change::f_factory().end() )
-   throw( std::invalid_argument( classname + 
+  ChangeFactory f;
+  {
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+   const auto it = Change::f_factory().find( classname_ );
+   if( it != Change::f_factory().end() )
+    f = it->second;
+   }
+  if( ! f )
+   throw( std::invalid_argument( classname +
                                  " not present in Change factory" ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
  /*--------------------------------------------------------------------------*/
@@ -572,16 +578,25 @@ class GroupChange : public Change {
  /** Apply all the sub-Changes, in their order, to the given Block. With
   * \p doUndo true, the returned Change is the GroupChange of the undo
   * Changes of the sub-Changes in *reverse* order, so that applying it
-  * brings the Block back to the state prior to the call. */
+  * brings the Block back to the state prior to the call; a sub-Change that
+  * returns no undo Change (nullptr) contributes nothing to it. If a
+  * sub-Change throws, the partial undo Change is deleted and the exception
+  * is propagated, the sub-Changes before it remaining applied. */
 
  Change * apply( Block * block , bool doUndo = false ,
                  ModParam issueMod = eNoBlck ,
                  ModParam issueAMod = eNoBlck ) override {
   GroupChange * undo = doUndo ? new GroupChange() : nullptr;
-  for( auto chg : v_sub_Changes ) {
-   auto u = chg->apply( block , doUndo , issueMod , issueAMod );
-   if( doUndo )
-    undo->v_sub_Changes.push_front( u );
+  try {
+   for( auto chg : v_sub_Changes ) {
+    auto u = chg->apply( block , doUndo , issueMod , issueAMod );
+    if( undo && u )
+     undo->v_sub_Changes.push_front( u );
+    }
+   }
+  catch( ... ) {
+   delete undo;
+   throw;
    }
   return( undo );
   }

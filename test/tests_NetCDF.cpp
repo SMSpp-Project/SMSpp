@@ -51,6 +51,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <iostream>
 #include <limits>
@@ -1412,6 +1413,22 @@ static void test_in_memory( void )
  // the bytes are read where they are, and left as they were
  assert( image == image0 );
  delete read;
+
+ // the function given to deserialize() is called once, on the root alone,
+ // before it is deserialized, i.e., while it has no inner Block yet
+ {
+  std::vector< Block * > seen;
+  std::size_t nested = 1;
+  std::function< void( Block * ) > f = [ & ]( Block * b ) {
+   seen.push_back( b );
+   nested = b->get_nested_Blocks().size();
+   };
+  auto with_f = Block::deserialize( image , 0 , nullptr , & f );
+  assert( with_f && same_block( *with_f , *block ) );
+  assert( ( seen.size() == 1 ) && ( seen[ 0 ] == with_f ) );
+  assert( nested == 0 );
+  delete with_f;
+  }
 
  // writing the same Block again gives the same bytes
  NcMemFile::Image twice;

@@ -171,7 +171,7 @@ class Solution
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MySolution< int > one
-  * could pass "MySolution< int >" or "MySolution< int >", or even
+  * could pass "MySolution<int>" or "MySolution< int >", or even
   * " M y S o l u t i o n < int > ".
   *
   * Note that :Solution objects are generally constructed by their :Block,
@@ -187,11 +187,17 @@ class Solution
  static Solution * new_Solution( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  const auto it = Solution::f_factory().find( classname_ );
-  if( it == Solution::f_factory().end() )
+  SolutionFactory f;
+  {
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+   const auto it = Solution::f_factory().find( classname_ );
+   if( it != Solution::f_factory().end() )
+    f = it->second;
+   }
+  if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Solution factory" ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
 /*--------------------------------------------------------------------------*/
