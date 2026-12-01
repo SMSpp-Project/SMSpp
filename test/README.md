@@ -108,8 +108,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   one), and on the edge cases of those methods.
 - `BendersBFunction_unit_test` covers `BendersBFunction` and `BendersBlock`:
   the rows added, modified and deleted with the Modification they issue, the
-  sides written by `compute()` over a box inner Block solved by `BoxSolver`,
-  and the serialization with the matrix in dense and sparse form.
+  small entries of the matrix set to 0 by `dblAZeroAbs` and `dblAZeroRel`,
+  the sides written by `compute()` over a box inner Block solved by
+  `BoxSolver`, and the serialization with the matrix in dense and sparse
+  form.
 - `BranchingRule_unit_test` covers the components of `BranchingRule.h`
   against values computed by hand: the features of the candidates, the
   product score of strong branching (ties, empty children, both senses, its
@@ -118,8 +120,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
 - `Misc_unit_test` covers `GlobalInformation`, `SimpleDataMapping`, `Change`
   and `GroupChange`, `BoxSolver` (box LPs and QPs in both senses, empty
   boxes, unbounded directions, dual values), `UpdateSolver`, `R3BSolver`
-  (on a mirror solved by `BoxSolver`), and what the base `Solver` does by
-  itself: registration, the queue of Modification and the tables of the
+  (on a mirror solved by `BoxSolver`, and on the LP dual of an
+  `AbstractBlock`, read from `R3BSCfg-dual.txt`, whose primal solution comes
+  back with `intR3BDualSol`), and what the base `Solver` does by itself:
+  registration, the queue of Modification and the tables of the
   parameters.
 - `NetCDF_test` covers the round trips through the netCDF format of the rows,
   the bounds and the `FRealObjective` of an `AbstractBlock`, of the

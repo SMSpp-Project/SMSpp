@@ -1,0 +1,68 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - R3BSCfg-dual.txt  - - - - - - - - - - - - - - -
+#
+# The ComputeConfig of an R3BSolver that solves an AbstractBlock through its
+# LP dual [see AbstractBlock::get_R3_Block()], which the inner Solver, the
+# DualProbe of tests_Misc.cpp, solves; its dual solution is mapped back
+# together with the primal one, since the primal solution of the
+# AbstractBlock is in the dual values of the rows of the dual. It is read
+# by tests_Misc.cpp.
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+ComputeConfig # exact type of the ComputeConfig object
+
+1  # f_diff == 0 ==> all non-provided parameters are set to the default value
+   # f_diff == 1 ==> all non-provided parameters are not changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intR3BDualSol 1  # the dual solution of the inner Solver is mapped back too
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration: how the R3Block is made, its
+# BlockConfig and the BlockSolverConfig of its Solver
+SimpleConfiguration<std::vector<Configuration*>>
+
+3  # how the R3Block is made, its BlockConfig, its BlockSolverConfig
+
+# how it is made: the LP dual (AbstractBlock::kDualR3B)
+SimpleConfiguration<int> 1
+*                  # no BlockConfig: the dual is left as it is made
+# its BlockSolverConfig: the DualProbe, as it comes
+BlockSolverConfig  # exact type of the Configuration object
+1                  # the BlockSolverConfig is a "differential" one
+1                  # number of (the names of) Solver
+DualProbe
+1                  # number of ComputeConfig
+*
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - END R3BSCfg-dual.txt  - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

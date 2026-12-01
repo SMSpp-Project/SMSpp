@@ -29,6 +29,8 @@
 
 #include "DQuadFunction.h"
 
+#include "QuadFunction.h"
+
 #include "LinearFunction.h"
 
 #include "OneVarConstraint.h"
@@ -61,6 +63,18 @@ namespace {
  throw( std::invalid_argument( std::string( "BoxSolver: " ) +
 			       ( group.is_dynamic() ? "dynamic" : "static" ) +
 			       " variable not a ColVariable" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the DQuadFunction in \p f, if any; a QuadFunction is not separable
+
+DQuadFunction * separable_quad( Function * f )
+{
+ auto qf = memo_cast< DQuadFunction * >( f );
+ if( qf && dynamic_cast< QuadFunction * >( qf ) )
+  throw( std::invalid_argument( "BoxSolver: a QuadFunction is not separable"
+				) );
+ return( qf );
  }
 
 }  // end( unnamed namespace )
@@ -194,7 +208,7 @@ int BoxSolver::compute( bool changedvars )
     }
    }
   else
-   if( auto qf = memo_cast< DQuadFunction * >( f_altobj ) ) {
+   if( auto qf = separable_quad( f_altobj ) ) {
     f_max_val = f_min_val = qf->get_constant_term();
 
     if( f_sol & 2 ) {
@@ -331,7 +345,7 @@ void BoxSolver::get_var_solution( Configuration *solc )
     }
    }
   else
-   if( auto qf = memo_cast< DQuadFunction * >( f_altobj ) ) {
+   if( auto qf = separable_quad( f_altobj ) ) {
     for( auto el : qf->get_v_var() ) {
      if( ( std::get< 1 >( el ) == 0 ) && ( std::get< 2 >( el ) == 0 ) )
       continue;
@@ -412,7 +426,7 @@ void BoxSolver::get_dual_solution( Configuration *solc )
      }
     }
    else
-    if( auto qf = memo_cast< DQuadFunction * >( f_altobj ) ) {
+    if( auto qf = separable_quad( f_altobj ) ) {
      for( auto el : qf->get_v_var() ) {
       if( ( std::get< 1 >( el ) == 0 ) && ( std::get< 2 >( el ) == 0 ) )
        continue;
@@ -503,7 +517,7 @@ void BoxSolver::get_var_direction( Configuration * dirc )
     }
    }
   else
-   if( auto qf = memo_cast< DQuadFunction * >( f_altobj ) ) {
+   if( auto qf = separable_quad( f_altobj ) ) {
     for( auto el : qf->get_v_var() ) {
      if( ( std::get< 1 >( el ) == 0 ) && ( std::get< 2 >( el ) == 0 ) )
       continue;
@@ -785,7 +799,7 @@ void BoxSolver::get_var_data( ColVariable & var ,
     continue;
     }
 
-   if( auto qf = memo_cast< DQuadFunction * >( fro->get_function() ) ) {
+   if( auto qf = separable_quad( fro->get_function() ) ) {
     auto p = obj_pos( qf , &var );
     b += w * qf->get_linear_coefficient( p );
     a += w * qf->get_quadratic_coefficient( p );
@@ -939,7 +953,7 @@ void BoxSolver::get_var_data( ColVariable & var ,
     continue;
     }
 
-   if( auto qf = memo_cast< DQuadFunction * >( fro->get_function() ) ) {
+   if( auto qf = separable_quad( fro->get_function() ) ) {
     auto p = obj_pos( qf , &var );
     b += w * qf->get_linear_coefficient( p );
     a += w * qf->get_quadratic_coefficient( p );

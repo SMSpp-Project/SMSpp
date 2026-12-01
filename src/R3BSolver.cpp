@@ -23,6 +23,8 @@
 
 #include "R3BSolver.h"
 
+#include "CDASolver.h"
+
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -173,6 +175,9 @@ void R3BSolver::get_var_solution( Configuration * solc )
   return;
 
  f_inner->get_var_solution();  // the whole solution, in the R3 Block
+ if( f_dual_sol )
+  if( auto cda = dynamic_cast< CDASolver * >( f_inner ) )
+   cda->get_dual_solution();
  f_Block->map_back_solution( f_R3B , get_R3B_Configuration() , solc );
  }
 

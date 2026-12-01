@@ -69,7 +69,9 @@ namespace SMSpp_di_unipi_it
  *   are "inherent" in the ColVariable or :OneVarConstraint;
  *
  * - a separable Objective, i.e., a FRealObjective with either a
- *   LinearFunction or a DQuadFunction inside.
+ *   LinearFunction or a DQuadFunction inside, not a QuadFunction, which
+ *   std::invalid_argument refuses since its off-diagonal terms are not
+ *   separable.
  *
  * This only rarely is a significant problem in itself (although it may
  * indeed appear in the context of relaxation methods where everything else
@@ -169,7 +171,7 @@ public:
   *
   * - LinearFunction
   *
-  * - DQuadFunction
+  * - DQuadFunction (not a QuadFunction, which is not separable)
   *
   * Note that since all the other Objective are disregarded, each Variable in
   * the Block that is not active un \p newf does not contribute to the

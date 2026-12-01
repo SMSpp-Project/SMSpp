@@ -283,9 +283,12 @@ function(smspp_plugin target)
     if (NOT _type STREQUAL "SHARED_LIBRARY")
         return()
     endif ()
+    # the generator expression keeps a generator of several configurations
+    # (e.g., Visual Studio) from appending the one built to the directory,
+    # where the loader would not look for it
     set_target_properties(${target} PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY "${SMSpp_PLUGIN_DIR}"
-            RUNTIME_OUTPUT_DIRECTORY "${SMSpp_PLUGIN_DIR}")
+            LIBRARY_OUTPUT_DIRECTORY "${SMSpp_PLUGIN_DIR}$<0:>"
+            RUNTIME_OUTPUT_DIRECTORY "${SMSpp_PLUGIN_DIR}$<0:>")
     set(_table "$<TARGET_FILE_DIR:${target}>/")
     string(APPEND _table "$<TARGET_FILE_BASE_NAME:${target}>.smspp")
     _smspp_plugin_tables(${target} "${_table}")
