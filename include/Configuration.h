@@ -143,11 +143,17 @@ class Configuration
  static Configuration * new_Configuration( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 						std::string( classname ) ) );
-  const auto it = Configuration::f_factory().find( classname_ );
-  if( it == Configuration::f_factory().end() )
+  ConfigurationFactory f;
+  {
+   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+   const auto it = Configuration::f_factory().find( classname_ );
+   if( it != Configuration::f_factory().end() )
+    f = it->second;
+   }
+  if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Configuration factory" ) );
-  return( ( it->second )() );
+  return( f() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -361,11 +367,17 @@ class Configuration
   *   = The characters immediately following '*' a nonempty string, which
   *     means that '*' is not immediately followed by a whitespace (note that
   *     comments are *not* skipped here): then, the string is used as the
-  *     filenam of deserialize( string ), which opens it and reads the
-  *     :Configuration from there without advancing the pointer in \p input
-  *     (save for discarding '*' and the string). Check the comments of
-  *     deserialize( string ) for the details of the possible formats of the
-  *     string.
+  *     filename of deserialize( string ), which opens it and reads the
+  *     :Configuration from there. Check the comments of deserialize( string
+  *     ) for the details of the possible formats of the string. After the
+  *     string, whitespaces and comments are skipped, and if the next
+  *     character is '+' the :Configuration read from the file is the base
+  *     of a differential override: the body that follows the '+' is read by
+  *     its merge_overrides(), which changes on top of the base only what the
+  *     body says [see merge_overrides()]. A '+' after a file that gives
+  *     nullptr, or after one whose :Configuration does not support the
+  *     override, throws std::invalid_argument. Otherwise, \p input is left
+  *     at the first character after the comments that follow the string.
   *
   *   = The characters immediately following '*' form an empty string (which
   *     means that '*' is immediately followed by whitespaces, comments or
@@ -436,25 +448,23 @@ class Configuration
  virtual void clear( void ) {}
 
 /*--------------------------------------------------------------------------*/
- /// merge inline override values from the stream onto this Configuration
- /** Used by the `* file.txt + <body>` cascade-override syntax in
-  * Configuration::deserialize(std::istream &). The base Configuration was
-  * just loaded from the included file; this method reads the inline
-  * override body that follows the `+` marker and applies it on top.
-  *
-  * The default implementation throws — only Configurations that carry
-  * named parameters (e.g. ComputeConfig) sensibly support a partial
-  * override. Concrete subclasses that opt in must:
-  *   - consume from \p input *exactly* the same number of tokens that a
-  *     full inline body of that Configuration would consume;
-  *   - apply each entry as an insert-or-replace (not as a wholesale
-  *     reset), so that values already loaded from the base file are
-  *     preserved unless explicitly overridden. */
+ /// change this Configuration by the body of a differential override
+ /** Reads from \p input the body that follows the '+' of the form
+  * "*file.txt +" [see deserialize( std::istream & )], this Configuration
+  * being the one read out of the file, and changes it by that body, which
+  * only says what differs from the file. A :Configuration that supports the
+  * override reads a body of the same form as that of its load(), and takes
+  * each entry of it as one to replace or to add, all the others being kept;
+  * those of the core that do are ComputeConfig, whose entries are the
+  * parameters, and SimpleConfiguration< std::map< std::string ,
+  * Configuration * > >, the "meta"-configuration, whose entries are the
+  * classes. The base class does not support it, and throws
+  * std::invalid_argument. */
 
  virtual void merge_overrides( [[maybe_unused]] std::istream & input ) {
   throw( std::invalid_argument(
    "Configuration::merge_overrides: this Configuration type does not "
-   "support inline override (used by the `* file.txt + body' syntax)" ) );
+   "support the differential override *file.txt +" ) );
   }
 
 /** @} ---------------------------------------------------------------------*/
@@ -1049,6 +1059,20 @@ class SimpleConfiguration : public Configuration
 			  "SimpleConfiguration::load: stream read error" ) );
   }
 
+/*--------------------------------------------------------------------------*/
+ /// change this meta-configuration by the body of a differential override
+ /** As Configuration::merge_overrides(), which refuses the override, but
+  * for SimpleConfiguration< std::map< std::string , Configuration * > >:
+  * its body is that of load(), the number of entries and then each key with
+  * its Configuration, and each entry replaces the one of the same key (the
+  * Configuration of which is deleted) or is added, the others being kept;
+  * hence, a "meta"-configuration that differs from another in some classes
+  * is written as the other one followed by those classes alone. */
+
+ void merge_overrides( std::istream & input ) override {
+  Configuration::merge_overrides( input );
+  }
+
 /*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
 
  private:
@@ -1386,6 +1410,10 @@ void SimpleConfiguration< std::map< std::string , Configuration * >
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::load( std::istream & input );
+
+template<>
+void SimpleConfiguration< std::map< std::string , Configuration * >
+                          >::merge_overrides( std::istream & input );
 
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >

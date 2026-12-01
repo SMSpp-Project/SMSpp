@@ -164,7 +164,8 @@ add_executable(Misc_unit_test tests_Misc.cpp)
 target_link_libraries(Misc_unit_test PRIVATE SMS++::SMS++)
 smspp_install(Misc_unit_test)
 add_test(NAME Misc_unit_test
-         COMMAND Misc_unit_test)
+         COMMAND Misc_unit_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(NetCDF_test tests_NetCDF.cpp)
 target_link_libraries(NetCDF_test PRIVATE SMS++::SMS++)
