@@ -643,6 +643,9 @@ void BendersBFunction::set_mapping( MultiVector && A , RealVector && b ,
                                   "A must have the same size." ) );
  }
 
+ for( auto & a : A )
+  zero_small_entries( a );
+
  v_A = std::move( A );
  v_b = std::move( b );
  v_constraints = std::move( constraints );
@@ -704,6 +707,9 @@ void BendersBFunction::add_variables( VarVector && nx , MultiVector && nA ,
     v_A[ i ].insert( v_A[ i ].end() , nA[ i ].begin() , nA[ i ].end() );
  }
 
+ for( auto & a : v_A )  // the new entries, against the whole row
+  zero_small_entries( a , n );
+
  f_constraints_are_updated = false;
 
  if( ( ! f_Observer ) ||
@@ -740,8 +746,10 @@ void BendersBFunction::add_variable( ColVariable * const var ,
     " matrix." ) );
 
  if( ! Aj.empty() )
-  for( Index j = 0 ; j < v_A.size() ; ++j )
+  for( Index j = 0 ; j < v_A.size() ; ++j ) {
    v_A[ j ].push_back( Aj[ j ] );
+   zero_small_entries( v_A[ j ] , v_A[ j ].size() - 1 );
+   }
 
  v_x.push_back( var );
 
@@ -972,6 +980,7 @@ void BendersBFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
                                  " of the A matrix) has wrong size." ) );
 
   v_A[ range.first + i ] = std::move( nA[ i ] );
+  zero_small_entries( v_A[ range.first + i ] );
   v_b[ range.first + i ] = nb[ i ];
  }
 
@@ -1028,6 +1037,7 @@ void BendersBFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
                                  " of the A matrix) has wrong size." ) );
 
   v_A[ rows[ i ] ] = std::move( nA[ i ] );
+  zero_small_entries( v_A[ rows[ i ] ] );
   v_b[ rows[ i ] ] = nb[ i ];
  }
 
@@ -1072,6 +1082,7 @@ void BendersBFunction::modify_row( c_Index i , RealVector && Ai ,
 
  // actually change things
  v_A[ i ] = std::move( Ai );
+ zero_small_entries( v_A[ i ] );
  v_b[ i ] = bi;
 
  f_constraints_are_updated = false;
@@ -1299,6 +1310,9 @@ void BendersBFunction::add_rows( MultiVector && nA , c_RealVector & nb ,
    throw( std::invalid_argument( "BendersBFunction::add_rows: the pointer to "
                                  "the RowConstraint must be non-null." ) );
 
+ for( auto & a : nA )
+  zero_small_entries( a );
+
  v_A.insert( v_A.end() , std::make_move_iterator( nA.begin() ) ,
                          std::make_move_iterator( nA.end() ) );
 
@@ -1355,6 +1369,7 @@ void BendersBFunction::add_row( RealVector && Ai , FunctionValue bi ,
   throw( std::invalid_argument( "BendersBFunction::add_row: the pointer to "
                                 "the RowConstraint must be non-null." ) );
 
+ zero_small_entries( Ai );
  v_A.push_back( std::move( Ai ) );
  v_b.push_back( bi );
  v_sides.push_back( si );
@@ -3057,6 +3072,78 @@ ComputeConfig * BendersBFunction::get_ComputeConfig
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PRIVATE METHODS -------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+bool BendersBFunction::zero_small_entries( RealVector & row , Index first )
+ const {
+ if( ( AZeroAbs <= 0 ) && ( AZeroRel <= 0 ) )
+  return( false );  // only the zeros are small: nothing to do
+
+ auto t = AZeroAbs;
+ if( AZeroRel > 0 ) {
+  FunctionValue max = 0;
+  for( auto a : row )
+   max = std::max( max , std::abs( a ) );
+  t = std::max( t , AZeroRel * max );
+  }
+
+ bool changed = false;
+ for( auto it = row.begin() + std::min( Index( row.size() ) , first ) ;
+      it != row.end() ; ++it )
+  if( ( *it != 0 ) && ( std::abs( *it ) <= t ) ) {
+   *it = 0;
+   changed = true;
+   }
+
+ return( changed );
+
+}  // end( BendersBFunction::zero_small_entries )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::set_zero_threshold( idx_type par , double value )
+{
+ if( par == dblAZeroAbs ) {
+  if( ! ( value >= 0 ) )
+   throw( std::invalid_argument( "BendersBFunction::set_zero_threshold: "
+                                 "dblAZeroAbs must be non-negative" ) );
+  AZeroAbs = value;
+  }
+ else {
+  if( ! ( ( value >= 0 ) && ( value < 1 ) ) )
+   throw( std::invalid_argument( "BendersBFunction::set_zero_threshold: "
+                                 "dblAZeroRel must be in [ 0 , 1 )" ) );
+  AZeroRel = value;
+  }
+
+ Subset rows;
+ for( Index i = 0 ; i < v_A.size() ; ++i )
+  if( zero_small_entries( v_A[ i ] ) )
+   rows.push_back( i );
+
+ if( rows.empty() )
+  return;
+
+ // the rows of A have changed as if modify_rows() had been called on them
+
+ f_constraints_are_updated = false;
+ global_pool.reset_linearization_constants();
+
+ if( ( ! f_Observer ) ||
+     ( ! f_Observer->issue_mod( eModBlck , Function::eModFValues ) ) )
+  return;                  // noone is there: all done
+
+ f_Observer->add_Modification( std::make_shared< BendersBFunctionModSbst >(
+                                this ,
+                                C05FunctionMod::AllLinearizationChanged ,
+                                BendersBFunctionMod::ModifyRows ,
+                                std::move( rows ) , true ,
+                                Subset( {} ) , C05FunctionMod::NaNshift ,
+                                Observer::par2concern( eModBlck ) ) ,
+                               Observer::par2chnl( eModBlck ) );
+
+}  // end( BendersBFunction::set_zero_threshold )
+
 /*--------------------------------------------------------------------------*/
 
 void BendersBFunction::update_constraints() {

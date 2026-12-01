@@ -71,8 +71,11 @@ int main( int argc , char ** argv )
   return( 1 );
   }
 
+ // the libraries that a DLL links are looked for also in its directory, as
+ // SMSpp_load_plugin() does [see SMSFactory.cpp]
  const auto mode = boost::dll::load_mode::rtld_global |
-                   boost::dll::load_mode::rtld_now;
+                   boost::dll::load_mode::rtld_now |
+                   boost::dll::load_mode::load_with_altered_search_path;
  // never destroyed: the libraries stay loaded, as their classes are in the
  // factories until the end
  auto & libs = * new std::vector< boost::dll::shared_library >;

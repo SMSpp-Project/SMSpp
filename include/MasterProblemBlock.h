@@ -78,8 +78,8 @@
  * - **Level**: an additional level constraint v <= f_lev together with a
  *   non-negative multiplier omega in the dual;
  *
- * - **Doubly-Stabilized**: combines both, see [Astorino, Frangioni,
- *   Fuduli, Gorgone, MP 2017];
+ * - **Doubly-Stabilized**: combines both, see [de Oliveira, Solodov,
+ *   MP 2016];
  *
  * - **None**: no stabilization, i.e., the cutting-plane (Kelley) master;
  *
@@ -154,6 +154,7 @@
 #include "ColVariable.h"
 #include "ColVariableSolution.h"
 #include "RowConstraintSolution.h"
+#include "FRealObjective.h"
 #include "FRowConstraint.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
@@ -328,11 +329,12 @@ class MasterProblemBlock : public Block {
  /** The destructor releases the dynamic Variable/Constraint that
   * MasterProblemBlock owns via the abstract representation, and detaches any
   * registered Solver. The actual cleanup is delegated to clear(), save for
-  * the Block of the hard components [see v_stale_hard], which can only go
-  * here. */
+  * the Objective, which clear() leaves without a Function, and the Block of
+  * the hard components [see v_stale_hard], which can only go here. */
 
  ~MasterProblemBlock() override {
   clear();
+  delete get_objective();
   for( auto * hard : v_stale_hard )
    delete hard;
   v_stale_hard.clear();
@@ -342,7 +344,9 @@ class MasterProblemBlock : public Block {
  /// release the abstract representation and any per-component state
  /** clear() resets MasterProblemBlock to an "empty" state: all per-component
   * bookkeeping is forgotten, every size field goes back to 0 and the MP type
-  * information is reset. Non-owning easy-component inner-Block registrations
+  * information is reset, as are the data given per coordinate (the quadratic
+  * 0-th component [see set_zeroth_quadratic()] and the integer coordinates
+  * [see set_integer()]). Non-owning easy-component inner-Block registrations
   * are detached first and restored to the father they had [see configure()].
   * A subsequent SetDim() + CreateEmptyMP() rebuilds the MP. */
 
@@ -1466,11 +1470,18 @@ class MasterProblemBlock : public Block {
   * x_bar: the residual g . ( x_bar - x_ref ) is carried by the explicit lin-z
   * coefficient on Var_z ( O( NumVars ) per move, no per-cut dot product ), and
   * x_ref is re-aligned to x_bar ( paying the per-cut shift once ) only when
-  * || x_bar - x_ref ||_inf > tol. The master Problem is UNCHANGED for any tol
-  * ( exact identity ); tol only trades the per-move cost against the
-  * per-cut constant magnitude. tol == 0 is a strict no-op. The dual MP
-  * under #kTrustRegion has Var_z fixed to 0, hence no place for the
-  * residual: there tol is always 0. */
+  * || x_bar - x_ref ||_inf > tol. As Var_z also aggregates the slacks of
+  * the box and of the linear constraints and the easy components, these are
+  * written at x_ref as well, i.e., the master is the displacement one at
+  * x_ref with the linear term sgn ( x_bar - x_ref ) on z, sgn being -1 for a
+  * convex function and 1 for a concave one. The linear part b of the 0-th
+  * component, which enters z with the mass lambda, would have the term
+  * sgn b . ( x_bar - x_ref ) on lambda, which the master has no place for:
+  * while b is not 0, x_ref is re-aligned at every move of x_bar. The master
+  * Problem is UNCHANGED for any tol ( exact identity ); tol only trades the
+  * per-move cost against the per-cut constant magnitude. tol == 0 is a
+  * strict no-op. The dual MP under #kTrustRegion has Var_z fixed to 0, hence
+  * no place for the residual: there tol is always 0. */
 
  void set_xref_tol( double tol ) noexcept {
   f_xref_tol =
@@ -2716,6 +2727,25 @@ class MasterProblemBlock : public Block {
             ( f_x_ref.size() == f_x_bar.size() ) ) ? f_x_ref : f_x_bar );
   }
 
+ // the point the displacement form is written at: cut_ref() in the dual
+ // master, where the box, the linear constraints and the easy components
+ // follow the cuts, x_bar in the primal one
+ const std::vector< double > & dual_anchor() const {
+  return( IsPrimal ? f_x_bar : cut_ref() );
+  }
+
+ // the coefficient in the Objective of the h-th Variable of EasyObjVars in
+ // the displacement form, i.e., \f$ \sum_j a_j \bar{x}_j \f$ over the pairs
+ // ( j , a_j ) of EasyObjCoeffs[ h ], at dual_anchor() for \f$ \bar{x} \f$
+ double easy_obj_coeff( std::size_t h ) const {
+  const auto & xa = dual_anchor();
+  double coeff = 0.0;
+  for( const auto & [ j , a ] : EasyObjCoeffs[ h ] )
+   if( j < xa.size() )
+    coeff += xa[ j ] * a;
+  return( coeff );
+  }
+
  [[nodiscard]] double get_master_objective_value() const;
 
  std::vector< double > f_LB_raw;
@@ -2729,7 +2759,8 @@ class MasterProblemBlock : public Block {
 
  double f_lev;      ///< current value of the level f_lev (level / doubly only)
 
- bool f_fix_curv = false;  ///< fixed quadratic term [see set_fixed_curvature()]
+ bool f_fix_curv = false;  ///< fixed quadratic term
+                           ///< [see set_fixed_curvature()]
 
  /// whether Var_z holds z' = sqrt( t ) z [see set_fixed_curvature()]
  [[nodiscard]] bool z_scaled( void ) const {
@@ -2897,6 +2928,11 @@ class MasterProblemBlock : public Block {
                     ///< the sides of the i-th linear constraint in the
                     ///< frame of the Variable [see set_linear_constraints()]
 
+ FRealObjective * objective_for_rebuild( void );
+                    ///< the Objective of the master, made the first time:
+                    ///< a rebuild gives it a new Function, so that it is
+                    ///< never lost and whoever holds it holds it still
+
  void build_linear_constraints( ModParam issueMod );
                     ///< replace the rows of LinCns with the current
                     ///< linear constraints
@@ -2932,6 +2968,16 @@ class MasterProblemBlock : public Block {
  void refresh_easy_BBF_sides( ModParam issueMod );
                     ///< make the sides of the absorbed BendersBFunction
                     ///< rows follow the centre (displacement form only)
+
+ void align_reference( void );
+                    ///< re-align the lazy reference of the dual MP to x_bar
+                    ///< if there is a linear part [see set_xref_tol()]
+
+ bool has_linear_part( void ) const {
+  return( std::any_of( f_linear_part.begin() , f_linear_part.end() ,
+                       []( double bj ) { return( bj != 0.0 ); } ) );
+  }
+                    ///< true if the linear part b is not 0
 
  void primal_box( Index j , double & lhs , double & rhs ) const;
 

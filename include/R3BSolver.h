@@ -71,7 +71,10 @@ namespace SMSpp_di_unipi_it
  *
  * - get_var_solution() has the inner Solver write its solution in the R3
  *   Block, and the original Block map it back in its own Variable [see
- *   Block::map_back_solution()];
+ *   Block::map_back_solution()]; if so asked [see intR3BDualSol], the
+ *   inner Solver also writes its dual solution in the R3 Block before, as
+ *   the dual of an LP needs [see AbstractBlock::get_R3_Block()], whose
+ *   primal solution is the dual values of the rows of the dual;
  *
  * - get_lb() and get_ub() are those of the inner Solver, but only on the
  *   side where the R3 Block gives a valid bound for the original Block:
@@ -153,6 +156,17 @@ public:
   * (kReformulation, the default) for a Reformulation, 1 (kRelaxation) for
   * a Relaxation, 2 (kRestriction) for a Restriction. */
 
+  intR3BDualSol ,  ///< whether the dual solution is also mapped back
+                   /**< If 1, get_var_solution() has the inner Solver, if
+  * it is a CDASolver, write in the R3 Block its dual solution as well [see
+  * CDASolver::get_dual_solution()], before the original Block maps the
+  * solution back [see Block::map_back_solution()]; if 0 (the default), only
+  * its primal solution is written [see Solver::get_var_solution()]. The
+  * former is what the LP dual of an AbstractBlock needs [see
+  * AbstractBlock::get_R3_Block()], as the values of the ColVariable of the
+  * AbstractBlock are minus the dual values of the rows of its dual: with 0
+  * they are those that the rows have, typically 0. */
+
   intLastParR3BS  ///< first allowed parameter value for derived classes
                   /**< convenience value for easily allow derived classes
                    * to further extend the set of types of parameters */
@@ -175,8 +189,9 @@ public:
 
  /// empty constructor: the R3 Block is made when there is all it needs
 
- R3BSolver( void ) : Solver() , f_kind( kReformulation ) , f_R3Cfg( nullptr ) ,
-  f_R3B( nullptr ) , f_inner( nullptr ) , f_R3BSC( nullptr ) { }
+ R3BSolver( void ) : Solver() , f_kind( kReformulation ) , f_dual_sol( 0 ) ,
+  f_R3Cfg( nullptr ) , f_R3B( nullptr ) , f_inner( nullptr ) ,
+  f_R3BSC( nullptr ) { }
 
 /*--------------------------------------------------------------------------*/
  /// destructor: deletes the R3 Block, its Solver and the Configuration
@@ -212,7 +227,7 @@ public:
  using Solver::set_par;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// set the (only) integer parameter of R3BSolver, intR3BKind
+ /// set the integer parameters of R3BSolver, intR3BKind and intR3BDualSol
 
  void set_par( idx_type par , int value ) override {
   if( par == intR3BKind ) {
@@ -221,6 +236,14 @@ public:
 				  std::to_string( value ) +
 				  " is not 0, 1 or 2" ) );
    f_kind = value;
+   return;
+   }
+  if( par == intR3BDualSol ) {
+   if( ( value < 0 ) || ( value > 1 ) )
+    throw( std::invalid_argument( "R3BSolver::set_par: intR3BDualSol = " +
+				  std::to_string( value ) +
+				  " is not 0 or 1" ) );
+   f_dual_sol = value;
    return;
    }
   Solver::set_par( par , value );
@@ -296,8 +319,10 @@ public:
 /*--------------------------------------------------------------------------*/
  /// writes the solution of the R3 Block in the original Block
  /** The inner Solver writes the (whole) solution it has in the R3 Block,
-  * and then the original Block maps it back in its own Variable, \p solc
-  * telling which ones [see Block::map_back_solution()]. */
+  * the dual one as well if intR3BDualSol is 1 and the inner Solver is a
+  * CDASolver, and then the original Block maps it back in its own
+  * Variable, \p solc telling which ones [see Block::map_back_solution()].
+  */
 
  void get_var_solution( Configuration * solc = nullptr ) override;
 
@@ -346,30 +371,43 @@ public:
 /*--------------------------------------------------------------------------*/
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
-  return( par == intR3BKind ? int( kReformulation )
-	                    : Solver::get_dflt_int_par( par ) );
+  if( par == intR3BKind )
+   return( int( kReformulation ) );
+  if( par == intR3BDualSol )
+   return( 0 );
+  return( Solver::get_dflt_int_par( par ) );
   }
 
 /*--------------------------------------------------------------------------*/
 
  [[nodiscard]] int get_int_par( idx_type par ) const override {
-  return( par == intR3BKind ? f_kind : Solver::get_int_par( par ) );
+  if( par == intR3BKind )
+   return( f_kind );
+  if( par == intR3BDualSol )
+   return( f_dual_sol );
+  return( Solver::get_int_par( par ) );
   }
 
 /*--------------------------------------------------------------------------*/
 
  [[nodiscard]] idx_type int_par_str2idx( const std::string & name )
   const override {
-  return( name == "intR3BKind" ? idx_type( intR3BKind )
-	                       : Solver::int_par_str2idx( name ) );
+  if( name == "intR3BKind" )
+   return( idx_type( intR3BKind ) );
+  if( name == "intR3BDualSol" )
+   return( idx_type( intR3BDualSol ) );
+  return( Solver::int_par_str2idx( name ) );
   }
 
 /*--------------------------------------------------------------------------*/
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
-  static const std::string _parnm( "intR3BKind" );
-  return( idx == intR3BKind ? _parnm : Solver::int_par_idx2str( idx ) );
+  static const std::vector< std::string > _parnms = { "intR3BKind" ,
+						      "intR3BDualSol" };
+  if( ( idx >= intR3BKind ) && ( idx < intLastParR3BS ) )
+   return( _parnms[ idx - intR3BKind ] );
+  return( Solver::int_par_idx2str( idx ) );
   }
 
 /** @} ---------------------------------------------------------------------*/
@@ -419,6 +457,8 @@ public:
 /*--------------------------------------------------------------------------*/
 
  int f_kind;  ///< what the R3 Block is, see intR3BKind
+
+ int f_dual_sol;  ///< whether the dual solution is mapped, see intR3BDualSol
 
  /// the extra Configuration: r3bc, BlockConfig and BlockSolverConfig
  SimpleConfiguration< std::vector< Configuration * > > * f_R3Cfg;
