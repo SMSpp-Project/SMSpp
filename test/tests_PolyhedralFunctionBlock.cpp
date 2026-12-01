@@ -8,7 +8,9 @@
  * whether it is given before the abstract representation exists or after,
  * that a Solver reading the model by columns finds it in that row, and that
  * a change of the global scale keeps its coefficient in step while leaving
- * the constraint and its LinearFunction the objects they were.
+ * the constraint and its LinearFunction the objects they were. They also
+ * check that get_row_multiplier() reads the multiplier of the right row, in
+ * either linearized representation, after rows are added and deleted.
  *
  * The rows of the function are the columns of the dual representation, and
  * the deletion of rows is issued as a VariableGroupMod. The tests check that
@@ -37,6 +39,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <list>
 
 // last, so that the headers above are read as the library was compiled
@@ -406,6 +409,81 @@ static void test_columns_whole( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the value of the i-th element of a list, as an index walk gives it
+
+template< class T >
+static T & element( std::list< T > & list , std::size_t i )
+{
+ return( * std::next( list.begin() , i ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// gives row i the stored multiplier 10 ( i + 1 ) and checks them all
+
+static void check_multipliers( PolyhedralFunctionBlock * pfb , bool dual )
+{
+ const auto nr = pfb->get_PolyhedralFunction().get_A().size();
+ auto theta = pfb->get_dynamic_variable< ColVariable >( "PolyF_theta" );
+ auto cnst = pfb->get_dynamic_constraint< FRowConstraint >( 0 );
+ assert( dual ? ( theta && ( theta->size() == nr ) ) :
+                ( cnst && ( cnst->size() == nr ) ) );
+
+ for( std::size_t i = 0 ; i < nr ; ++i )
+  if( dual )
+   element( *theta , i ).set_value( 10.0 * ( i + 1 ) );
+  else
+   element( *cnst , i ).set_dual( 10.0 * ( i + 1 ) );
+
+ for( std::size_t i = 0 ; i < nr ; ++i ) {
+  const double f = pfb->get_v_scale() * pfb->get_row_scale( i );
+  const double m = pfb->get_row_multiplier( i );
+  assert( std::abs( m - ( dual ? 1 : -1 ) * f * 10.0 * ( i + 1 ) ) <
+	  1e-9 * std::abs( m ) );
+  }
+
+ bool thrown = false;
+ try {
+  (void) pfb->get_row_multiplier( nr );
+  }
+ catch( std::out_of_range & ) {
+  thrown = true;
+  }
+ assert( thrown );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static void test_row_multiplier( void )
+{
+ // the multipliers are read by index, also once they have been read and
+ // the rows change below them: one row added, two added at once, the first
+ // deleted, all deleted but one
+ for( const bool dual : { false , true } ) {
+  Father f;
+  SimpleConfiguration< int > cfg( dual ? dual_global : 1 );
+  f.pfb->generate_abstract_variables( & cfg );
+  f.pfb->generate_abstract_constraints();
+  f.pfb->generate_objective();
+  auto & pf = f.pfb->get_PolyhedralFunction();
+  check_multipliers( f.pfb , dual );
+
+  pf.add_row( { 2 , 2 } , 3 );
+  check_multipliers( f.pfb , dual );
+
+  pf.add_rows( { { 1 , 5 } , { 5 , 1 } } , { 4 , 5 } );
+  check_multipliers( f.pfb , dual );
+
+  pf.delete_row( 0 );
+  check_multipliers( f.pfb , dual );
+
+  pf.delete_rows( PolyhedralFunction::Range( 1 , pf.get_A().size() ) );
+  check_multipliers( f.pfb , dual );
+  }
+
+ std::cout << "row multiplier: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -416,6 +494,7 @@ int main( void )
  test_rescale();
  test_primal();
  test_columns_whole();
+ test_row_multiplier();
 
  std::cout << "All tests passed!!" << std::endl;
 

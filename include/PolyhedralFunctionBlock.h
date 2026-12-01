@@ -407,6 +407,7 @@ class PolyhedralFunctionBlock : public AbstractBlock
   f_row_measure.clear();
   f_lambda = nullptr;
   f_const.clear();
+  f_row_ptr_dirty = true;
 
   // call the (guts_of version of the) base class method
   AbstractBlock::guts_of_deserialize( group );
@@ -1366,6 +1367,9 @@ class PolyhedralFunctionBlock : public AbstractBlock
  void AppendRowScaling( Index first );
  void AppendRowMeasure( Index first );
 
+ // fill v_const_ptr and v_theta_ptr from f_const and f_theta if stale
+ void index_rows( void ) const;
+
  // remove per-row metadata corresponding to deleted rows
  void DeleteRowScaling( Range range );
  void DeleteRowScaling( const Subset & rows );
@@ -1476,6 +1480,15 @@ class PolyhedralFunctionBlock : public AbstractBlock
                          ///< the dynamic variables theta in the dual
                          /// representation, one per row of PF() (both
                          /// diagonal and vertical, in the same order)
+
+ mutable std::vector< const FRowConstraint * > v_const_ptr;
+                         ///< the elements of f_const, in order
+
+ mutable std::vector< const ColVariable * > v_theta_ptr;
+                         ///< the elements of f_theta, in order
+
+ mutable bool f_row_ptr_dirty = true;
+                         ///< whether v_const_ptr and v_theta_ptr are stale
 
  ColVariable f_gamma;    ///< the static ColVariable gamma in the dual
                          /// representation, playing the role of the dual

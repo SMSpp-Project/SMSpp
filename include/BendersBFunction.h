@@ -384,6 +384,48 @@ class BendersBFunction : public C05Function , public Block {
 
  };  // end( int_par_type_BendersBF )
 
+/*--------------------------------------------------------------------------*/
+ /// public enum for the double algorithmic parameters
+ /** Public enum describing the different algorithmic parameters of double
+  * type that BendersBFunction has in addition to those of C05Function. The
+  * value dblLastBendersBFPar is provided so that the list can be easily
+  * further extended by derived classes.
+  *
+  * The two parameters say when an entry of the matrix A of the mapping is
+  * small, and therefore taken as zero: an entry \f$ a_{ij} \f$ is set to 0
+  * when it enters A if
+  *
+  *  \f[ | a_{ij} | \leq \max \{\, \mathrm{dblAZeroAbs} \,,\,
+  *      \mathrm{dblAZeroRel} \max_k | a_{ik} | \,\} \f]
+  *
+  * i.e., if it is small in absolute terms or relative to the largest entry
+  * (in absolute value) of its row. An entry enters A when the matrix is set
+  * [see set_mapping()], when the row is added or modified [see add_rows()
+  * and modify_rows()], and when its column is added [see add_variables()],
+  * in which case the largest entry of the row is taken after the column has
+  * been added. Setting either parameter applies it to the current A as
+  * well; an entry that has been set to 0 stays so if the parameter is then
+  * decreased. With both at their default 0 only the entries that are 0
+  * already are, i.e., A is taken as it is given. */
+
+ enum dbl_par_type_BendersBF {
+
+  dblAZeroAbs = dblLastParC05F , ///< absolute threshold of the zero of A
+  /**< The absolute threshold \f$ T_a \geq 0 \f$ below which (or at which) an
+   * entry of A is taken as zero; the default is 0. */
+
+  dblAZeroRel ,  ///< relative threshold of the zero of A
+  /**< The fraction \f$ 0 \leq T_r < 1 \f$ of the largest entry (in absolute
+   * value) of a row of A below which (or at which) an entry of that row is
+   * taken as zero; the default is 0. */
+
+  dblLastBendersBFPar ///< first allowed new double parameter for derived
+                      /**< Convenience value for easily allow derived classes
+                       * to extend the set of double algorithmic
+                       * parameters. */
+
+ };  // end( dbl_par_type_BendersBF )
+
 /** @} ---------------------------------------------------------------------*/
 /*------------- CONSTRUCTING AND DESTRUCTING BendersBFunction --------------*/
 /*--------------------------------------------------------------------------*/
@@ -733,19 +775,30 @@ class BendersBFunction : public C05Function , public Block {
   * - dblLwCutOff ( Solver::dblLwCutOff )
   * - dblRAccLin  ( CDASolver::dblRAccDSol )
   * - dblAAccLin  ( CDASolver::dblAAccDSol )
+  * - dblAZeroAbs
+  * - dblAZeroRel
   *
-  * Setting any of these parameters (except the first one) causes the
-  * corresponding parameter of the CDASolver of the sub-Block to be
-  * overwritten by the given \c value. The setting of these parameters only
-  * take effect if this BendersBFunction has a sub-Block and this sub-Block
-  * has a CDASolver attached to it. Any other parameter is handled by the
-  * C05Function.
+  * Setting any of these parameters (except the first one and the last two)
+  * causes the corresponding parameter of the CDASolver of the sub-Block to
+  * be overwritten by the given \c value. The setting of these parameters
+  * only take effect if this BendersBFunction has a sub-Block and this
+  * sub-Block has a CDASolver attached to it, which the last two do not
+  * need. Setting dblAZeroAbs (which must be >= 0) or dblAZeroRel (which
+  * must be in [ 0 , 1 )) also sets to 0 the entries of the current A that
+  * the new value makes small [see dbl_par_type_BendersBF]; if any is, the
+  * BendersBFunctionMod of modify_rows() is issued for the rows that have
+  * changed. Any other parameter is handled by the C05Function.
   *
   * @param par The parameter to be set.
   *
   * @param value The value of the parameter. */
 
  void set_par( idx_type par , double value ) override {
+
+  if( ( par == dblAZeroAbs ) || ( par == dblAZeroRel ) ) {
+   set_zero_threshold( par , value );
+   return;
+   }
 
   auto solver = get_solver< CDASolver >();
   if( ! solver )
@@ -801,6 +854,12 @@ class BendersBFunction : public C05Function , public Block {
 
 /*--------------------------------------------------------------------------*/
 
+ [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
+  return( dblLastBendersBFPar );
+  }
+
+/*--------------------------------------------------------------------------*/
+
  /// get a specific integer (int) numerical parameter
  /** Get a specific integer (int) numerical parameter. BendersBFunction takes
   * care of the following parameters:
@@ -841,6 +900,8 @@ class BendersBFunction : public C05Function , public Block {
   * - dblLwCutOff
   * - dblRAccLin
   * - dblAAccLin
+  * - dblAZeroAbs
+  * - dblAZeroRel
   *
   * Any other parameter is handled by the C05Function.
   *
@@ -858,6 +919,8 @@ class BendersBFunction : public C05Function , public Block {
    case( dblLwCutOff ): return( get_solver_dbl_par( Solver::dblLwCutOff ) );
    case( dblRAccLin ): return( get_solver_dbl_par( CDASolver::dblRAccDSol ) );
    case( dblAAccLin ): return( get_solver_dbl_par( CDASolver::dblAAccDSol ) );
+   case( dblAZeroAbs ): return( AZeroAbs );
+   case( dblAZeroRel ): return( AZeroRel );
    }
 
   return( C05Function::get_dbl_par( par ) );
@@ -871,6 +934,14 @@ class BendersBFunction : public C05Function , public Block {
   if( par == intSolverIndex )
    return( 0 );
   return( C05Function::get_dflt_int_par( par ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+
+ [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override {
+  if( ( par == dblAZeroAbs ) || ( par == dblAZeroRel ) )
+   return( 0 );
+  return( C05Function::get_dflt_dbl_par( par ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -895,6 +966,30 @@ class BendersBFunction : public C05Function , public Block {
    return( pars[ idx - intLastParC05F ] );
 
   return( C05Function::int_par_idx2str( idx ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+
+ [[nodiscard]] idx_type dbl_par_str2idx( const std::string & name )
+  const override {
+  if( name == "dblAZeroAbs" )
+   return( dblAZeroAbs );
+  if( name == "dblAZeroRel" )
+   return( dblAZeroRel );
+  return( C05Function::dbl_par_str2idx( name ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+
+ [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
+  const override {
+  static const std::vector< std::string > pars =
+   { "dblAZeroAbs" , "dblAZeroRel" };
+
+  if( idx >= dblLastParC05F && idx < dblLastBendersBFPar )
+   return( pars[ idx - dblLastParC05F ] );
+
+  return( C05Function::dbl_par_idx2str( idx ) );
   }
 
 /** @} ---------------------------------------------------------------------*/
@@ -2340,6 +2435,10 @@ void print( std::ostream & output ) override {
 
  FunctionValue AAccMlt; ///< maximum absolute error in the multipliers
 
+ FunctionValue AZeroAbs = 0;  ///< absolute threshold of the zero of A
+
+ FunctionValue AZeroRel = 0;  ///< relative threshold of the zero of A
+
  bool f_ignore_modifications = false; ///< ignore any Modification
 
  FunctionValue f_global_LB = - Inf< FunctionValue >();
@@ -2800,6 +2899,21 @@ void print( std::ostream & output ) override {
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PRIVATE METHODS -------------------------------*/
+/*--------------------------------------------------------------------------*/
+ /// sets to 0 the small entries of a row of A, from the given one onwards
+ /** Sets to 0 each entry of \p row from position \p first onwards that is
+  * small according to dblAZeroAbs and dblAZeroRel, the largest entry of the
+  * row being taken over all of it [see dbl_par_type_BendersBF].
+  *
+  * @return true if any entry has been changed. */
+
+ bool zero_small_entries( RealVector & row , Index first = 0 ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// sets dblAZeroAbs or dblAZeroRel, and applies it to the current A
+
+ void set_zero_threshold( idx_type par , double value );
+
 /*--------------------------------------------------------------------------*/
  /// set a given integer (int) numerical parameter of the inner Block's Solver
  /** Set a given integer (int) numerical parameter of the Solver of the inner
