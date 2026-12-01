@@ -1783,9 +1783,8 @@ void LagBFunction::put_State( const State & state )
 void LagBFunction::put_State( State && state )
 {
  // if state is not a LagBFunctionState, exception will be thrown; the cast
- // is to an lvalue reference, since MSVC makes a dynamic_cast to an rvalue
- // reference of an lvalue cast a temporary copy of it, out of which the
- // Solution would be moved while state still deleted them
+ // is to an lvalue reference, so that the Solution are moved out of state
+ // itself and never out of a temporary copy of it
  auto & s = dynamic_cast< LagBFunctionState & >( state );
 
  // ensure g_pool is large enough

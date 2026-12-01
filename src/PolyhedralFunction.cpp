@@ -925,8 +925,7 @@ void PolyhedralFunction::put_State( const State & state )
 void PolyhedralFunction::put_State( State && state )
 {
  // if state is not a PolyhedralFunctionState, exception will be thrown; the
- // cast is to an lvalue reference, since MSVC makes a dynamic_cast to an
- // rvalue reference of an lvalue cast a temporary copy of it
+ // cast is to an lvalue reference, so that state itself is moved from
  auto & s = dynamic_cast< PolyhedralFunctionState & >( state );
 
  // find out which elements are removed from / added to the global pool

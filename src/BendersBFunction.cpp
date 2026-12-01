@@ -517,8 +517,7 @@ void BendersBFunction::put_State( const State & state ) {
 
 void BendersBFunction::put_State( State && state ) {
 
- // the cast is to an lvalue reference, since MSVC makes a dynamic_cast to
- // an rvalue reference of an lvalue cast a temporary copy of it
+ // the cast is to an lvalue reference, so that state itself is moved from
  auto & s = dynamic_cast< BendersBFunctionState & >( state );
 
  const bool global_pool_was_empty = global_pool.empty();
