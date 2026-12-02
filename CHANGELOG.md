@@ -134,6 +134,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   global pool is written in the inner `Block`, a `Modification`, a new dual
   solution or a new `compute()`
 
+- `BendersBFunction::compute()`, when the last linearization asked was a
+  diagonal one, fetches the dual solution and computes the diagonal
+  linearization, its constant comprised when it comes from the bound, so
+  that `get_linearization_coefficients()`, `get_linearization_constant()`
+  and `store_linearization()` only copy them: a `ParallelBundleSolver`
+  computing its components on many threads gets them in the thread that
+  has computed the component, rather than in the one that gathers the
+  linearizations of all of them
+
 - `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
   the theta of the row through a vector of pointers to them, rebuilt when
   the rows change, rather than walking the list up to the row, so that

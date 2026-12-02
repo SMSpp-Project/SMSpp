@@ -2453,6 +2453,19 @@ void print( std::ostream & output ) override {
   * for all the active Variable, valid if #f_lin_cached [see
   * diagonal_coefficients()]. */
 
+ bool f_lin_alpha_cached = false;
+ ///< #f_lin_alpha is the constant of the diagonal linearization in #v_lin_g
+
+ FunctionValue f_lin_alpha = 0;
+ ///< the constant of the diagonal linearization computed from the bound
+ /**< The constant of the diagonal linearization of the last compute(),
+  * computed from the bound [see compute_linearization_constant_from_bound()]
+  * at the values of the active Variable in #v_lin_x, valid if
+  * #f_lin_alpha_cached. */
+
+ std::vector< FunctionValue > v_lin_x;
+ ///< the values of the active Variable at which #f_lin_alpha is computed
+
  FunctionValue AAccMlt; ///< maximum absolute error in the multipliers
 
  FunctionValue AZeroAbs = 0;  ///< absolute threshold of the zero of A
@@ -3051,8 +3064,19 @@ void print( std::ostream & output ) override {
 
  void forget_dual_solution( void ) {
   f_dual_fetched = 0;
-  f_lin_cached = false;
+  f_lin_cached = f_lin_alpha_cached = false;
   }
+
+/*--------------------------------------------------------------------------*/
+ /// computes the diagonal linearization at the end of compute()
+ /** Fetches the dual solution that store_linearization() asks for and
+  * computes, out of it, the coefficients of the diagonal linearization and,
+  * if is_linearization_constant_computed_from_bound(), its constant, so that
+  * get_linearization_coefficients(), get_linearization_constant() and
+  * store_linearization(), possibly called by another thread, only copy
+  * them. Whatever goes wrong is left to these, which do it all again. */
+
+ void prefetch_diagonal_linearization( void );
 
 /*--------------------------------------------------------------------------*/
  /// makes #v_lin_g hold the coefficients of the diagonal linearization

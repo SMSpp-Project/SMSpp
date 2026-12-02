@@ -2058,9 +2058,36 @@ int BendersBFunction::compute( bool changedvars ) {
  if( ( f_solver_status == Solver::kUnbounded ) && f_phase_one && phase_one_cut() )
   f_solver_status = Solver::kInfeasible;
 
+ // the diagonal linearization, if the last one asked was, is asked next:
+ // it is computed here, in the thread that ran compute()
+ if( f_diagonal_linearization_required &&
+     ( ( ( f_solver_status >= Solver::kOK ) &&
+         ( f_solver_status < Solver::kError ) ) ||
+       ( f_solver_status == Solver::kLowPrecision ) ) )
+  prefetch_diagonal_linearization();
+
  return( f_solver_status );
 
  }  // end( BendersBFunction::compute )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::prefetch_diagonal_linearization( void )
+{
+ auto solver = get_solver< CDASolver >();
+ if( ( ! solver ) || ( ! solver->has_dual_solution() ) )
+  return;
+
+ try {
+  fetch_dual_solution( solver , true );  // as store_linearization() does
+  diagonal_coefficients();
+  if( is_linearization_constant_computed_from_bound() )
+   compute_linearization_constant_from_bound();
+  }
+ catch( ... ) {  // asked again, and thrown again, by whoever asks it
+  forget_dual_solution();
+  }
+ }  // end( BendersBFunction::prefetch_diagonal_linearization )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2136,7 +2163,9 @@ bool BendersBFunction::has_linearization( const bool diagonal ) {
  if( diagonal ) {
   f_diagonal_linearization_required = true;
   f_p1_cut = false;
-  return( solver->has_dual_solution() );
+  // a dual solution already fetched since the last compute() is there
+  return( ( f_constraints_are_updated && f_dual_fetched ) ||
+          solver->has_dual_solution() );
  }
  else {
   f_diagonal_linearization_required = false;
@@ -2814,13 +2843,21 @@ BendersBFunction::compute_linearization_constant_from_bound() {
 
  // the coefficients of the diagonal linearization, computed only once
  std::vector< FunctionValue > gv;
- const bool cached = diagonal_coefficients();
+ const bool cached = diagonal_coefficients() && f_lin_cached;
  const FunctionValue * g = v_lin_g.data();  // after it may have moved
  if( ! cached ) {
   gv.resize( v_x.size() );
   get_linearization_coefficients( gv.data() );
   g = gv.data();
   }
+ else
+  // and so is the constant, at the same point
+  if( f_lin_alpha_cached && ( v_lin_x.size() == v_x.size() ) &&
+      std::equal( v_x.begin() , v_x.end() , v_lin_x.begin() ,
+                  []( ColVariable * x , FunctionValue v ) {
+                   return( x->get_value() == v );
+                   } ) )
+   return( f_lin_alpha );
 
  auto solver = get_solver< CDASolver >();
 
@@ -2839,6 +2876,14 @@ BendersBFunction::compute_linearization_constant_from_bound() {
 
  for( Index i = 0 ; i < v_x.size() ; ++i )
   linearization_constant -= g[ i ] * v_x[ i ]->get_value();
+
+ if( cached ) {
+  v_lin_x.resize( v_x.size() );
+  for( Index i = 0 ; i < v_x.size() ; ++i )
+   v_lin_x[ i ] = v_x[ i ]->get_value();
+  f_lin_alpha = linearization_constant;
+  f_lin_alpha_cached = true;
+  }
 
  return( linearization_constant );
 }

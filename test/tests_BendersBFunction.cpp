@@ -792,7 +792,8 @@ class CountingBoxSolver : public BoxSolver
 /* The calls that BundleSolver::GetGi() makes after a compute() (the
  * coefficients, the constant computed from the bound, the storing in the
  * global pool) ask the Solver of the inner Block for the dual solution once
- * only, and give the same linearization as the one computed afresh; writing
+ * only, and give the same linearization as the one computed afresh; after
+ * the first diagonal linearization, compute() itself asks for it; writing
  * a Solution of the global pool in the inner Block, a Modification or a new
  * compute() make the dual solution be asked again. */
 
@@ -811,6 +812,7 @@ static void test_dual_solution_fetched_once( void )
   f.set_x( x );
   const int before = cs->f_calls;
   assert( f.bbf->compute() == Solver::kOK );
+  const int computed = cs->f_calls;
 
   // what BundleSolver::GetGi() asks
   assert( f.bbf->has_linearization( true ) );
@@ -822,6 +824,11 @@ static void test_dual_solution_fetched_once( void )
                             std::to_string( x[ 1 ] ) + " ): ";
   expect( cs->f_calls - before == 1 , where + "the dual solution asked " +
 	  std::to_string( cs->f_calls - before ) + " times, expected once" );
+  // once a diagonal linearization has been asked, compute() fetches the
+  // next one itself
+  if( name )
+   expect( computed - before == 1 , where + "the dual solution not asked "
+	   "by compute()" );
 
   const double m0 = x[ 0 ] + 2 * x[ 1 ] + 1;
   const double m1 = - x[ 1 ] + 0.5;
