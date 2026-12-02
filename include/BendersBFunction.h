@@ -2433,6 +2433,26 @@ void print( std::ostream & output ) override {
  bool f_diagonal_linearization_required = false;
  ///< indicates whether a diagonal linearization is required
 
+ char f_dual_fetched = 0;
+ ///< what the sub-Block holds of the dual solution of the last compute()
+ /**< 0 if it is not known to hold any of it, 1 if it holds the dual values
+  * that #f_get_dual_solution_partial_config asks for, 2 if it holds those
+  * that #f_get_dual_solution_config asks for [see fetch_dual_solution()].
+  * Anything that may write other dual values in the sub-Block, or change
+  * the meaning of these, sets it back to 0. */
+
+ bool f_lin_cached = false;
+ ///< #v_lin_g holds the coefficients of the last diagonal linearization
+
+ FunctionValue f_lin_weight = 0;
+ ///< the inner_weight() with which #v_lin_g has been computed
+
+ std::vector< FunctionValue > v_lin_g;
+ ///< the coefficients of the diagonal linearization of the last compute()
+ /**< The coefficients of the diagonal linearization of the last compute(),
+  * for all the active Variable, valid if #f_lin_cached [see
+  * diagonal_coefficients()]. */
+
  FunctionValue AAccMlt; ///< maximum absolute error in the multipliers
 
  FunctionValue AZeroAbs = 0;  ///< absolute threshold of the zero of A
@@ -3013,10 +3033,48 @@ void print( std::ostream & output ) override {
 /*--------------------------------------------------------------------------*/
  /// asks \p solver for the dual solution, checking that it covers
  /// v_constraints
- /** Throws std::logic_error if the Solver leaves the dual value of some of
+ /** Asks \p solver for the dual values of all the RowConstraint of the
+  * sub-Block (with #f_get_dual_solution_config) if \p full, and for those of
+  * the RowConstraint handled by this BendersBFunction (with
+  * #f_get_dual_solution_partial_config) otherwise, unless the sub-Block
+  * holds them already since the last compute() [see #f_dual_fetched].
+  * Throws std::logic_error if the Solver leaves the dual value of some of
   * the Constraint of the mapping unwritten. */
 
- void fetch_dual_solution( CDASolver * solver , Configuration * config );
+ void fetch_dual_solution( CDASolver * solver , bool full );
+
+/*--------------------------------------------------------------------------*/
+ /// forgets the dual solution in the sub-Block and the linearization
+ /** The sub-Block no longer holds the dual solution of the last compute(),
+  * and #v_lin_g no longer holds the coefficients of its diagonal
+  * linearization. */
+
+ void forget_dual_solution( void ) {
+  f_dual_fetched = 0;
+  f_lin_cached = false;
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// makes #v_lin_g hold the coefficients of the diagonal linearization
+ /** Makes #v_lin_g hold the coefficients of the diagonal linearization of
+  * the last compute(), for all the active Variable, out of the dual values
+  * of the RowConstraint handled by this BendersBFunction, which are fetched
+  * from the Solver if the sub-Block does not hold them already. Each one is
+  * computed as each of the get_linearization_coefficients() did, hence
+  * these just copy it.
+  *
+  * @return false if no diagonal linearization is required, in which case
+  *         #v_lin_g is left untouched. */
+
+ bool diagonal_coefficients( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the linearization coefficients out of the dual values in the sub-Block
+ /** Writes in \p g the coefficients of the linearization, for the active
+  * Variable with index in \p range, out of the dual values that the
+  * RowConstraint handled by this BendersBFunction currently hold. */
+
+ void coefficients_from_duals( FunctionValue * g , Range range );
 
 /*--------------------------------------------------------------------------*/
  /// write the Solution with the given name in the sub-Block

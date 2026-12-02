@@ -126,6 +126,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `BendersBFunction` asks the `Solver` of its inner `Block` for the dual
+  solution of the last `compute()` once, and computes the coefficients of
+  its diagonal linearization once, rather than in each of
+  `get_linearization_coefficients()`, `get_linearization_constant()` and
+  `store_linearization()`; they are asked again after a `Solution` of the
+  global pool is written in the inner `Block`, a `Modification`, a new dual
+  solution or a new `compute()`
+
 - `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
   the theta of the row through a vector of pointers to them, rebuilt when
   the rows change, rather than walking the list up to the row, so that
