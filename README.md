@@ -233,10 +233,6 @@ conduct, and the process for submitting merge requests to us.
 
 ### Current Lead Authors
 
-- **Rafael Durbano Lobato**  
-  Dipartimento di Informatica  
-  Università di Pisa
-
 - **Antonio Frangioni**  
   Dipartimento di Informatica  
   Università di Pisa
@@ -246,6 +242,10 @@ conduct, and the process for submitting merge requests to us.
   Università di Pisa
 
 ### Previous Lead Authors and Contributors
+
+- **Rafael Durbano Lobato**  
+  Dipartimento di Informatica  
+  Università di Pisa
 
 - **Kostas Tavlaridis-Gyparakis**  
   Dipartimento di Informatica  
