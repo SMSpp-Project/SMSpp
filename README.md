@@ -247,14 +247,11 @@ conduct, and the process for submitting merge requests to us.
   Dipartimento di Informatica  
   Università di Pisa
 
-- **Kostas Tavlaridis-Gyparakis**  
+- **Niccolò Iardella**  
   Dipartimento di Informatica  
   Università di Pisa
 
-- **Utz-Uwe Haus**  
-  Cray EMEA Research Lab
-
-- **Niccolò Iardella**  
+- **Kostas Tavlaridis-Gyparakis**  
   Dipartimento di Informatica  
   Università di Pisa
 
