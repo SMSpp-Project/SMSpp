@@ -158,8 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defined, within an `NcDeferredPuts`, and so do `write_stacked()` and
   `write_via_memory()` for each part: a `MultiStageStochasticBlock` of 21
   `TwoStageStochasticBlock` (some 5000 groups and 23000 variables) was
-  written in about 35 minutes, almost all of them spent ending the define
-  mode at every variable.
+  written in memory and read back in about 2200 seconds, almost all of them
+  spent ending the define mode at every variable, and now is in about 90.
 
 - `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
   the theta of the row through a vector of pointers to them, rebuilt when
