@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `NcDeferredPuts`, a scope in which the `serialize()` of `SMSnetCDF.h`
+  define their netCDF variable at once and write its data at the `flush()`
+  of the scope, all of it in a single data mode: in a netCDF-4 file every
+  passage from define mode to data mode writes the metadata of the whole
+  file and flushes all its variables, hence writing each variable as it is
+  defined costs quadratic time in the number of variables, which the
+  deferred writing makes linear; scopes nest, each one writing the data
+  deferred since it began [see `SMSnetCDF.h`].
+
 - `dblAZeroAbs` and `dblAZeroRel` of `BendersBFunction`, an
   absolute threshold and one relative to the largest entry (in absolute
   value) of the row, under which (or at which) an entry of the matrix A of
@@ -142,6 +151,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   computing its components on many threads gets them in the thread that
   has computed the component, rather than in the one that gathers the
   linearizations of all of them
+
+- `Block::serialize( netCDF::NcFile & , int )` and
+  `Solution::serialize( netCDF::NcFile & )`, hence also the ones to a file
+  and to the image of a file, write the data after all the variables are
+  defined, within an `NcDeferredPuts`, and so do `write_stacked()` and
+  `write_via_memory()` for each part: a `MultiStageStochasticBlock` of 21
+  `TwoStageStochasticBlock` (some 5000 groups and 23000 variables) was
+  written in about 35 minutes, almost all of them spent ending the define
+  mode at every variable.
 
 - `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
   the theta of the row through a vector of pointers to them, rebuilt when

@@ -727,7 +727,11 @@ class Solution
  virtual void serialize( netCDF::NcFile & f ) const
  {
   auto cg = f.addGroup( "Solution_" + std::to_string( f.getGroupCount() ) );
+  // the data is written after all the variables are defined, in linear
+  // rather than quadratic time [see NcDeferredPuts]
+  NcDeferredPuts deferred;
   serialize( cg );
+  deferred.flush();
   }
 
 /*--------------------------------------------------------------------------*/

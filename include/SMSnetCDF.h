@@ -44,6 +44,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
+#include <iterator>
 #include <numeric>
 #include <ostream>
 #include <span>
@@ -104,6 +105,112 @@ template< class T >
 inline constexpr bool is_netCDF_type_v =
  std::is_arithmetic_v< T > || std::is_enum_v< T > ||
  std::is_same_v< T , std::string >;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+/*- - - - - - - - - - DEFERRING THE WRITING OF THE DATA - - - - - - - - - -*/
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+/// a scope in which the serialize() below write their data at the end
+/** In a netCDF-4 file a variable is defined in define mode and its data is
+ * written in data mode, and the passage from the first to the second writes
+ * the metadata of the whole file and flushes all its variables; the
+ * serialize() below define a variable and write its data at once, so a Block
+ * of n variables written by them costs O( n^2 ). Within the life of an
+ * NcDeferredPuts object, they instead define the variable at once and keep
+ * a copy of the data, which is written by flush(), all of it in a single
+ * data mode: the cost is O( n ). The objects nest, each writing by its
+ * flush() the data deferred since it was constructed, which is how the data
+ * of a file written within that of another one (say, a part of
+ * write_stacked()) is written before the file is closed; what an object has
+ * not written when it is destroyed (say, by an exception) is dropped. The
+ * deferred data is per thread, as a netCDF file is written by one thread.
+ *
+ * Whatever is written directly by NcVar::putVar() is written at once, and
+ * since it ends the define mode it costs as before: only the data written
+ * by the serialize() below is deferred. */
+
+class NcDeferredPuts {
+ public:
+
+ NcDeferredPuts( void ) : f_first( queue().size() ) { ++depth(); }
+
+ NcDeferredPuts( const NcDeferredPuts & ) = delete;
+ NcDeferredPuts & operator=( const NcDeferredPuts & ) = delete;
+
+ ~NcDeferredPuts() {
+  queue().resize( std::min( queue().size() , f_first ) );
+  --depth();
+  }
+
+ /// write the data deferred since this object was constructed, in order
+ void flush( void ) {
+  auto & q = queue();
+  std::vector< std::function< void( void ) > > mine(
+   std::make_move_iterator( q.begin() + f_first ) ,
+   std::make_move_iterator( q.end() ) );
+  q.resize( f_first );
+  for( auto & put : mine )
+   put();
+  }
+
+ /// true if the data of serialize() is being deferred
+ static bool active( void ) { return( depth() > 0 ); }
+
+ /// write the data by calling put, now or at the next flush()
+ static void put( std::function< void( void ) > && put ) {
+  if( active() )
+   queue().push_back( std::move( put ) );
+  else
+   put();
+  }
+
+ private:
+
+ std::size_t f_first;  ///< where the data of this object starts in queue()
+
+ static int & depth( void ) {
+  thread_local int d = 0;
+  return( d );
+  }
+
+ static std::vector< std::function< void( void ) > > & queue( void ) {
+  thread_local std::vector< std::function< void( void ) > > q;
+  return( q );
+  }
+ };
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+/// write the data of a netCDF variable, now or within an NcDeferredPuts
+/** Writes into \p var the \p data of the hyperslab given by \p start and
+ * \p count, at once or at the flush() of the current NcDeferredPuts, of
+ * which a copy is kept [see NcDeferredPuts]. */
+
+template< class T >
+void put_var( const netCDF::NcVar & var ,
+              const std::vector< std::size_t > & start ,
+              const std::vector< std::size_t > & count , const T * data ) {
+ if( ! NcDeferredPuts::active() ) {
+  var.putVar( start , count , data );
+  return;
+  }
+ const auto n = std::accumulate( count.begin() , count.end() ,
+                                 std::size_t( 1 ) , std::multiplies<>() );
+ NcDeferredPuts::put( [ var , start , count ,
+                        copy = std::vector< T >( data , data + n ) ]() {
+  var.putVar( start , count , copy.data() );
+  } );
+ }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+/// write the value of a scalar netCDF variable, now or in an NcDeferredPuts
+
+template< class T >
+void put_var( const netCDF::NcVar & var , const T & data ) {
+ if( ! NcDeferredPuts::active() ) {
+  var.putVar( & data );
+  return;
+  }
+ NcDeferredPuts::put( [ var , data ]() { var.putVar( & data ); } );
+ }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 /*- - - - - - SERIALIZING AND DESERIALIZING BASIC TYPES - - - - - - - - - -*/
@@ -353,7 +460,9 @@ inline void serialize( netCDF::NcGroup & group ,
 
  auto ncVar = group.addVar( name , netCDF::NcString() , ncDim );
  for( std::size_t i = 0 ; i < data.size() ; ++i )
-  ncVar.putVar( { i } , data[ i ] );
+  NcDeferredPuts::put( [ ncVar , i , s = data[ i ] ]() {
+   ncVar.putVar( { i } , s );
+   } );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -377,7 +486,7 @@ template< class T >
 std::enable_if_t< is_netCDF_type_v< T > , void >
 serialize( netCDF::NcGroup & group , const std::string & name ,
            const netCDF::NcType & ncType , const T & data ) {
- ( group.addVar( name , ncType ) ).putVar( &data );
+ put_var( group.addVar( name , ncType ) , data );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -396,8 +505,10 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
 inline void
 serialize( netCDF::NcGroup & group , const std::string & name ,
            const netCDF::NcType & ncType , const std::string & data ) {
- const char * c_str = data.c_str();
- ( group.addVar( name , ncType ) ).putVar( &c_str );
+ NcDeferredPuts::put( [ var = group.addVar( name , ncType ) , data ]() {
+  const char * c_str = data.c_str();
+  var.putVar( & c_str );
+  } );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -820,8 +931,8 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
   return;
   }
 
- group.addVar( name , ncType , ncDim ).putVar( { 0 } , { data.size() } ,
-                                               data.data() );
+ put_var( group.addVar( name , ncType , ncDim ) , { 0 } , { data.size() } ,
+          data.data() );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1476,7 +1587,8 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
  // Save the elements of the given array into the netCDF variable "name"
  decltype( array.size() ) offset = 0;
  for( decltype( array.size() ) i = 0 ; i < array.size() ; ++i ) {
-  array_var.putVar( { offset } , { array[ i ].size() } , array[ i ].data() );
+  put_var( array_var , { offset } , { array[ i ].size() } ,
+           array[ i ].data() );
   offset += array[ i ].size();
   }
 
@@ -1504,7 +1616,7 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
   }
 
  // Save the start vector into the netCDF variable "start_name"
- start_var.putVar( start.data() );
+ put_var( start_var , { 0 } , { start.size() } , start.data() );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1646,7 +1758,7 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
 
  // set the data of the netCDF variable
  for( decltype( num_rows ) i = 0 ; i < num_rows ; ++i )
-  ncVar.putVar( { i , 0 } , { 1 , num_cols } , matrix[ i ].data() );
+  put_var( ncVar , { i , 0 } , { 1 , num_cols } , matrix[ i ].data() );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1945,7 +2057,7 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
     }
 
   std::vector< std::size_t > start( ncDim.size() , 0 );
-  group.addVar( name , ncType , ncDim ).putVar( start , sz , data.data() );
+  put_var( group.addVar( name , ncType , ncDim ) , start , sz , data.data() );
   }
  else
   if( ncDim.size() != sizes.size() )
@@ -1958,8 +2070,8 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
    " it must have the same size as the vector 'ncDim'" ) );
   else {
    std::vector< std::size_t > start( ncDim.size() , 0 );
-   group.addVar( name , ncType , ncDim ).putVar( start , sizes ,
-                                                 data.data() );
+   put_var( group.addVar( name , ncType , ncDim ) , start , sizes ,
+            data.data() );
    }
  }
 
@@ -2140,8 +2252,8 @@ serialize( netCDF::NcGroup & group , const std::string & name ,
  for( std::vector< std::size_t >::size_type i = 0 ; i < N ; ++i )
   dim_sizes[ i ] = multi_array.shape()[ i ];
 
- group.addVar( name , ncType , ncDim ).putVar( start , dim_sizes ,
-                                               multi_array.data() );
+ put_var( group.addVar( name , ncType , ncDim ) , start , dim_sizes ,
+          multi_array.data() );
  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
