@@ -226,6 +226,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BendersBFunction` gives the CDASolver of its sub-Block `dblAbsAcc`,
+  `dblUpCutOff` and `dblLwCutOff` divided by `inner_weight()`, the cutoffs
+  swapped with a negative weight, and `get_dbl_par()` gives them back
+  multiplied by it: they are in the units of the function, whose value is
+  the weight times that of the sub-Block, and with a weight other than 1 a
+  `BundleSolver` setting the targets of the components stopped the
+  subproblems at a wrong cutoff
+
 - `put_State( State && )` of `LagBFunction` moves the Solution of the
   `LagBFunctionState` out of the one it is given also when compiled by
   MSVC, which made of the `dynamic_cast` to an rvalue reference a copy of

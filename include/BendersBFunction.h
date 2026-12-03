@@ -780,14 +780,18 @@ class BendersBFunction : public C05Function , public Block {
   *
   * Setting any of these parameters (except the first one and the last two)
   * causes the corresponding parameter of the CDASolver of the sub-Block to
-  * be overwritten by the given \c value. The setting of these parameters
-  * only take effect if this BendersBFunction has a sub-Block and this
-  * sub-Block has a CDASolver attached to it, which the last two do not
-  * need. Setting dblAZeroAbs (which must be >= 0) or dblAZeroRel (which
-  * must be in [ 0 , 1 )) also sets to 0 the entries of the current A that
-  * the new value makes small [see dbl_par_type_BendersBF]; if any is, the
-  * BendersBFunctionMod of modify_rows() is issued for the rows that have
-  * changed. Any other parameter is handled by the C05Function.
+  * be overwritten by the given \c value; dblAbsAcc, dblUpCutOff and
+  * dblLwCutOff, which are in the units of this BendersBFunction, are first
+  * divided by inner_weight() (by its absolute value for dblAbsAcc), and with
+  * a negative weight dblUpCutOff sets the lower cutoff of the CDASolver and
+  * dblLwCutOff the upper one; with a zero weight they are ignored.
+  * The setting of these parameters only take effect if this BendersBFunction
+  * has a sub-Block and this sub-Block has a CDASolver attached to it, which
+  * the last two do not need. Setting dblAZeroAbs (which must be >= 0) or
+  * dblAZeroRel (which must be in [ 0 , 1 )) also sets to 0 the entries of the
+  * current A that the new value makes small [see dbl_par_type_BendersBF]; if
+  * any is, the BendersBFunctionMod of modify_rows() is issued for the rows
+  * that have changed. Any other parameter is handled by the C05Function.
   *
   * @param par The parameter to be set.
   *
@@ -818,16 +822,21 @@ class BendersBFunction : public C05Function , public Block {
     solver->set_par( Solver::dblRelAcc , value );
     break;
 
+   // the value of this BendersBFunction is inner_weight() times that of
+   // the sub-Block, hence the absolute accuracy and the cutoffs, which are
+   // in the units of the former, are divided by it for the Solver, and a
+   // negative weight makes the upper cutoff the lower one and vice versa
    case( dblAbsAcc ):
-    solver->set_par( Solver::dblAbsAcc , value );
+    if( const auto w = inner_weight() )
+     solver->set_par( Solver::dblAbsAcc , value / std::abs( w ) );
     break;
 
    case( dblUpCutOff ):
-    solver->set_par( Solver::dblUpCutOff , value );
-    break;
-
    case( dblLwCutOff ):
-    solver->set_par( Solver::dblLwCutOff , value );
+    if( const auto w = inner_weight() )
+     solver->set_par( ( ( par == dblUpCutOff ) == ( w > 0 ) ) ?
+                      Solver::dblUpCutOff : Solver::dblLwCutOff ,
+                      value / w );
     break;
 
    case( dblRAccLin ):
@@ -914,9 +923,19 @@ class BendersBFunction : public C05Function , public Block {
    case( dblAAccMlt ):  return( AAccMlt );
    case( dblMaxTime ):  return( get_solver_dbl_par( Solver::dblMaxTime ) );
    case( dblRelAcc ):   return( get_solver_dbl_par( Solver::dblRelAcc ) );
-   case( dblAbsAcc ):   return( get_solver_dbl_par( Solver::dblAbsAcc ) );
-   case( dblUpCutOff ): return( get_solver_dbl_par( Solver::dblUpCutOff ) );
-   case( dblLwCutOff ): return( get_solver_dbl_par( Solver::dblLwCutOff ) );
+   case( dblAbsAcc ):
+    return( std::abs( inner_weight() ) *
+            get_solver_dbl_par( Solver::dblAbsAcc ) );
+   case( dblUpCutOff ):
+   case( dblLwCutOff ): {
+    const auto w = inner_weight();
+    if( ! w )
+     return( get_solver_dbl_par( par == dblUpCutOff ? Solver::dblUpCutOff :
+                                                      Solver::dblLwCutOff ) );
+    return( w * get_solver_dbl_par( ( ( par == dblUpCutOff ) == ( w > 0 ) ) ?
+                                    Solver::dblUpCutOff :
+                                    Solver::dblLwCutOff ) );
+    }
    case( dblRAccLin ): return( get_solver_dbl_par( CDASolver::dblRAccDSol ) );
    case( dblAAccLin ): return( get_solver_dbl_par( CDASolver::dblAAccDSol ) );
    case( dblAZeroAbs ): return( AZeroAbs );
