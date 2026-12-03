@@ -818,8 +818,8 @@ void BendersBFunction::remove_variables( Range range , ModParam issueMod )
 
  if( ( range.first == 0 ) && ( range.second == Index( v_x.size() ) ) ) {
   // removing *all* Variables
-  // the Variable go to the Modification, if any, with no copy
-  Vec_p_Var vars = std::move( v_x );
+  // the Variable are kept for the Modification, if any
+  Vec_p_Var vars( v_x.begin() , v_x.end() );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
@@ -896,8 +896,8 @@ void BendersBFunction::remove_variables( Subset && nms , bool ordered ,
   if( v_x.empty() )       // there is no Variable to be removed
    return;                // cowardly (and silently) return
 
-  // the Variable go to the Modification, if any, with no copy
-  Vec_p_Var vars = std::move( v_x );
+  // the Variable are kept for the Modification, if any
+  Vec_p_Var vars( v_x.begin() , v_x.end() );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
