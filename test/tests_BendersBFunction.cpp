@@ -17,10 +17,11 @@
  * The tests go over the bookkeeping of the rows (added, modified and
  * deleted, one at a time, by range and by unordered subset) and the
  * Modification it issues, which need no Solver, with the small entries of A
- * set to 0 by dblAZeroAbs and dblAZeroRel; over the sides of the
- * RowConstraint, which are only written by compute(); and over the
- * serialization of a BendersBlock, with the matrix A in both the dense and
- * the sparse format.
+ * set to 0 by dblAZeroAbs and dblAZeroRel; over the dual solution of the
+ * Solver of the inner Block, which a linearization asks for once; over the
+ * sides of the RowConstraint, which are only written by compute(); and over
+ * the serialization of a BendersBlock, with the matrix A in both the dense
+ * and the sparse format.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -773,6 +774,105 @@ static void test_sides_and_value( InnerKind kind )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a BoxSolver that counts the calls to get_dual_solution()
+
+class CountingBoxSolver : public BoxSolver
+{
+ public:
+
+ void get_dual_solution( Configuration * solc = nullptr ) override {
+  ++f_calls;
+  BoxSolver::get_dual_solution( solc );
+  }
+
+ int f_calls = 0;
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The calls that BundleSolver::GetGi() makes after a compute() (the
+ * coefficients, the constant computed from the bound, the storing in the
+ * global pool) ask the Solver of the inner Block for the dual solution once
+ * only, and give the same linearization as the one computed afresh; after
+ * the first diagonal linearization, compute() itself asks for it; writing
+ * a Solution of the global pool in the inner Block, a Modification or a new
+ * compute() make the dual solution be asked again. */
+
+static void test_dual_solution_fetched_once( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } , 2 , eBoxQuad );
+ auto cs = new CountingBoxSolver();
+ cs->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( cs );
+ f.bbf->set_par( BBF::intGPMaxSz , 6 );
+
+ const std::vector< std::vector< double > > xs = { { 1 , 1 } , { 2 , -1 } };
+ Index name = 0;
+ for( const auto & x : xs ) {
+  f.set_x( x );
+  const int before = cs->f_calls;
+  assert( f.bbf->compute() == Solver::kOK );
+  const int computed = cs->f_calls;
+
+  // what BundleSolver::GetGi() asks
+  assert( f.bbf->has_linearization( true ) );
+  double g[ 2 ];
+  f.bbf->get_linearization_coefficients( g );
+  const double alpha = f.bbf->get_linearization_constant();
+  f.bbf->store_linearization( name );
+  const std::string where = "x = ( " + std::to_string( x[ 0 ] ) + " , " +
+                            std::to_string( x[ 1 ] ) + " ): ";
+  expect( cs->f_calls - before == 1 , where + "the dual solution asked " +
+	  std::to_string( cs->f_calls - before ) + " times, expected once" );
+  // once a diagonal linearization has been asked, compute() fetches the
+  // next one itself
+  if( name )
+   expect( computed - before == 1 , where + "the dual solution not asked "
+	   "by compute()" );
+
+  const double m0 = x[ 0 ] + 2 * x[ 1 ] + 1;
+  const double m1 = - x[ 1 ] + 0.5;
+  const double phi = m0 * m0 - 20 * m0 + m1 * m1 + 20 * m1;
+  const double d0 = 2 * m0 - 20 , d1 = 2 * m1 + 20;
+  expect( equal( g[ 0 ] , d0 ) && equal( g[ 1 ] , 2 * d0 - d1 ) &&
+	  equal( alpha + g[ 0 ] * x[ 0 ] + g[ 1 ] * x[ 1 ] , phi ) ,
+	  where + "wrong linearization ( " + std::to_string( g[ 0 ] ) +
+	  " , " + std::to_string( g[ 1 ] ) + " ) , " +
+	  std::to_string( alpha ) );
+
+  // another Solution of the global pool written in the inner Block: the
+  // linearization of compute() is still the same, and storing it again
+  // asks the Solver for its dual solution again
+  f.bbf->store_linearization( name + 1 );
+  double gp[ 2 ];
+  f.bbf->get_linearization_coefficients( gp , Range( 0 , 2 ) , name );
+  double g2[ 2 ];
+  f.bbf->get_linearization_coefficients( g2 );
+  expect( ( g2[ 0 ] == g[ 0 ] ) && ( g2[ 1 ] == g[ 1 ] ) &&
+	  ( f.bbf->get_linearization_constant() == alpha ) ,
+	  where + "the linearization changed after a Solution of the "
+	  "global pool was written in the inner Block" );
+  const int stored = cs->f_calls;
+  f.bbf->store_linearization( name + 2 );
+  expect( cs->f_calls - stored == 1 , where + "the dual solution not asked "
+	  "again after a Solution of the global pool was written" );
+
+  // a changed constant of the mapping: the dual solution is asked again
+  f.bbf->modify_constant( 1 , 0.7 );
+  const int modified = cs->f_calls;
+  double g3[ 2 ];
+  f.bbf->get_linearization_coefficients( g3 );
+  expect( ( cs->f_calls - modified == 1 ) && ( g3[ 0 ] == g[ 0 ] ) &&
+	  ( g3[ 1 ] == g[ 1 ] ) , where + "the dual solution not asked "
+	  "again, or a different linearization, after a Modification" );
+  f.bbf->modify_constant( 1 , 0.5 );
+  name += 3;
+  }
+
+ std::cout << "dual solution fetched once: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A BendersBlock is serialized and read back: the number of Variable, the
  * sense, A, b and the sides are the same, and the RowConstraint are found
  * in the inner Block that was read the first time compute() needs them
@@ -933,6 +1033,7 @@ int main( int argc , char ** argv )
  test_concerned();
  test_sides_and_value( eBoxLinear );
  test_sides_and_value( eBoxQuad );
+ test_dual_solution_fetched_once();
  test_BendersBlock_round_trip();
  test_sparse_round_trip();
 

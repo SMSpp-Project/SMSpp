@@ -1782,8 +1782,10 @@ void LagBFunction::put_State( const State & state )
 
 void LagBFunction::put_State( State && state )
 {
- // if state is not a LagBFunctionState &&, exception will be thrown
- auto && s = dynamic_cast< LagBFunctionState && >( state );
+ // if state is not a LagBFunctionState, exception will be thrown; the cast
+ // is to an lvalue reference, so that the Solution are moved out of state
+ // itself and never out of a temporary copy of it
+ auto & s = dynamic_cast< LagBFunctionState & >( state );
 
  // ensure g_pool is large enough
  if( s.f_max_glob > g_pool.size() )
