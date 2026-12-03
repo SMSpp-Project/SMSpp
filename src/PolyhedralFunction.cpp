@@ -1339,11 +1339,8 @@ void PolyhedralFunction::remove_variables( Range range , ModParam issueMod )
 
  if( ( range.first == 0 ) && ( range.second == v_x.size() ) ) {
   // removing *all* variable
-  Vec_p_Var vars( v_x.size() );
-
-  for( Index i = 0 ; i < v_x.size() ; ++i )
-   vars[ i ] = v_x[ i ];
-
+  // the Variable go to the Modification, if any, with no copy
+  Vec_p_Var vars = std::move( v_x );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
@@ -1431,11 +1428,8 @@ void PolyhedralFunction::remove_variables( Subset && nms , bool ordered ,
  if( nms.empty() ||
      ( ( nms.back() < v_x.size() ) && ( nms.size() == v_x.size() ) ) ) {
   // removing *all* variable
-  Vec_p_Var vars( v_x.size() );
-
-  for( Index i = 0 ; i < v_x.size() ; ++i )
-   vars[ i ] = v_x[ i ];
-
+  // the Variable go to the Modification, if any, with no copy
+  Vec_p_Var vars = std::move( v_x );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
