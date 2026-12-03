@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `reduced_cost()`, which reconstructs the reduced cost of a `ColVariable`
+  out of the dual values stored in the `RowConstraint` where it is active,
+  i.e., the derivative of the Lagrangian function with respect to it, with
+  the `Objective` found among its active stuff (weighted as from the root,
+  or from a given `Block`) or given, with or without the dual values of its
+  `OneVarConstraint`, the latter giving the part of the reduced cost left
+  to the bounds implied by its type, for which the `ColVariable` has no
+  dual value [see `ColVariable.h`].
+
 - `NcDeferredPuts`, a scope in which the `serialize()` of `SMSnetCDF.h`
   define their netCDF variable at once and write its data at the `flush()`
   of the scope, all of it in a single data mode: in a netCDF-4 file every
