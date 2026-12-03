@@ -234,6 +234,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BundleSolver` setting the targets of the components stopped the
   subproblems at a wrong cutoff
 
+- `BendersBFunction::get_lower_estimate()` and `get_upper_estimate()` give
+  the lower and the upper bound of the Solver of the sub-Block, times
+  `inner_weight()`, instead of both its value: the lower estimate was the
+  upper bound of the Solver, above the value when the Solver stops before
+  optimality, as at a cutoff or at a loose accuracy
+
 - `put_State( State && )` of `LagBFunction` moves the Solution of the
   `LagBFunctionState` out of the one it is given also when compiled by
   MSVC, which made of the `dynamic_cast` to an rvalue reference a copy of

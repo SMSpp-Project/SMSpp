@@ -2112,18 +2112,24 @@ void print( std::ostream & output ) override {
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// returns a lower estimate of the BendersBFunction
- /** This method simply returns get_value().  */
+ /** This method returns the lower bound of the Solver of the sub-Block (its
+  * upper bound if inner_weight() is negative) times inner_weight(), which
+  * is below get_value() when the Solver has stopped before optimality, as
+  * at a cutoff or at a loose accuracy; with an infeasible sub-Block, or no
+  * Solver, it returns get_value(). */
 
  FunctionValue get_lower_estimate( void ) override {
-  return( get_value() );
+  return( estimate( true ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// returns an upper estimate of the BendersBFunction
- /** This method simply returns get_value().  */
+ /** This method returns the upper bound of the Solver of the sub-Block (its
+  * lower bound if inner_weight() is negative) times inner_weight(); with an
+  * infeasible sub-Block, or no Solver, it returns get_value(). */
 
  FunctionValue get_upper_estimate( void ) override {
-  return( get_value() );
+  return( estimate( false ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -3028,6 +3034,23 @@ void print( std::ostream & output ) override {
   * @param par The parameter whose value is desired.
   *
   * @return The value of the parameter. */
+
+ /// the lower (upper) estimate of the value, from the bounds of the Solver
+ /** The lower (upper, if \p lower is false) bound of the Solver of the
+  * sub-Block times inner_weight(), the bounds swapped with a negative
+  * weight [see get_lower_estimate() and get_upper_estimate()]. */
+
+ FunctionValue estimate( bool lower ) {
+  auto solver = get_solver();
+  if( ( ! solver ) || ( v_Block.size() != 1 ) ||
+      ( f_solver_status == Solver::kInfeasible ) )
+   return( get_value() );
+  const auto w = inner_weight();
+  return( w * ( ( lower == ( w > 0 ) ) ? solver->get_lb()
+                                       : solver->get_ub() ) );
+  }
+
+/*--------------------------------------------------------------------------*/
 
  double get_solver_dbl_par( const idx_type par ) const {
   auto solver = get_solver< CDASolver >();
