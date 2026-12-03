@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to the bounds implied by its type, for which the `ColVariable` has no
   dual value [see `ColVariable.h`].
 
+- `NcDeferredPuts`, a scope in which the `serialize()` of `SMSnetCDF.h`
+  define their netCDF variable at once and write its data at the `flush()`
+  of the scope, all of it in a single data mode: in a netCDF-4 file every
+  passage from define mode to data mode writes the metadata of the whole
+  file and flushes all its variables, hence writing each variable as it is
+  defined costs quadratic time in the number of variables, which the
+  deferred writing makes linear; scopes nest, each one writing the data
+  deferred since it began [see `SMSnetCDF.h`].
+
 - `dblAZeroAbs` and `dblAZeroRel` of `BendersBFunction`, an
   absolute threshold and one relative to the largest entry (in absolute
   value) of the row, under which (or at which) an entry of the matrix A of
@@ -135,6 +144,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `BendersBFunction` asks the `Solver` of its inner `Block` for the dual
+  solution of the last `compute()` once, and computes the coefficients of
+  its diagonal linearization once, rather than in each of
+  `get_linearization_coefficients()`, `get_linearization_constant()` and
+  `store_linearization()`; they are asked again after a `Solution` of the
+  global pool is written in the inner `Block`, a `Modification`, a new dual
+  solution or a new `compute()`
+
+- `BendersBFunction::compute()`, when the last linearization asked was a
+  diagonal one, fetches the dual solution and computes the diagonal
+  linearization, its constant comprised when it comes from the bound, so
+  that `get_linearization_coefficients()`, `get_linearization_constant()`
+  and `store_linearization()` only copy them: a `ParallelBundleSolver`
+  computing its components on many threads gets them in the thread that
+  has computed the component, rather than in the one that gathers the
+  linearizations of all of them
+
+- `Block::serialize( netCDF::NcFile & , int )` and
+  `Solution::serialize( netCDF::NcFile & )`, hence also the ones to a file
+  and to the image of a file, write the data after all the variables are
+  defined, within an `NcDeferredPuts`, and so do `write_stacked()` and
+  `write_via_memory()` for each part: a `MultiStageStochasticBlock` of 21
+  `TwoStageStochasticBlock` (some 5000 groups and 23000 variables) was
+  written in memory and read back in about 2200 seconds, almost all of them
+  spent ending the define mode at every variable, and now is in about 90.
+
 - `PolyhedralFunctionBlock::get_row_multiplier()` reads the constraint or
   the theta of the row through a vector of pointers to them, rebuilt when
   the rows change, rather than walking the list up to the row, so that
@@ -199,6 +234,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build modules (e.g., Unix Makefiles), whose configuration goes on
 
 ### Fixed
+
+- `BendersBFunction` gives the CDASolver of its sub-Block `dblAbsAcc`,
+  `dblUpCutOff` and `dblLwCutOff` divided by `inner_weight()`, the cutoffs
+  swapped with a negative weight, and `get_dbl_par()` gives them back
+  multiplied by it: they are in the units of the function, whose value is
+  the weight times that of the sub-Block, and with a weight other than 1 a
+  `BundleSolver` setting the targets of the components stopped the
+  subproblems at a wrong cutoff
+
+- `BendersBFunction::get_lower_estimate()` and `get_upper_estimate()` give
+  the lower and the upper bound of the Solver of the sub-Block, times
+  `inner_weight()`, instead of both its value: the lower estimate was the
+  upper bound of the Solver, above the value when the Solver stops before
+  optimality, as at a cutoff or at a loose accuracy
+
+- `put_State( State && )` of `LagBFunction` moves the Solution of the
+  `LagBFunctionState` out of the one it is given also when compiled by
+  MSVC, which made of the `dynamic_cast` to an rvalue reference a copy of
+  it, so that the `LagBFunctionState` deleted the Solution that the
+  `LagBFunction` held and `NetCDF_test` died of a corrupted heap; the
+  same cast of `PolyhedralFunction` and `BendersBFunction`, which only
+  copied what they meant to move, is to an lvalue reference as well, and
+  a `LagBFunctionState` can no longer be copied
 
 - `BoxSolver` refuses with `std::invalid_argument` an Objective, or an
   alternative Function, that is a `QuadFunction`, which it took for the

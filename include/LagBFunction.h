@@ -3697,6 +3697,13 @@ class LagBFunctionState : public State {
   }
 
 /*--------------------------------------------------------------------------*/
+ /// a LagBFunctionState is not copied, as it owns its Solution
+
+ LagBFunctionState( const LagBFunctionState & ) = delete;
+
+ LagBFunctionState & operator=( const LagBFunctionState & ) = delete;
+
+/*--------------------------------------------------------------------------*/
  /// de-serialize a LagBFunctionState out of netCDF::NcGroup
  /** De-serialize a LagBFunctionState out of netCDF::NcGroup; see
   * LagBFunctionState::serialize() for a description of the format. */

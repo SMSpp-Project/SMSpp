@@ -462,6 +462,7 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
 
   case( intSolverIndex ):
    f_inner_solver_index = value;
+   forget_dual_solution();  // the dual solution is that of another Solver
    break;
 
   default: C05Function::set_par( par , value );
@@ -517,7 +518,8 @@ void BendersBFunction::put_State( const State & state ) {
 
 void BendersBFunction::put_State( State && state ) {
 
- auto && s = dynamic_cast< BendersBFunctionState && >( state );
+ // the cast is to an lvalue reference, so that state itself is moved from
+ auto & s = dynamic_cast< BendersBFunctionState & >( state );
 
  const bool global_pool_was_empty = global_pool.empty();
 
@@ -816,11 +818,8 @@ void BendersBFunction::remove_variables( Range range , ModParam issueMod )
 
  if( ( range.first == 0 ) && ( range.second == Index( v_x.size() ) ) ) {
   // removing *all* Variables
-  Vec_p_Var vars( v_x.size() );
-
-  for( decltype( v_x )::size_type i = 0 ; i < v_x.size() ; ++i )
-   vars[ i ] = v_x[ i ];
-
+  // the Variable go to the Modification, if any, with no copy
+  Vec_p_Var vars = std::move( v_x );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
@@ -897,11 +896,8 @@ void BendersBFunction::remove_variables( Subset && nms , bool ordered ,
   if( v_x.empty() )       // there is no Variable to be removed
    return;                // cowardly (and silently) return
 
-  Vec_p_Var vars( v_x.size() );
-
-  for( Index i = 0 ; i < v_x.size() ; ++i )
-   vars[ i ] = v_x[ i ];
-
+  // the Variable go to the Modification, if any, with no copy
+  Vec_p_Var vars = std::move( v_x );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
@@ -1658,6 +1654,10 @@ void BendersBFunction::set_ComputeConfig( const ComputeConfig * scfg )
 {
  ThinComputeInterface::set_ComputeConfig( scfg );
 
+ // what the dual values in the sub-Block are depends on the Configuration
+ // they have been asked with, which may be changed here
+ forget_dual_solution();
+
  auto inner_block = get_inner_block();
 
  if( ! inner_block )
@@ -1775,8 +1775,10 @@ void BendersBFunction::add_Modification( sp_Mod mod ,
   return;
 
  // whatever changes, what the sub-Block holds is no longer known to be the
- // linearization of the global pool that was written in it
+ // linearization of the global pool that was written in it, nor the dual
+ // solution of the last compute()
  f_last_solution = Inf< Index >();
+ forget_dual_solution();
 
  // GroupModification - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -2006,8 +2008,9 @@ int BendersBFunction::compute( bool changedvars ) {
 
  // solving the sub-Block changes what it holds without any Modification
  // being issued, hence whatever linearization of the global pool was written
- // in it is no longer what it holds
+ // in it is no longer what it holds, and neither is any dual solution
  f_last_solution = Inf< Index >();
+ forget_dual_solution();
 
  if( ( ! changedvars ) && f_constraints_are_updated )
   // TODO We need another flag telling whether the sub-Block has changed since
@@ -2049,9 +2052,36 @@ int BendersBFunction::compute( bool changedvars ) {
  if( ( f_solver_status == Solver::kUnbounded ) && f_phase_one && phase_one_cut() )
   f_solver_status = Solver::kInfeasible;
 
+ // the diagonal linearization, if the last one asked was, is asked next:
+ // it is computed here, in the thread that ran compute()
+ if( f_diagonal_linearization_required &&
+     ( ( ( f_solver_status >= Solver::kOK ) &&
+         ( f_solver_status < Solver::kError ) ) ||
+       ( f_solver_status == Solver::kLowPrecision ) ) )
+  prefetch_diagonal_linearization();
+
  return( f_solver_status );
 
  }  // end( BendersBFunction::compute )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::prefetch_diagonal_linearization( void )
+{
+ auto solver = get_solver< CDASolver >();
+ if( ( ! solver ) || ( ! solver->has_dual_solution() ) )
+  return;
+
+ try {
+  fetch_dual_solution( solver , true );  // as store_linearization() does
+  diagonal_coefficients();
+  if( is_linearization_constant_computed_from_bound() )
+   compute_linearization_constant_from_bound();
+  }
+ catch( ... ) {  // asked again, and thrown again, by whoever asks it
+  forget_dual_solution();
+  }
+ }  // end( BendersBFunction::prefetch_diagonal_linearization )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2127,7 +2157,9 @@ bool BendersBFunction::has_linearization( const bool diagonal ) {
  if( diagonal ) {
   f_diagonal_linearization_required = true;
   f_p1_cut = false;
-  return( solver->has_dual_solution() );
+  // a dual solution already fetched since the last compute() is there
+  return( ( f_constraints_are_updated && f_dual_fetched ) ||
+          solver->has_dual_solution() );
  }
  else {
   f_diagonal_linearization_required = false;
@@ -2157,8 +2189,12 @@ bool BendersBFunction::compute_new_linearization( const bool diagonal ) {
  if( ! solver )
   return( false );
  f_p1_cut = false;
- if( diagonal )
-  return( solver->new_dual_solution() );
+ if( diagonal ) {
+  if( ! solver->new_dual_solution() )
+   return( false );
+  forget_dual_solution();  // the dual solution is a new one
+  return( true );
+  }
  if( solver->new_dual_direction() )
   return( true );
  // Fallback: synthesize a vertical linearization from inverted-bound rows.
@@ -2260,6 +2296,7 @@ bool BendersBFunction::phase_one_cut( void )
   }
 
  f_last_solution = Inf< Index >();  // the inner Block holds none of the pool
+ f_dual_fetched = 0;                // nor the dual solution of its Solver
  f_p1_alpha = alpha * inner_weight() / f_phase_one->inner_weight();
  f_p1_cut = f_p1_ok = true;
  return( true );
@@ -2316,19 +2353,21 @@ void BendersBFunction::store_linearization( Index name , ModParam issueMod ) {
                            "possible to store the linearization. The sub-Block"
                            " (if present) has no Solver attached to it." ) );
 
- // TODO check whether the solution has already been written into the Block
-
  // Guard: skip the dual-info getter if the Solver does not have it (typical
  // when infeasibility is detected without producing a dual basis). The
  // synthetic side-aware accumulation in compute_linearization_constant() /
  // get_linearization_coefficients() takes care of the inverted-row case.
+ // The dual solution is not asked again if the sub-Block holds it already.
  if( f_diagonal_linearization_required ) {
-  if( solver->has_dual_solution() )
-   fetch_dual_solution( solver , f_get_dual_solution_config );
+  if( ( f_constraints_are_updated && ( f_dual_fetched == 2 ) ) ||
+      solver->has_dual_solution() )
+   fetch_dual_solution( solver , true );
   }
  else {
-  if( solver->has_dual_direction() )
+  if( solver->has_dual_direction() ) {
    solver->get_dual_direction( f_get_dual_direction_config );
+   f_dual_fetched = 0;  // the dual values are those of the direction
+   }
   }
 
  Solution * solution = nullptr;
@@ -2462,12 +2501,15 @@ void BendersBFunction::write_dual_solution( Index name ) {
   // basis), do not call the corresponding getter -- it would throw. The
   // caller falls back to synthesizing the cut from inverted-bound rows.
   if( f_diagonal_linearization_required ) {
-   if( solver->has_dual_solution() )
-    fetch_dual_solution( solver , f_get_dual_solution_partial_config );
+   if( ( f_constraints_are_updated && f_dual_fetched ) ||
+       solver->has_dual_solution() )
+    fetch_dual_solution( solver , false );
    }
   else {
-   if( solver->has_dual_direction() )
+   if( solver->has_dual_direction() ) {
     solver->get_dual_direction( f_get_dual_direction_partial_config );
+    f_dual_fetched = 0;  // the dual values are those of the direction
+    }
    }
  }
  else
@@ -2489,8 +2531,15 @@ bool ignore_constraint( RowConstraint * constraint ) {
 /*--------------------------------------------------------------------------*/
 
 void BendersBFunction::fetch_dual_solution( CDASolver * solver ,
-                                            Configuration * config )
+                                            const bool full )
 {
+ // the sub-Block may hold them already since the last compute()
+ if( f_constraints_are_updated && ( f_dual_fetched >= ( full ? 2 : 1 ) ) )
+  return;
+
+ auto config = full ? f_get_dual_solution_config
+                    : f_get_dual_solution_partial_config;
+
  // the linearization is made of the dual values of the Constraint in which
  // the Variable of the mapping appear: a Solver that gives the dual solution
  // of only a part of the sub-Block (say, a LagrangianDualSolver whose
@@ -2501,6 +2550,7 @@ void BendersBFunction::fetch_dual_solution( CDASolver * solver ,
   if( c && ( ! ignore_constraint( c ) ) )
    c->set_dual( std::numeric_limits< RowConstraint::RHSValue >::quiet_NaN() );
 
+ f_dual_fetched = 0;
  solver->get_dual_solution( config );
 
  for( auto c : v_constraints )
@@ -2513,6 +2563,10 @@ void BendersBFunction::fetch_dual_solution( CDASolver * solver ,
                             "solved by a dynamic programming or a MILP), "
                             "hence no valid linearization" ) );
 
+ // without a Configuration both ask for all the dual values
+ f_dual_fetched = ( full || ( ( ! f_get_dual_solution_partial_config ) &&
+                              ( ! f_get_dual_solution_config ) ) ) ? 2 : 1;
+
  }  // end( BendersBFunction::fetch_dual_solution )
 
 /*--------------------------------------------------------------------------*/
@@ -2524,8 +2578,45 @@ void BendersBFunction::get_linearization_coefficients
  if( range.second <= range.first )
   return;
 
- write_dual_solution( name );
+ if( ( name == Inf< Index >() ) && diagonal_coefficients() ) {
+  std::copy( v_lin_g.begin() + range.first , v_lin_g.begin() + range.second ,
+             g );
+  return;
+  }
 
+ write_dual_solution( name );
+ coefficients_from_duals( g , range );
+
+}  // end( BendersBFunction::get_linearization_coefficients( * , range ) )
+
+/*--------------------------------------------------------------------------*/
+
+bool BendersBFunction::diagonal_coefficients( void )
+{
+ if( ! f_diagonal_linearization_required )
+  return( false );
+
+ if( f_lin_cached && f_constraints_are_updated &&
+     ( f_lin_weight == inner_weight() ) && ( v_lin_g.size() == v_x.size() ) )
+  return( true );
+
+ v_lin_g.resize( v_x.size() );
+ write_dual_solution( Inf< Index >() );
+ if( ! v_lin_g.empty() )
+  coefficients_from_duals( v_lin_g.data() , Range( 0 , v_x.size() ) );
+ f_lin_weight = inner_weight();
+
+ // only a dual solution actually given by the Solver is worth keeping
+ f_lin_cached = ( f_dual_fetched > 0 );
+ return( true );
+
+ }  // end( BendersBFunction::diagonal_coefficients )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::coefficients_from_duals( FunctionValue * g ,
+                                                Range range )
+{
  const auto obj_sign =
   ( v_Block.front()->get_objective_sense() == Objective::eMin ) ? - 1 : 1;
 
@@ -2554,7 +2645,7 @@ void BendersBFunction::get_linearization_coefficients
    g[ i - range.first ] += - dual_value * v_A[ j ][ i ];
   }
  }
-}  // end( BendersBFunction::get_linearization_coefficients( * , range ) )
+}  // end( BendersBFunction::coefficients_from_duals )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2565,7 +2656,9 @@ void BendersBFunction::get_linearization_coefficients
  if( range.second <= range.first )
   return;
 
- write_dual_solution( name );
+ const bool cached = ( name == Inf< Index >() ) && diagonal_coefficients();
+ if( ! cached )
+  write_dual_solution( name );
 
  const auto obj_sign =
   ( v_Block.front()->get_objective_sense() == Objective::eMin ) ? - 1 : 1;
@@ -2584,6 +2677,12 @@ void BendersBFunction::get_linearization_coefficients
   for( Index i = range.first ; i < range.second ; ++i )
    g.coeffRef( i ) = 0;
  }
+
+ if( cached ) {
+  for( Index i = range.first ; i < range.second ; ++i )
+   g.coeffRef( i ) = v_lin_g[ i ];
+  return;
+  }
 
  for( Index j = 0; j < v_constraints.size(); ++j ) {
 
@@ -2614,19 +2713,25 @@ void BendersBFunction::get_linearization_coefficients
 void BendersBFunction::get_linearization_coefficients
 ( FunctionValue * g , c_Subset & subset , const bool ordered , Index name ) {
 
- write_dual_solution( name );
-
- const auto obj_sign =
-  ( v_Block.front()->get_objective_sense() == Objective::eMin ) ? - 1 : 1;
-
- std::fill_n( g , subset.size() , 0 );
-
  for( auto i : subset ) {
   if( i >= v_x.size() )
    throw( std::invalid_argument( "BendersBFunction::get_linearization_"
                                  "coefficients: invalid index: " +
                                  std::to_string( i ) + "." ) );
  }
+
+ if( ( name == Inf< Index >() ) && diagonal_coefficients() ) {
+  for( auto i : subset )
+   *(g++) = v_lin_g[ i ];
+  return;
+  }
+
+ write_dual_solution( name );
+
+ const auto obj_sign =
+  ( v_Block.front()->get_objective_sense() == Objective::eMin ) ? - 1 : 1;
+
+ std::fill_n( g , subset.size() , 0 );
 
  for( Index j = 0; j < v_constraints.size(); ++j ) {
 
@@ -2658,7 +2763,9 @@ void BendersBFunction::get_linearization_coefficients
 void BendersBFunction::get_linearization_coefficients
 ( SparseVector & g , c_Subset & subset , const bool ordered , Index name ) {
 
- write_dual_solution( name );
+ const bool cached = ( name == Inf< Index >() ) && diagonal_coefficients();
+ if( ! cached )
+  write_dual_solution( name );
 
  const auto obj_sign =
   ( v_Block.front()->get_objective_sense() == Objective::eMin ) ? - 1 : 1;
@@ -2687,6 +2794,12 @@ void BendersBFunction::get_linearization_coefficients
    g.coeffRef( i ) = 0;
   }
  }
+
+ if( cached ) {
+  for( auto i : subset )
+   g.coeffRef( i ) = v_lin_g[ i ];
+  return;
+  }
 
  for( Index j = 0; j < v_constraints.size(); ++j ) {
 
@@ -2722,8 +2835,23 @@ BendersBFunction::compute_linearization_constant_from_bound() {
  // f(x) - g'x, where x are the active Variables of this BendersBFunction
  // and g are the coefficients of the linearization.
 
- std::vector< FunctionValue > g( v_x.size() );
- get_linearization_coefficients( g.data() );
+ // the coefficients of the diagonal linearization, computed only once
+ std::vector< FunctionValue > gv;
+ const bool cached = diagonal_coefficients() && f_lin_cached;
+ const FunctionValue * g = v_lin_g.data();  // after it may have moved
+ if( ! cached ) {
+  gv.resize( v_x.size() );
+  get_linearization_coefficients( gv.data() );
+  g = gv.data();
+  }
+ else
+  // and so is the constant, at the same point
+  if( f_lin_alpha_cached && ( v_lin_x.size() == v_x.size() ) &&
+      std::equal( v_x.begin() , v_x.end() , v_lin_x.begin() ,
+                  []( ColVariable * x , FunctionValue v ) {
+                   return( x->get_value() == v );
+                   } ) )
+   return( f_lin_alpha );
 
  auto solver = get_solver< CDASolver >();
 
@@ -2742,6 +2870,14 @@ BendersBFunction::compute_linearization_constant_from_bound() {
 
  for( Index i = 0 ; i < v_x.size() ; ++i )
   linearization_constant -= g[ i ] * v_x[ i ]->get_value();
+
+ if( cached ) {
+  v_lin_x.resize( v_x.size() );
+  for( Index i = 0 ; i < v_x.size() ; ++i )
+   v_lin_x[ i ] = v_x[ i ]->get_value();
+  f_lin_alpha = linearization_constant;
+  f_lin_alpha_cached = true;
+  }
 
  return( linearization_constant );
 }
@@ -2887,6 +3023,7 @@ void BendersBFunction::write_dual_solution_from_global_pool( Index name ) {
  // the Solution holds the dual values [see intGPMaxSz]
  solution->write( v_Block.front() );
  f_last_solution = name;        // and recall what it holds
+ f_dual_fetched = 0;            // which is not the dual solution of compute()
 }  // end( BendersBFunction::write_dual_solution_from_global_pool )
 
 /*--------------------------------------------------------------------------*/
@@ -2904,9 +3041,6 @@ Function::FunctionValue BendersBFunction::get_linearization_constant(
                             "The sub-Block (if present) has no Solver "
                             "attached to it." ) );
 
-  // TODO check whether the dual solution has already been written into the
-  // Block so that it is not written again.
-
   // TODO Maybe store the linearization computed below in case this
   // linearization is later inserted into the global pool
 
@@ -2916,8 +3050,12 @@ Function::FunctionValue BendersBFunction::get_linearization_constant(
     return( compute_linearization_constant_from_bound() );
    }
    else {
-    // Compute the linearization constant from the dual solution
-    solver->get_dual_solution( f_get_dual_solution_config );
+    // Compute the linearization constant from the dual solution, unless
+    // the sub-Block holds it already
+    if( ( ! f_constraints_are_updated ) || ( f_dual_fetched < 2 ) ) {
+     solver->get_dual_solution( f_get_dual_solution_config );
+     f_dual_fetched = 2;
+     }
     return( inner_weight() * compute_linearization_constant() );
    }
   }
@@ -2925,8 +3063,10 @@ Function::FunctionValue BendersBFunction::get_linearization_constant(
    // "vertical" linearization
    if( f_p1_cut )   // the one of the phase one [see phase_one_cut()]
     return( f_p1_alpha );
-   if( solver->has_dual_direction() )
+   if( solver->has_dual_direction() ) {
     solver->get_dual_direction( f_get_dual_direction_config );
+    f_dual_fetched = 0;  // the dual values are those of the direction
+    }
    return( inner_weight() * compute_linearization_constant() );
   }
  }
