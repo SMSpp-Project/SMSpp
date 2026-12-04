@@ -241,6 +241,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where it was ON with Clang alone, and OFF with a generator that does not
   build modules (e.g., Unix Makefiles), whose configuration goes on
 
+### Removed
+
+- `MasterProblemBlock::solve_master()` no longer prints its multipliers on
+  `std::cerr` when the environment variable `BS_PRINT_MULTIPLIERS` is set:
+  it was a debugging print that nothing uses
+
 ### Fixed
 
 - `BendersBFunction` gives the CDASolver of its sub-Block `dblAbsAcc`,
