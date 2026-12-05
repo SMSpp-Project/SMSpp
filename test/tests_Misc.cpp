@@ -975,7 +975,7 @@ static void test_BoxSolver_not_separable( void )
  auto & x = x_of( m.block );
  QuadFunction::v_coeff_triple ct = { { & x[ 0 ] , 0 , 1 } ,
 				     { & x[ 1 ] , 0 , 1 } };
- QuadFunction::v_off_diag_term nd = { { 0 , 1 , -4 } };
+ QuadFunction::v_off_diag_term nd = { { 1 , 0 , -4 } };  // lower diagonal
  m.obj->set_function( new QuadFunction( std::move( ct ) , std::move( nd ) ) ,
 		      eNoMod );
  expect( throws< std::invalid_argument >( [ & ]() {

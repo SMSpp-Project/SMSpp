@@ -780,14 +780,18 @@ class BendersBFunction : public C05Function , public Block {
   *
   * Setting any of these parameters (except the first one and the last two)
   * causes the corresponding parameter of the CDASolver of the sub-Block to
-  * be overwritten by the given \c value. The setting of these parameters
-  * only take effect if this BendersBFunction has a sub-Block and this
-  * sub-Block has a CDASolver attached to it, which the last two do not
-  * need. Setting dblAZeroAbs (which must be >= 0) or dblAZeroRel (which
-  * must be in [ 0 , 1 )) also sets to 0 the entries of the current A that
-  * the new value makes small [see dbl_par_type_BendersBF]; if any is, the
-  * BendersBFunctionMod of modify_rows() is issued for the rows that have
-  * changed. Any other parameter is handled by the C05Function.
+  * be overwritten by the given \c value; dblAbsAcc, dblUpCutOff and
+  * dblLwCutOff, which are in the units of this BendersBFunction, are first
+  * divided by inner_weight() (by its absolute value for dblAbsAcc), and with
+  * a negative weight dblUpCutOff sets the lower cutoff of the CDASolver and
+  * dblLwCutOff the upper one; with a zero weight they are ignored.
+  * The setting of these parameters only take effect if this BendersBFunction
+  * has a sub-Block and this sub-Block has a CDASolver attached to it, which
+  * the last two do not need. Setting dblAZeroAbs (which must be >= 0) or
+  * dblAZeroRel (which must be in [ 0 , 1 )) also sets to 0 the entries of the
+  * current A that the new value makes small [see dbl_par_type_BendersBF]; if
+  * any is, the BendersBFunctionMod of modify_rows() is issued for the rows
+  * that have changed. Any other parameter is handled by the C05Function.
   *
   * @param par The parameter to be set.
   *
@@ -818,16 +822,21 @@ class BendersBFunction : public C05Function , public Block {
     solver->set_par( Solver::dblRelAcc , value );
     break;
 
+   // the value of this BendersBFunction is inner_weight() times that of
+   // the sub-Block, hence the absolute accuracy and the cutoffs, which are
+   // in the units of the former, are divided by it for the Solver, and a
+   // negative weight makes the upper cutoff the lower one and vice versa
    case( dblAbsAcc ):
-    solver->set_par( Solver::dblAbsAcc , value );
+    if( const auto w = inner_weight() )
+     solver->set_par( Solver::dblAbsAcc , value / std::abs( w ) );
     break;
 
    case( dblUpCutOff ):
-    solver->set_par( Solver::dblUpCutOff , value );
-    break;
-
    case( dblLwCutOff ):
-    solver->set_par( Solver::dblLwCutOff , value );
+    if( const auto w = inner_weight() )
+     solver->set_par( ( ( par == dblUpCutOff ) == ( w > 0 ) ) ?
+                      Solver::dblUpCutOff : Solver::dblLwCutOff ,
+                      value / w );
     break;
 
    case( dblRAccLin ):
@@ -914,9 +923,19 @@ class BendersBFunction : public C05Function , public Block {
    case( dblAAccMlt ):  return( AAccMlt );
    case( dblMaxTime ):  return( get_solver_dbl_par( Solver::dblMaxTime ) );
    case( dblRelAcc ):   return( get_solver_dbl_par( Solver::dblRelAcc ) );
-   case( dblAbsAcc ):   return( get_solver_dbl_par( Solver::dblAbsAcc ) );
-   case( dblUpCutOff ): return( get_solver_dbl_par( Solver::dblUpCutOff ) );
-   case( dblLwCutOff ): return( get_solver_dbl_par( Solver::dblLwCutOff ) );
+   case( dblAbsAcc ):
+    return( std::abs( inner_weight() ) *
+            get_solver_dbl_par( Solver::dblAbsAcc ) );
+   case( dblUpCutOff ):
+   case( dblLwCutOff ): {
+    const auto w = inner_weight();
+    if( ! w )
+     return( get_solver_dbl_par( par == dblUpCutOff ? Solver::dblUpCutOff :
+                                                      Solver::dblLwCutOff ) );
+    return( w * get_solver_dbl_par( ( ( par == dblUpCutOff ) == ( w > 0 ) ) ?
+                                    Solver::dblUpCutOff :
+                                    Solver::dblLwCutOff ) );
+    }
    case( dblRAccLin ): return( get_solver_dbl_par( CDASolver::dblRAccDSol ) );
    case( dblAAccLin ): return( get_solver_dbl_par( CDASolver::dblAAccDSol ) );
    case( dblAZeroAbs ): return( AZeroAbs );
@@ -2093,18 +2112,24 @@ void print( std::ostream & output ) override {
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// returns a lower estimate of the BendersBFunction
- /** This method simply returns get_value().  */
+ /** This method returns the lower bound of the Solver of the sub-Block (its
+  * upper bound if inner_weight() is negative) times inner_weight(), which
+  * is below get_value() when the Solver has stopped before optimality, as
+  * at a cutoff or at a loose accuracy; with an infeasible sub-Block, or no
+  * Solver, it returns get_value(). */
 
  FunctionValue get_lower_estimate( void ) override {
-  return( get_value() );
+  return( estimate( true ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// returns an upper estimate of the BendersBFunction
- /** This method simply returns get_value().  */
+ /** This method returns the upper bound of the Solver of the sub-Block (its
+  * lower bound if inner_weight() is negative) times inner_weight(); with an
+  * infeasible sub-Block, or no Solver, it returns get_value(). */
 
  FunctionValue get_upper_estimate( void ) override {
-  return( get_value() );
+  return( estimate( false ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2432,6 +2457,39 @@ void print( std::ostream & output ) override {
 
  bool f_diagonal_linearization_required = false;
  ///< indicates whether a diagonal linearization is required
+
+ char f_dual_fetched = 0;
+ ///< what the sub-Block holds of the dual solution of the last compute()
+ /**< 0 if it is not known to hold any of it, 1 if it holds the dual values
+  * that #f_get_dual_solution_partial_config asks for, 2 if it holds those
+  * that #f_get_dual_solution_config asks for [see fetch_dual_solution()].
+  * Anything that may write other dual values in the sub-Block, or change
+  * the meaning of these, sets it back to 0. */
+
+ bool f_lin_cached = false;
+ ///< #v_lin_g holds the coefficients of the last diagonal linearization
+
+ FunctionValue f_lin_weight = 0;
+ ///< the inner_weight() with which #v_lin_g has been computed
+
+ std::vector< FunctionValue > v_lin_g;
+ ///< the coefficients of the diagonal linearization of the last compute()
+ /**< The coefficients of the diagonal linearization of the last compute(),
+  * for all the active Variable, valid if #f_lin_cached [see
+  * diagonal_coefficients()]. */
+
+ bool f_lin_alpha_cached = false;
+ ///< #f_lin_alpha is the constant of the diagonal linearization in #v_lin_g
+
+ FunctionValue f_lin_alpha = 0;
+ ///< the constant of the diagonal linearization computed from the bound
+ /**< The constant of the diagonal linearization of the last compute(),
+  * computed from the bound [see compute_linearization_constant_from_bound()]
+  * at the values of the active Variable in #v_lin_x, valid if
+  * #f_lin_alpha_cached. */
+
+ std::vector< FunctionValue > v_lin_x;
+ ///< the values of the active Variable at which #f_lin_alpha is computed
 
  FunctionValue AAccMlt; ///< maximum absolute error in the multipliers
 
@@ -2977,6 +3035,23 @@ void print( std::ostream & output ) override {
   *
   * @return The value of the parameter. */
 
+ /// the lower (upper) estimate of the value, from the bounds of the Solver
+ /** The lower (upper, if \p lower is false) bound of the Solver of the
+  * sub-Block times inner_weight(), the bounds swapped with a negative
+  * weight [see get_lower_estimate() and get_upper_estimate()]. */
+
+ FunctionValue estimate( bool lower ) {
+  auto solver = get_solver();
+  if( ( ! solver ) || ( v_Block.size() != 1 ) ||
+      ( f_solver_status == Solver::kInfeasible ) )
+   return( get_value() );
+  const auto w = inner_weight();
+  return( w * ( ( lower == ( w > 0 ) ) ? solver->get_lb()
+                                       : solver->get_ub() ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+
  double get_solver_dbl_par( const idx_type par ) const {
   auto solver = get_solver< CDASolver >();
   if( ! solver )
@@ -3013,10 +3088,59 @@ void print( std::ostream & output ) override {
 /*--------------------------------------------------------------------------*/
  /// asks \p solver for the dual solution, checking that it covers
  /// v_constraints
- /** Throws std::logic_error if the Solver leaves the dual value of some of
+ /** Asks \p solver for the dual values of all the RowConstraint of the
+  * sub-Block (with #f_get_dual_solution_config) if \p full, and for those of
+  * the RowConstraint handled by this BendersBFunction (with
+  * #f_get_dual_solution_partial_config) otherwise, unless the sub-Block
+  * holds them already since the last compute() [see #f_dual_fetched].
+  * Throws std::logic_error if the Solver leaves the dual value of some of
   * the Constraint of the mapping unwritten. */
 
- void fetch_dual_solution( CDASolver * solver , Configuration * config );
+ void fetch_dual_solution( CDASolver * solver , bool full );
+
+/*--------------------------------------------------------------------------*/
+ /// forgets the dual solution in the sub-Block and the linearization
+ /** The sub-Block no longer holds the dual solution of the last compute(),
+  * and #v_lin_g no longer holds the coefficients of its diagonal
+  * linearization. */
+
+ void forget_dual_solution( void ) {
+  f_dual_fetched = 0;
+  f_lin_cached = f_lin_alpha_cached = false;
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// computes the diagonal linearization at the end of compute()
+ /** Fetches the dual solution that store_linearization() asks for and
+  * computes, out of it, the coefficients of the diagonal linearization and,
+  * if is_linearization_constant_computed_from_bound(), its constant, so that
+  * get_linearization_coefficients(), get_linearization_constant() and
+  * store_linearization(), possibly called by another thread, only copy
+  * them. Whatever goes wrong is left to these, which do it all again. */
+
+ void prefetch_diagonal_linearization( void );
+
+/*--------------------------------------------------------------------------*/
+ /// makes #v_lin_g hold the coefficients of the diagonal linearization
+ /** Makes #v_lin_g hold the coefficients of the diagonal linearization of
+  * the last compute(), for all the active Variable, out of the dual values
+  * of the RowConstraint handled by this BendersBFunction, which are fetched
+  * from the Solver if the sub-Block does not hold them already. Each one is
+  * computed as each of the get_linearization_coefficients() did, hence
+  * these just copy it.
+  *
+  * @return false if no diagonal linearization is required, in which case
+  *         #v_lin_g is left untouched. */
+
+ bool diagonal_coefficients( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the linearization coefficients out of the dual values in the sub-Block
+ /** Writes in \p g the coefficients of the linearization, for the active
+  * Variable with index in \p range, out of the dual values that the
+  * RowConstraint handled by this BendersBFunction currently hold. */
+
+ void coefficients_from_duals( FunctionValue * g , Range range );
 
 /*--------------------------------------------------------------------------*/
  /// write the Solution with the given name in the sub-Block

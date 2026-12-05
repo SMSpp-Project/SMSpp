@@ -50,6 +50,12 @@ smspp_install(ColVariable_test)
 add_test(NAME ColVariable_test
          COMMAND ColVariable_test)
 
+add_executable(ReducedCost_test tests_ReducedCost.cpp)
+target_link_libraries(ReducedCost_test PRIVATE SMS++::SMS++)
+smspp_install(ReducedCost_test)
+add_test(NAME ReducedCost_test
+         COMMAND ReducedCost_test)
+
 add_executable(Configuration_unit_test tests_Configuration.cpp)
 target_link_libraries(Configuration_unit_test PRIVATE SMS++::SMS++)
 smspp_install(Configuration_unit_test)
