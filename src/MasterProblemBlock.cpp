@@ -6821,11 +6821,12 @@ void MasterProblemBlock::set_metric( std::vector< double > w )
  if( w == f_metric )
   return;
 
- // the stabilization is known once the MP is created, until then the check
- // is done there
+ // the stabilization is known once configure() has been called, and the
+ // fixed curvature of the dual MP once the MP is created, when the check
+ // is done again
  auto old = std::move( f_metric );
  f_metric = std::move( w );
- if( f_abs_rep ) {
+ if( NumVars > 0 ) {
   try {
    check_metric( StblType , IsPrimal );
    }

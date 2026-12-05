@@ -2194,12 +2194,14 @@ class MasterProblemBlock : public Block {
   * get_conjugate_stabilization() give the dual norm
   * \f$ \sum_j w_j ( z^*_j )^2 \f$.
   *
-  * \p w must either be empty, which is the Euclidean term and the default,
-  * or have one entry per Variable of the master, all positive and finite. A
-  * nonempty \p w is only supported with #kProximal stabilization, and not
-  * in the dual MP with fixed curvature [see set_fixed_curvature()]: any
-  * other case throws std::logic_error, here or when the MP is created. A
-  * MasterProblemMod of type MetricChanged is issued. */
+  * The metric is given after configure(), which forgets it, either before
+  * the MP is created or at any later time. \p w must either be empty, which
+  * is the Euclidean term and the default, or have one entry per Variable of
+  * the master, all positive and finite. A nonempty \p w is only supported
+  * with #kProximal stabilization, and not in the dual MP with fixed
+  * curvature [see set_fixed_curvature()]: any other case throws
+  * std::logic_error, here or when the MP is created. A MasterProblemMod of
+  * type MetricChanged is issued. */
 
  void set_metric( std::vector< double > w );
 
