@@ -30,6 +30,11 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   removing everything, lists in the cells of a vector) with the
   `BlockModAdd` and `BlockModRmv*` each of them issues.
 - `ColVariable_test` covers `Variable` and `ColVariable`.
+- `ReducedCost_test` covers `reduced_cost()`, on dual values written by hand
+  from a known optimal dual solution: a linear program, as a minimization
+  and as a maximization, where a bound of a type, an explicit bound and a
+  row are active, a nested `Block` with weights, a `DQuadFunction` in the
+  `Objective` and in a row, and the cases that are refused.
 - `Constraint_unit_test` covers `FRowConstraint` with a `LinearFunction`,
   with the value of a row of every sense, the `RowConstraintMod` and
   `FRowConstraintMod` it issues and the registration in the `Variable` of its

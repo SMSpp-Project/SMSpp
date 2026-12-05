@@ -16,7 +16,8 @@
  * the image of a netCDF file in memory (NcMemFile), before and after its
  * data are changed, and is compared with the one read from a file on disk;
  * copy_group() and write_via_memory() are checked against writing in place,
- * and write_stacked() and read_stacked() against the parts written alone.
+ * write_stacked() and read_stacked() against the parts written alone, and
+ * the writing deferred by NcDeferredPuts against the one in place.
  *
  * All of this is done with the core alone: no Solver is needed, since the
  * global pools are filled by compute() for a PolyhedralFunction and by
@@ -2025,6 +2026,120 @@ static void test_stacked( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* the data of every serialize() of SMSnetCDF.h, in n groups */
+
+static void write_helpers( netCDF::NcGroup & g , int n )
+{
+ for( int i = 0 ; i < n ; ++i ) {
+  auto sg = g.addGroup( "G_" + std::to_string( i ) );
+  auto d = sg.addDim( "N" , 3 );
+  serialize( sg , "scalar" , netCDF::NcDouble() , 0.5 + i );
+  serialize( sg , "name" , netCDF::NcString() ,
+	     std::string( "unit_" ) + std::to_string( i ) );
+  serialize( sg , "vector" , netCDF::NcDouble() , d ,
+	     std::vector< double >{ 1.0 * i , 2 , 3 } );
+  serialize( sg , "strings" , d ,
+	     std::vector< std::string >{ "a" , std::to_string( i ) , "" } );
+  serialize( sg , "ragged" , netCDF::NcInt() , "ragged_start" ,
+	     std::vector< std::vector< int > >{ { i } , {} , { 1 , 2 } } );
+  serialize( sg , "matrix" , netCDF::NcDouble() ,
+	     std::vector< std::vector< double > >{ { 1.0 * i , 2 } ,
+						   { 3 , 4 } } );
+  boost::multi_array< double , 2 > a( boost::extents[ 2 ][ 3 ] );
+  for( int r = 0 ; r < 2 ; ++r )
+   for( int c = 0 ; c < 3 ; ++c )
+    a[ r ][ c ] = i + 10 * r + c;
+  serialize( sg , "multi" , netCDF::NcDouble() ,
+	     { sg.addDim( "R" , 2 ) , d } , a );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/* Within an NcDeferredPuts the serialize() of SMSnetCDF.h write the same
+ * file as without it, with the parts of a write_stacked() in it too; the
+ * data an NcDeferredPuts has not written when it is destroyed is dropped
+ * and not written into another file; writing n groups costs linear time,
+ * rather than quadratic, which the times of two sizes show. */
+
+static void test_deferred_puts( void )
+{
+ std::string plain , deferred;
+ {
+  NcMemFile f;
+  auto g = f.addGroup( "Block" );
+  write_helpers( g , 20 );
+  plain = dump( g );
+  }
+ {
+  NcMemFile f;
+  auto g = f.addGroup( "Block" );
+  NcDeferredPuts d;
+  write_helpers( g , 20 );
+  d.flush();
+  deferred = dump( g );
+  }
+ assert( deferred == plain );
+
+ // a write_stacked() within the deferred writing of another file
+ const std::vector< std::string > names = { "A" , "B" , "C" };
+ auto part = []( std::size_t i , netCDF::NcGroup & g ) {
+  write_helpers( g , int( i ) + 1 ); };
+ {
+  NcMemFile f;
+  auto g = f.addGroup( "Block" );
+  write_helpers( g , 2 );
+  write_stacked( g , "Parts" , names , part );
+  plain = dump( g );
+  }
+ {
+  NcMemFile f;
+  auto g = f.addGroup( "Block" );
+  NcDeferredPuts d;
+  write_helpers( g , 2 );
+  write_stacked( g , "Parts" , names , part );
+  d.flush();
+  deferred = dump( g );
+  }
+ assert( deferred == plain );
+
+ // dropped, and not written into the file of the next one
+ {
+  NcMemFile f;
+  auto g = f.addGroup( "Block" );
+  NcDeferredPuts d;
+  write_helpers( g , 1 );
+  }
+ {
+  NcMemFile f;
+  auto g = f.addGroup( "Block" );
+  NcDeferredPuts d;
+  d.flush();
+  assert( g.getGroupCount() == 0 );
+  }
+
+ // the times of 250 and 1000 groups, written in place and deferred
+ auto time = []( int n , bool defer ) {
+  const auto t0 = std::chrono::steady_clock::now();
+  NcMemFile f;
+  auto g = f.addGroup( "Block" );
+  if( defer ) {
+   NcDeferredPuts d;
+   write_helpers( g , n );
+   d.flush();
+   }
+  else
+   write_helpers( g , n );
+  return( std::chrono::duration< double >(
+	   std::chrono::steady_clock::now() - t0 ).count() );
+  };
+ for( int n : { 250 , 1000 } )
+  std::cout << n << " groups: " << time( n , false ) << " s in place, "
+	    << time( n , true ) << " s deferred" << std::endl;
+
+ std::cout << "NcDeferredPuts: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------------- MAIN ---------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -2042,6 +2157,7 @@ int main( void )
  test_in_memory();
  test_copy_group();
  test_stacked();
+ test_deferred_puts();
 
  while( ! given.empty() )
   given.pop_back();

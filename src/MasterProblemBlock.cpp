@@ -6715,35 +6715,6 @@ int MasterProblemBlock::solve_master( void )
   catch( const std::runtime_error & ) {
    return( Solver::kError );
    }
-
-  if( std::getenv( "BS_PRINT_MULTIPLIERS" ) ) {
-   std::cerr << "MPB_MULT lambda=" << get_lambda()
-             << " r=" << get_r()
-             << " omega=" << get_omega()
-             << " eta=" << get_level_multiplier();
-
-   for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-    const auto * pfb =
-     memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
-    if( ! pfb )
-     continue;
-
-    auto & poly = const_cast< PolyhedralFunctionBlock * >( pfb )
-                   ->get_PolyhedralFunction();
-    double theta_sum = 0.0;
-    for( PolyhedralFunction::Index i = 0 ; i < poly.get_nrows() ; ++i )
-     theta_sum += pfb->get_row_multiplier( i );
-
-    const double gamma = get_gamma( k );
-    std::cerr << " c" << k
-              << "_theta=" << theta_sum
-              << " c" << k
-              << "_gamma=" << gamma
-              << " c" << k
-              << "_mass=" << theta_sum + gamma;
-    }
-   std::cerr << std::endl;
-   }
   }
 
  return( rc );

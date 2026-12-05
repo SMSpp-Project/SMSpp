@@ -924,8 +924,9 @@ void PolyhedralFunction::put_State( const State & state )
 
 void PolyhedralFunction::put_State( State && state )
 {
- // if state is not a PolyhedralFunctionState &, exception will be thrown
- auto && s = dynamic_cast< PolyhedralFunctionState && >( state );
+ // if state is not a PolyhedralFunctionState, exception will be thrown; the
+ // cast is to an lvalue reference, so that state itself is moved from
+ auto & s = dynamic_cast< PolyhedralFunctionState & >( state );
 
  // find out which elements are removed from / added to the global pool
  auto res = guts_of_put_State( s );
@@ -1338,11 +1339,8 @@ void PolyhedralFunction::remove_variables( Range range , ModParam issueMod )
 
  if( ( range.first == 0 ) && ( range.second == v_x.size() ) ) {
   // removing *all* variable
-  Vec_p_Var vars( v_x.size() );
-
-  for( Index i = 0 ; i < v_x.size() ; ++i )
-   vars[ i ] = v_x[ i ];
-
+  // the Variable are kept for the Modification, if any
+  Vec_p_Var vars( v_x.begin() , v_x.end() );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
@@ -1430,11 +1428,8 @@ void PolyhedralFunction::remove_variables( Subset && nms , bool ordered ,
  if( nms.empty() ||
      ( ( nms.back() < v_x.size() ) && ( nms.size() == v_x.size() ) ) ) {
   // removing *all* variable
-  Vec_p_Var vars( v_x.size() );
-
-  for( Index i = 0 ; i < v_x.size() ; ++i )
-   vars[ i ] = v_x[ i ];
-
+  // the Variable are kept for the Modification, if any
+  Vec_p_Var vars( v_x.begin() , v_x.end() );
   v_x.clear();            // clear v_x
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();

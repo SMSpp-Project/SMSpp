@@ -341,7 +341,9 @@ void SMSpp_di_unipi_it::write_via_memory(
  for( std::size_t i = 0 ; i < names.size() ; ++i ) {
   NcMemFile mem;
   auto part = mem.addGroup( "part" );
+  NcDeferredPuts deferred;  // the data of the part, before it is closed
   write( i , part );
+  deferred.flush();
   mem.close( images[ i ] );
   }
 
@@ -820,7 +822,9 @@ bool SMSpp_di_unipi_it::write_stacked(
  for( std::size_t i = 0 ; i < names.size() ; ++i ) {
   NcMemFile mem;
   auto part = mem.addGroup( "part" );
+  NcDeferredPuts deferred;  // the data of the part, before it is closed
   write( i , part );
+  deferred.flush();
   mem.close( images[ i ] );
   }
 
