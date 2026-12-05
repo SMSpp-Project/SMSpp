@@ -7274,7 +7274,11 @@ class Block : public Observer {
   else
    bg = f.addGroup( "Block_" + std::to_string( idx ) );
 
+  // the data is written after all the variables are defined, in linear
+  // rather than quadratic time [see NcDeferredPuts]
+  NcDeferredPuts deferred;
   serialize( bg );
+  deferred.flush();
   }
 
 /*--------------------------------------------------------------------------*/

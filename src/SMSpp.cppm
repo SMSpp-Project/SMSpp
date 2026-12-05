@@ -136,6 +136,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::GroupChange;
 
  // ChangeSolver.h
+ using SMSpp_di_unipi_it::BoundCertificate;
  using SMSpp_di_unipi_it::ChangeSolver;
  using SMSpp_di_unipi_it::RelaxationSolver;
 
@@ -144,6 +145,7 @@ export namespace SMSpp_di_unipi_it {
 
  // ColVariable.h
  using SMSpp_di_unipi_it::ColVariable;
+ using SMSpp_di_unipi_it::reduced_cost;
 
  // ColVariableSolution.h
  using SMSpp_di_unipi_it::ColVariableSolution;
