@@ -877,10 +877,13 @@ class MasterProblemBlock : public Block {
  bool restore_easy_dual( int k );
 
 /*--------------------------------------------------------------------------*/
- /// returns ||z*||^2, the squared 2-norm of the aggregate subgradient
+ /// returns ||z*||^2, the squared norm of the aggregate subgradient
  /** Reads the normalized aggregate returned by get_z_vector() and squares it.
   * This matters in pure-level dual form because Var_z stores eta z*, not z*
-  * itself; callers of this method always get the norm of z* as such. */
+  * itself; callers of this method always get the norm of z* as such. The
+  * norm is the 2-norm, or \f$ \sum_j w_j ( z^*_j )^2 \f$ with the metric
+  * w of set_metric(), i.e., the norm dual to that of the stabilizing
+  * term. */
 
  [[nodiscard]] double get_dual_norm_squared( void ) const;
 
@@ -895,7 +898,8 @@ class MasterProblemBlock : public Block {
   *
   *  - \f$ ( t / 2 ) \| z^* \|_2^2 \f$ under every other stabilization,
   *    whose term is (or, under the level ones, is measured as) the
-  *    quadratic one.
+  *    quadratic one; with the metric w of set_metric(), the norm is
+  *    \f$ \sum_j w_j ( z^*_j )^2 \f$ [see get_dual_norm_squared()].
   *
   * \p t needs not be the current parameter of the master, e.g., a solver
   * may ask it for a larger "optimality" t to build its stopping test.
@@ -2173,6 +2177,42 @@ class MasterProblemBlock : public Block {
   const { return( f_rho ); }
 
 /*--------------------------------------------------------------------------*/
+ /// set the diagonal metric of the stabilizing term
+ /** With \p w, the proximal stabilizing term becomes
+  * \f[
+  *   \frac{1}{2t} \sum_j \frac{ d_j^2 }{ w_j } \; , \qquad w_j > 0 \; ,
+  * \f]
+  * i.e., coordinate j has the proximal parameter \f$ t w_j \f$ instead of
+  * t, and in the dual MP the term \f$ ( t / 2 ) \| z \|^2 \f$ becomes
+  * \f$ ( t / 2 ) \sum_j w_j z_j^2 \f$. This is the Euclidean term in the
+  * variables \f$ x_j / \sqrt{ w_j } \f$, i.e., a diagonal scaling of the
+  * variables; however, the cuts are written in the original variables and
+  * do not depend on w, which therefore can change at any time (say, at a
+  * serious step) with the bundle kept as it is. What follows from the
+  * stabilizing term follows w: get_z_vector() and get_d_vector() are related
+  * by \f$ d^* = - t W z^* \f$, and get_dual_norm_squared() and
+  * get_conjugate_stabilization() give the dual norm
+  * \f$ \sum_j w_j ( z^*_j )^2 \f$.
+  *
+  * \p w must either be empty, which is the Euclidean term and the default,
+  * or have one entry per Variable of the master, all positive and finite. A
+  * nonempty \p w is only supported with #kProximal stabilization, and not
+  * in the dual MP with fixed curvature [see set_fixed_curvature()]: any
+  * other case throws std::logic_error, here or when the MP is created. A
+  * MasterProblemMod of type MetricChanged is issued. */
+
+ void set_metric( std::vector< double > w );
+
+/*--------------------------------------------------------------------------*/
+ /// returns the diagonal metric of the stabilizing term, empty if none
+ /** Returns the w of set_metric(), which is empty if the stabilizing term is
+  * the Euclidean one. */
+
+ [[nodiscard]] const std::vector< double > & get_metric( void ) const {
+  return( f_metric );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// returns the bit-wise scaling of the hard components
  /** Returns the scaling of the PolyhedralFunctionBlock of the hard
   * components: bit 0 for the local rows, bit 1 for the global epigraph
@@ -2610,6 +2650,9 @@ class MasterProblemBlock : public Block {
  /// the diagonal of the quadratic "0-th" component, empty if there is none
  std::vector< double > f_rho;
 
+ /// the diagonal metric of the stabilizing term, empty if Euclidean
+ std::vector< double > f_metric;
+
  /// which coordinates of the primal MP are integer, empty if none is
  std::vector< bool > f_integer;
 
@@ -2771,6 +2814,14 @@ class MasterProblemBlock : public Block {
  [[nodiscard]] double z_scale( void ) const {
   return( z_scaled() ? std::sqrt( t_stab ) : 1.0 );
   }
+
+ /// the proximal parameter of coordinate j, t w_j [see set_metric()]
+ [[nodiscard]] double t_of( int j ) const {
+  return( f_metric.empty() ? t_stab : t_stab * f_metric[ j ] );
+  }
+
+ /// throws if the metric cannot go with the stabilization [see set_metric()]
+ void check_metric( int stbl , bool primal ) const;
 
  int f_v2_form = 0; ///< master storage frame: 0 = translated/displacement
                     ///< (default, production; cuts in the lin-error frame,
@@ -3145,6 +3196,7 @@ class MasterProblemMod : public Modification
   BoxUpperChanged ,        ///< the upper side of the variable box changed
   LinearPartChanged ,      ///< the MPB-owned linear part b changed
   LowerBoundChanged ,      ///< a component or global lower bound changed
+  MetricChanged ,          ///< the metric of the stabilizing term changed
   MasterProblemModLastParam
   ///< first value available to derived classes
   };

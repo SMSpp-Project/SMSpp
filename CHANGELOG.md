@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `set_metric()` of `MasterProblemBlock`, a diagonal metric w of the
+  proximal stabilizing term, which becomes
+  ( 1 / 2t ) sum_j d_j^2 / w_j in the primal master and
+  ( t / 2 ) sum_j w_j z_j^2 in the dual one, i.e., the Euclidean term in
+  the variables x_j / sqrt( w_j ); the cuts do not depend on w, which can
+  therefore change at a serious step with the bundle kept as it is.
+  `get_dual_norm_squared()` and `get_conjugate_stabilization()` give the
+  dual norm in the metric, and a `MasterProblemMod` of the new type
+  `MetricChanged` is issued; only the proximal stabilization takes it, not
+  with the fixed curvature of the dual master [see `MasterProblemBlock.h`].
+
 - `reduced_cost()`, which reconstructs the reduced cost of a `ColVariable`
   out of the dual values stored in the `RowConstraint` where it is active,
   i.e., the derivative of the Lagrangian function with respect to it, with

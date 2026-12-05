@@ -269,6 +269,7 @@ void MasterProblemBlock::clear()
  // master does not start with them [see set_zeroth_quadratic() and
  // set_integer(), which do nothing if given what they already have]
  f_rho.clear();
+ f_metric.clear();
  f_integer.clear();
  f_has_integer = false;
 
@@ -957,6 +958,7 @@ void MasterProblemBlock::CreatePrimalMP( stabilization_type Stbl )
        "MasterProblemBlock::CreatePrimalMP: the level row is linear in the "
        "model, hence it cannot carry the quadratic 0-th component" ) );
 
+ check_metric( Stbl , true );
  StblType = Stbl;
  IsPrimal = true;
  f_dual_level_probe_active = false;
@@ -1222,17 +1224,18 @@ void MasterProblemBlock::generate_primal_objective( void )
   * ( rho_j / 2 ) x_bar_j^2 being a constant that only the value sees. With
   * rho == 0 nothing changes. */
 
- const double quad_coeff = level_probe ? 1.0 / ( 2.0 * t_stab )
-                                       : pure_level ? 0.5
-                                       : ( has_quad ? 1.0 / ( 2.0 * t_stab )
-                                                    : 0.0 );
  for( int i = 0 ; i < NumVars ; ++i ) {
+  const double ti = t_of( i );  // t times the weight of the metric
+  const double quad_coeff = level_probe ? 1.0 / ( 2.0 * ti )
+                                        : pure_level ? 0.5
+                                        : ( has_quad ? 1.0 / ( 2.0 * ti )
+                                                     : 0.0 );
   double lin_coeff = level_probe
                      ? ( f_linear_part[ i ] +
-                         ( f_v2_form ? - f_x_bar[ i ] / t_stab : 0.0 ) )
+                         ( f_v2_form ? - f_x_bar[ i ] / ti : 0.0 ) )
                      : pure_level ? ( f_v2_form ? - f_x_bar[ i ] : 0.0 )
                      : ( ( f_v2_form && has_quad )
-                         ? - f_x_bar[ i ] / t_stab : 0.0 );
+                         ? - f_x_bar[ i ] / ti : 0.0 );
   /* The linear part b is not here at build time, being installed by
    * set_linear_part() into the Objective once it exists: the rho * x_bar
    * shift that goes with it is therefore added by refresh_primal_objective(),
@@ -1283,6 +1286,7 @@ void MasterProblemBlock::CreateDualMP( stabilization_type Stbl )
        std::to_string( int( Stbl ) ) +
        " is reserved but not yet implemented" ) );
 
+ check_metric( Stbl , false );
  StblType = Stbl;
  IsPrimal = false;
  if( has_trust_region() )  // no lazy reference [see set_xref_tol()]
@@ -1782,10 +1786,10 @@ void MasterProblemBlock::generate_dual_objective( void )
 
  z_obj_idx.clear();
  z_obj_idx.reserve( NumVars );
- const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
-                                                ? 0.5 : t_stab / 2.0 )
-                                      : 0.0;
  for( int j = 0 ; j < NumVars ; ++j ) {
+  const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+                                                 ? 0.5 : t_of( j ) / 2.0 )
+                                     : 0.0;
   z_obj_idx.push_back( int( triples.size() ) );
   triples.emplace_back( Var_z_idx[ j ] , 0.0 , quad_coeff );
   }
@@ -2518,11 +2522,18 @@ sp_Mod MasterProblemBlock::forward_to_mirrors(
 double MasterProblemBlock::get_dual_norm_squared( void ) const
 {
  const auto z = get_z_vector();
- return( std::transform_reduce(
-            z.cbegin() , z.cend() , 0.0 , std::plus<>() ,
-            []( double zj ) {
-             return( zj * zj );
-             } ) );
+ if( f_metric.empty() )
+  return( std::transform_reduce(
+             z.cbegin() , z.cend() , 0.0 , std::plus<>() ,
+             []( double zj ) {
+              return( zj * zj );
+              } ) );
+
+ // the norm dual to that of the stabilizing term [see set_metric()]
+ double s = 0.0;
+ for( std::size_t j = 0 ; j < z.size() ; ++j )
+  s += f_metric[ j ] * z[ j ] * z[ j ];
+ return( s );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2542,11 +2553,8 @@ double MasterProblemBlock::get_conjugate_stabilization( double t ) const
   return( nz > 0.0 ? t * nz : 0.0 );
   }
 
- return( t / 2.0 * std::transform_reduce(
-                      z.cbegin() , z.cend() , 0.0 , std::plus<>() ,
-                      []( double zj ) {
-                       return( zj * zj );
-                       } ) );
+ // in the metric of set_metric(), if any [see get_dual_norm_squared()]
+ return( t / 2.0 * get_dual_norm_squared() );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3399,8 +3407,10 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
   const auto zt = has_trust_region() ? get_d_vector() : get_z_vector();
   double dot = 0.0;
   const std::size_t n = std::min( zk.size() , zt.size() );
+  // d* = - t W z* in proximal mode [see set_metric()]
+  const bool weighted = ( ! has_trust_region() ) && ( ! f_metric.empty() );
   for( std::size_t j = 0 ; j < n ; ++j )
-   dot += zk[ j ] * zt[ j ];
+   dot += zk[ j ] * zt[ j ] * ( weighted ? f_metric[ j ] : 1.0 );
   return( has_trust_region() ? dot - sigma_k
                              : - sigma_k - step_scale * dot );
   }
@@ -3537,8 +3547,8 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
   if( t_stab > 0.0 &&
       ( StblType == kProximal || StblType == kDoublyStabilized ||
         StblType == kLevel ) )
-   for( auto & zj : out )
-    zj = - zj / t_stab;
+   for( std::size_t j = 0 ; j < out.size() ; ++j )
+    out[ j ] = - out[ j ] / t_of( int( j ) );
   else
    std::fill( out.begin() , out.end() , 0.0 );
   return( out );
@@ -3677,9 +3687,10 @@ std::vector< double > MasterProblemBlock::get_d_vector( void ) const
   return( out );
   }
 
- // dual MP, proximal stabilization: d* = -t * z*
+ // dual MP, proximal stabilization: d* = -t W z* [see set_metric()]
+ int j = 0;
  for( const auto & zj : Var_z )
-  out.push_back( - t_stab * zj.get_value() / z_scale() );
+  out.push_back( - t_of( j++ ) * zj.get_value() / z_scale() );
  return( out );
  }
 
@@ -5111,13 +5122,13 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
-                                                ? 0.5 : t_stab / 2.0 )
-                                    : 0.0;
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ( ! iterate ) && ( f_xref_tol > 0.0 ) &&
                    ( int( f_x_ref.size() ) == NumVars );
  for( int j = 0 ; j < NumVars ; ++j ) {
+  const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+                                                 ? 0.5 : t_of( j ) / 2.0 )
+                                     : 0.0;
   double lin_coeff = 0.0;
   if( iterate )
    lin_coeff = sgn * f_x_bar[ j ];
@@ -5404,7 +5415,8 @@ void MasterProblemBlock::append_coordinate_state( int n , ModParam issueMod )
  if( int( f_x_bar.size() ) != old_n ||
      int( f_linear_part.size() ) != old_n ||
      wrong_optional_size( f_x_ref ) || wrong_optional_size( f_L ) ||
-     wrong_optional_size( f_U ) || wrong_optional_size( f_rho ) )
+     wrong_optional_size( f_U ) || wrong_optional_size( f_rho ) ||
+     wrong_optional_size( f_metric ) )
   throw( std::logic_error(
        "MasterProblemBlock::append_coordinate_state: inconsistent caches" ) );
 
@@ -5442,6 +5454,8 @@ void MasterProblemBlock::append_coordinate_state( int n , ModParam issueMod )
   f_U.resize( new_n , Inf< double >() );
  if( ! f_rho.empty() )
   f_rho.resize( new_n , 0.0 );
+ if( ! f_metric.empty() )  // a new coordinate has the Euclidean weight
+  f_metric.resize( new_n , 1.0 );
  if( ! f_integer.empty() )  // a new coordinate is continuous
   f_integer.resize( new_n , false );
 
@@ -5633,16 +5647,16 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
   const bool level_probe = has_initial_level_objective();
   const bool has_quad = pure_level || ( StblType == kProximal ) ||
                         ( StblType == kDoublyStabilized );
-  const double quad = level_probe ? 1.0 / ( 2.0 * t_stab )
-                                  : pure_level ? 0.5
-                                  : has_quad ? 1.0 / ( 2.0 * t_stab ) : 0.0;
-
   for( int j = first ; j < last ; ++j ) {
+   const double tj = t_of( j );  // t times the weight of the metric
+   const double quad = level_probe ? 1.0 / ( 2.0 * tj )
+                                   : pure_level ? 0.5
+                                   : has_quad ? 1.0 / ( 2.0 * tj ) : 0.0;
    double linear = ( pure_level && ! level_probe )
                    ? 0.0 : f_linear_part[ j ];
    if( f_v2_form && has_quad )
     linear -= ( pure_level && ! level_probe )
-              ? f_x_bar[ j ] : f_x_bar[ j ] / t_stab;
+              ? f_x_bar[ j ] : f_x_bar[ j ] / tj;
    if( ( ! f_v2_form ) && ( ! f_rho.empty() ) )
     linear += f_rho[ j ] * f_x_bar[ j ];
 
@@ -5678,8 +5692,10 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad = has_quad ? - sgn * ( ( true_level || z_scaled() )
-                                          ? 0.5 : t_stab / 2.0 ) : 0.0;
+ const auto quad = [ & ]( int j ) {
+  return( has_quad ? - sgn * ( ( true_level || z_scaled() )
+                               ? 0.5 : t_of( j ) / 2.0 ) : 0.0 );
+  };
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ! iterate && ( f_xref_tol > 0.0 ) &&
                    ( int( f_x_ref.size() ) == NumVars );
@@ -5691,7 +5707,7 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
    linear = sgn * f_x_bar[ j ];
   else if( lazy )  // [see set_x_bar()]
    linear = sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
-  triples.emplace_back( Var_z_idx[ j ] , linear / z_scale() , quad );
+  triples.emplace_back( Var_z_idx[ j ] , linear / z_scale() , quad( j ) );
   }
 
  std::vector< double > lower( n ) , upper( n );
@@ -5921,6 +5937,7 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
  check_size( f_L , true , "lower bounds" );
  check_size( f_U , true , "upper bounds" );
  check_size( f_rho , true , "quadratic coefficients" );
+ check_size( f_metric , true , "metric" );
 
  // a linear constraint on a coordinate that goes would lose a term, i.e.,
  // be a different constraint, which only its owner can write
@@ -6196,6 +6213,7 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
   compact( f_L );
   compact( f_U );
   compact( f_rho );
+  compact( f_metric );
   if( ! f_integer.empty() ) {
    compact( f_integer );
    f_has_integer = std::find( f_integer.begin() , f_integer.end() , true ) !=
@@ -6513,16 +6531,16 @@ void MasterProblemBlock::refresh_primal_objective( void )
  const bool level_probe = has_initial_level_objective();
  const bool has_quad = pure_level || ( StblType == kProximal ||
                                       StblType == kDoublyStabilized );
- const double quad = level_probe ? 1.0 / ( 2.0 * t_stab )
-                                 : pure_level ? 0.5
-                                : ( has_quad ? 1.0 / ( 2.0 * t_stab )
-                                             : 0.0 );
-
  std::vector< double > linear( NumVars );
- std::vector< double > quadratic( NumVars , quad );
- if( ! f_rho.empty() )
-  for( int j = 0 ; j < NumVars ; ++j )
+ std::vector< double > quadratic( NumVars );
+ for( int j = 0 ; j < NumVars ; ++j ) {
+  const double tj = t_of( j );  // t times the weight of the metric
+  quadratic[ j ] = level_probe ? 1.0 / ( 2.0 * tj )
+                               : pure_level ? 0.5
+                               : ( has_quad ? 1.0 / ( 2.0 * tj ) : 0.0 );
+  if( ! f_rho.empty() )
    quadratic[ j ] += f_rho[ j ] / 2.0;
+  }
  bool changed = false;
 
  for( int j = 0 ; j < NumVars ; ++j ) {
@@ -6531,7 +6549,7 @@ void MasterProblemBlock::refresh_primal_objective( void )
    if( pure_level && ! level_probe )
     linear[ j ] -= f_x_bar[ j ];
    else
-    linear[ j ] -= f_x_bar[ j ] / t_stab;
+    linear[ j ] -= f_x_bar[ j ] / t_of( j );
    }
   if( ( ! f_v2_form ) && ( ! f_rho.empty() ) )
    linear[ j ] += f_rho[ j ] * f_x_bar[ j ];  // only the translated form
@@ -6770,6 +6788,62 @@ void MasterProblemBlock::set_zeroth_quadratic( const std::vector< double > &
  f_primal_objective_dirty = true;
 
  }  // end( MasterProblemBlock::set_zeroth_quadratic )
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::check_metric( int stbl , bool primal ) const
+{
+ if( f_metric.empty() )
+  return;
+
+ if( stbl != kProximal )
+  throw( std::logic_error( "MasterProblemBlock::check_metric: the metric "
+                           "only goes with the proximal stabilization" ) );
+
+ if( ( ! primal ) && f_fix_curv )
+  throw( std::logic_error( "MasterProblemBlock::check_metric: the metric "
+                           "does not go with the fixed curvature of the "
+                           "dual MP" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::set_metric( std::vector< double > w )
+{
+ if( ( ! w.empty() ) && ( int( w.size() ) != NumVars ) )
+  throw( std::invalid_argument( "MasterProblemBlock::set_metric: w must "
+                                "have one entry per Variable" ) );
+ for( const auto wj : w )
+  if( ( ! ( wj > 0.0 ) ) || ( ! std::isfinite( wj ) ) )
+   throw( std::invalid_argument( "MasterProblemBlock::set_metric: w must be "
+                                 "positive and finite" ) );
+
+ if( w == f_metric )
+  return;
+
+ // the stabilization is known once the MP is created, until then the check
+ // is done there
+ auto old = std::move( f_metric );
+ f_metric = std::move( w );
+ if( f_abs_rep ) {
+  try {
+   check_metric( StblType , IsPrimal );
+   }
+  catch( ... ) {
+   f_metric = std::move( old );
+   throw;
+   }
+  }
+
+ // the coefficients of t are those of t w_j: set_t() rebuilds them, at once
+ // in the dual MP and at the next solve in the primal one
+ set_t( t_stab );
+
+ if( anyone_there_for( Modification::eModPhys ) )
+  add_Modification( std::make_shared< MasterProblemMod >(
+                            this , MasterProblemMod::MetricChanged ) );
+
+ }  // end( MasterProblemBlock::set_metric )
 
 /*--------------------------------------------------------------------------*/
 
@@ -7622,7 +7696,6 @@ void MasterProblemBlock::set_t( double t )
  // Refresh only the quadratic coefficient; the linear coefficient carries
  // the centre-dependent z term installed by set_x_bar().
  const double sgn = IsConvex ? -1.0 : 1.0;
- const double quad_coeff = - sgn * t_stab / 2.0;
 
  // one term of the Objective per variable, and t may change at every
  // iteration of the caller: they go in one channel, so that a Solver able to
@@ -7634,7 +7707,7 @@ void MasterProblemBlock::set_t( double t )
   const double lin_coeff = dqf->get_linear_coefficient(
                                   DQuadFunction::Index( z_obj_idx[ i ] ) );
   dqf->modify_term( DQuadFunction::Index( z_obj_idx[ i ] ) ,
-                    lin_coeff , quad_coeff ,
+                    lin_coeff , - sgn * t_of( i ) / 2.0 ,
                     tpar );
   }
 
