@@ -23,30 +23,52 @@
  * - the **primal** form reads
  *   \f[
  *     \begin{array}{lll}
- *       \min & b d + \sum_k v^k + \frac{1}{2t} \| d \|^2_2 & \\
- *       \mbox{s.t.} & v^k \geq g^k_i d + \alpha^k_i
+ *       \min & b x + \sum_k v^k + \frac{1}{2t} \| x - \bar{x} \|^2_2 & \\
+ *       \mbox{s.t.} & v^k \geq g^k_i x + \alpha^k_i
  *                   & \forall i \in B^k \qquad (P) \\
  *                   & v^k \geq LB^k &
  *     \end{array}
  *   \f]
  *
- *   where d is the step from the current stability center x_bar, v^k is
- *   the epigraph variable for component k, and (g^k_i, alpha^k_i) are the
- *   linearizations (cuts) of the k-th component, whose set is B^k;
+ *   where \f$ \bar{x} \f$ is the current stability center, v^k is the
+ *   epigraph variable for component k, and \f$ ( g^k_i , \alpha^k_i ) \f$
+ *   are the linearizations (cuts) \f$ \alpha^k_i + g^k_i x \f$ of the k-th
+ *   component, whose set is B^k, \f$ \alpha^k_i \f$ being the constant term
+ *   as in C05Function; in the translated form the variables are the step
+ *   \f$ d = x - \bar{x} \f$, and each cut reads
+ *   \f$ v^k \geq g^k_i d + f^k( \bar{x} ) - \sigma^k_i \f$, with
+ *   \f$ \sigma^k_i = f^k( \bar{x} ) - \alpha^k_i - g^k_i \bar{x} \geq 0 \f$
+ *   its linearization error at \f$ \bar{x} \f$;
  *
  * - the **dual** form reads
  *   \f[
  *     \begin{array}{lll}
- *       \max & \sum_k \sum_i \theta^k_i ( c^k - \bar{x} A^k ) u^k_i
- *              + \bar{x} z - \frac{t}{2} \| z \|^2_2
- *              - \sum_k \sum_i \theta^k_i \alpha^k_i & \\
+ *       \max & \sum_k \sum_i \theta^k_i \alpha^k_i
+ *              + \sum_k \gamma^k LB^k
+ *              + \bar{x} z - \frac{t}{2} \| z \|^2_2 & \\
  *       \mbox{s.t.} & \sum_i \theta^k_i + \gamma^k = \lambda
  *                   & \forall k \qquad (D) \\
- *                   & z = b - \sum_k A^k ( \sum_i \theta^k_i u^k_i ) & \\
+ *                   & z = \lambda b + \sum_k \sum_i \theta^k_i g^k_i & \\
  *                   & \theta^k_i \geq 0 \, , \; \gamma^k \geq 0 \, , \;
  *                     \lambda \geq 0 &
  *     \end{array}
  *   \f]
+ *
+ *   where \f$ \lambda = 1 \f$ under the proximal stabilization with no
+ *   global bound, and then \f$ x^* = \bar{x} - t z^* \f$.
+ *   The global lower bound \f$ b x + \sum_k v^k \geq LB \f$ and the level
+ *   row \f$ b x + \sum_k v^k \leq f_{lev} \f$ of (P) give the multipliers
+ *   \f$ r \geq 0 \f$ and \f$ \omega \geq 0 \f$, the terms
+ *   \f$ LB \, r - f_{lev} \, \omega \f$ in the objective of (D) and the row
+ *   \f$ \lambda + r - \omega = 1 \f$ (= 0 under the pure level, whose
+ *   quadratic term is \f$ - \frac{1}{2} \| z \|^2_2 \f$). The per-component
+ *   bounds LB^k enter through \f$ \gamma^k \f$, the global one through r.
+ *   In the Lagrangian case \f$ f^k( x ) = \max \{ c^k u - x A^k u :
+ *   u \in U^k \} \f$ one has \f$ \alpha^k_i = c^k u^k_i \f$ and
+ *   \f$ g^k_i = - A^k u^k_i \f$, hence
+ *   \f$ z = \lambda b - \sum_k A^k ( \sum_i \theta^k_i u^k_i ) \f$.
+ *   Both forms are written here for a convex f, the concave case being
+ *   symmetric;
  *
  *   plus the additional native u^k variables and constraints of any "easy"
  *   component k (its compact polyhedral description being directly inserted

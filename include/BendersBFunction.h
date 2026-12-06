@@ -71,9 +71,9 @@ namespace SMSpp_di_unipi_it
  *
  * 1) A "base" Block B, representing an optimization problem of the form
  *
- *        (B)    min { c(y) : w <= E(y) <= z, y \in Y },
+ *        (B)    min { c(y) : l <= E(y) <= u, y \in Y },
  *
- *    where c, w, and z are vectors of appropriate sizes, E is a function of
+ *    where c, l, and u are vectors of appropriate sizes, E is a function of
  *    y, and Y is a convex set. We assume that the set Y is represented by a
  *    set of RowConstraint and bounds on the variables y. This will be the
  *    one, and only, sub-Block of BendersBFunction (when "seen" as a Block).
@@ -95,7 +95,7 @@ namespace SMSpp_di_unipi_it
  *
  *        (P)    phi(x) = min { c(y) : (g - Fx) <= E(y) <= (h - Fx), y \in Y },
  *
- *    we see that (P) assumes the form of (B) with w = g - Fx and z = h -
+ *    we see that (P) assumes the form of (B) with l = g - Fx and u = h -
  *    Fx. The BendersBFunction represents the function phi whose underlying
  *    optimization problem is given by (B). The variables x are the active
  *    Variables of this BendersBFunction. As it can be seen in (P), the left-
@@ -103,7 +103,7 @@ namespace SMSpp_di_unipi_it
  *    x. The Block B, however, does not depend on x. In order to have the
  *    left- and right-hand sides of the constraints in (B) dependent on x, we
  *    consider the mappings "x -> g - Fx" and "x -> h - Fx", which are used to
- *    update the left- and right-hand sides w and z of the constraints in (B)
+ *    update the left- and right-hand sides l and u of the constraints in (B)
  *    according to the values of the variables x.
  *
  *    These mappings are bunched together into a single mapping M defined by
@@ -2156,7 +2156,9 @@ void print( std::ostream & output ) override {
  /** This method returns true only if this BendersBFunction is convex. If this
   * BendersBFunction has no sub-Block or the sense of the Objective of its
   * sub-Block is maximization, then this method returns false. Otherwise, it
-  * returns true. */
+  * returns true. Convexity is assumed, not checked: the answer only relies
+  * on the sense of the Objective, and it is correct when Y is convex and
+  * the sub-Block has no integer variables. */
 
  bool is_convex( void ) override;
 
@@ -2165,8 +2167,9 @@ void print( std::ostream & output ) override {
  /** This method returns true only if this BendersBFunction is concave. If
   * this BendersBFunction has no sub-Block or the sense of the Objective of
   * its sub-Block is minimization, then this method returns false. Otherwise,
-  * it returns true.
-  */
+  * it returns true. Concavity is assumed, not checked: the answer only
+  * relies on the sense of the Objective, and it is correct when Y is convex
+  * and the sub-Block has no integer variables. */
 
  bool is_concave( void ) override;
 

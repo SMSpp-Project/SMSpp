@@ -3517,10 +3517,10 @@ class LagBFunction : public C05Function , public Block
 /*------------------------- CLASS LagBFunctionMod --------------------------*/
 /*--------------------------------------------------------------------------*/
 /// class to describe modifications specific to a LagBFunction
-/** Derived class from C0FunctionMod to describe modifications to a
- * LagBFunction. This obviously "keeps the same interface" as C0FunctionMod,
+/** Derived class from C05FunctionMod to describe modifications to a
+ * LagBFunction. This obviously "keeps the same interface" as C05FunctionMod,
  * so that it can be used by Solver and/or Block just relying on the
- * C0Function interface, but it also add LagBFunction-specific information,
+ * C05Function interface, but it also add LagBFunction-specific information,
  * so that Solver and/or Block can actually react in LagBFunction-specific
  * if they want to.
  *
