@@ -54,7 +54,7 @@ void runAllTests()
  // test GetsParameterDefaultValues
  assert( fun.Function::get_dflt_int_par( Function::intMaxIter ) ==
          Inf< int >() );
- assert( fun.Function::get_dflt_int_par( Function::intMaxThread ) == 0 );
+ assert( fun.Function::get_dflt_int_par( Function::intMaxThread ) == 1 );
  assert( fun.Function::get_dflt_dbl_par( Function::dblMaxTime ) ==
          Inf< double >() );
  assert( fun.Function::get_dflt_dbl_par( Function::dblRelAcc ) == 1e-6 );

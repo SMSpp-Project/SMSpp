@@ -152,6 +152,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `intMaxThread` of `ThinComputeInterface` follows the convention of the
+  solvers of MILP and of OpenMP: 1 means that `compute()` only uses the
+  calling thread, k > 1 at most k threads, the calling one included, and 0
+  as many as the `:ThinComputeInterface` sees fit, up to all the cores, which
+  `ThinComputeInterface::max_thread()` gives; the default of `Solver` and of
+  `Function` is 1, where it was 0, which meant only the calling thread
+
 - `BendersBFunction` asks the `Solver` of its inner `Block` for the dual
   solution of the last `compute()` once, and computes the coefficients of
   its diagonal linearization once, rather than in each of

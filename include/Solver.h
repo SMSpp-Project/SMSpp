@@ -1996,7 +1996,7 @@ class Solver : public ThinComputeInterface
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
   static const std::array< int , 5 > dflt_int_par = {
    Inf< int >() ,  // intMaxIter
-   0 ,             // intMaxThread
+   1 ,             // intMaxThread
    0 ,             // intEverykIt
    1 ,             // intMaxSol
    0               // intLogVerb

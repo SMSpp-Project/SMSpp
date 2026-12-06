@@ -1454,7 +1454,7 @@ static void test_Solver_parameters( void )
  assert( fake.get_num_dbl_par() == Solver::dblLastAlgPar );
  assert( fake.get_num_str_par() == Solver::strLastAlgPar );
  assert( fake.get_dflt_int_par( Solver::intMaxIter ) == Inf< int >() );
- assert( fake.get_dflt_int_par( Solver::intMaxThread ) == 0 );
+ assert( fake.get_dflt_int_par( Solver::intMaxThread ) == 1 );
  assert( fake.get_dflt_int_par( Solver::intEverykIt ) == 0 );
  assert( fake.get_dflt_int_par( Solver::intMaxSol ) == 1 );
  assert( fake.get_dflt_int_par( Solver::intLogVerb ) == 0 );
