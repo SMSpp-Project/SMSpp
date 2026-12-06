@@ -1904,6 +1904,17 @@ class LagBFunction : public C05Function , public Block
 /** @name Methods describing the behavior of the LagBFunction
  *  @{ */
 
+ /// tells whether a linearization is available
+ /** A diagonal linearization is c x^* + y ( A x^* + b ), with x^* the
+  * solution of the inner Solver: it bounds the Lagrangian function from
+  * above (for a minimization inner Block) only if x^* is feasible, hence it
+  * is available only if the inner Solver has a solution and says that it is
+  * feasible [see Solver::is_var_feasible()]. An inner Solver that stops
+  * before optimality may have neither: say, a LagrangianDualSolver stopped
+  * at a target has a convexified solution that violates the relaxed
+  * Constraint, and then there is no linearization. A vertical one is
+  * available if the inner Solver has an unbounded direction. */
+
  bool has_linearization( bool diagonal = true ) override;
 
 /*--------------------------------------------------------------------------*/

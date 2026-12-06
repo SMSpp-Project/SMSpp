@@ -256,6 +256,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagBFunction::has_linearization()` gives a diagonal linearization only if
+  the solution of the inner Solver is feasible [see
+  `Solver::is_var_feasible()`]: c x^* + y ( A x^* + b ) bounds the
+  Lagrangian function only for a feasible x^*, and a LagrangianDualSolver as
+  inner Solver, stopped at a target, has a convexified solution that
+  violates the relaxed Constraint, whose "linearization" cut the function;
+  a LagrangianDualSolver over LagBFunction whose inner Solver is in turn a
+  LagrangianDualSolver, with targets and without easy components, then
+  stopped with an inexact oracle at a wrong value
+
 - `BendersBFunction` gives the CDASolver of its sub-Block `dblAbsAcc`,
   `dblUpCutOff` and `dblLwCutOff` divided by `inner_weight()`, the cutoffs
   swapped with a negative weight, and `get_dbl_par()` gives them back

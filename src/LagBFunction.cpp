@@ -1957,8 +1957,13 @@ bool LagBFunction::has_linearization( bool diagonal )
  if( ! is )
   throw( std::logic_error(
 		 "LagBFunction::has_linearization called with no Solver" ) );
- // true if the first linearization of the related type exists
- bool newlin = diagonal ? is->has_var_solution() : is->has_var_direction();
+ // true if the first linearization of the related type exists; a diagonal
+ // one needs a feasible solution x^*, since c x^* + y ( A x^* + b ) bounds
+ // the Lagrangian function only for x^* in the feasible set of the inner
+ // Block, which the solution of an inner Solver that stops early (say, a
+ // Lagrangian Dual at a target) need not be
+ bool newlin = diagonal ? ( is->has_var_solution() && is->is_var_feasible() )
+                        : is->has_var_direction();
 
  if( newlin ) {                  // the Solver has the desired stuff
   VarSol = diagonal;             // set the type of the Solution
