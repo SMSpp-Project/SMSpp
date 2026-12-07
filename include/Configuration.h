@@ -1411,6 +1411,12 @@ template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::clear( void );
 
+/// the number of entries, then each key with its Configuration
+/** A negative or unreadable number of entries and a key without its
+ * Configuration throw std::invalid_argument, a key given twice keeps the
+ * last value (the previous one being deleted), and a number of entries
+ * larger than those in the stream is tolerated at its end. */
+
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::load( std::istream & input );

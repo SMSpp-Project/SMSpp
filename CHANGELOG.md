@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   differential flag being kept; hence, a `BlockConfig` that differs from
   another one in a slot (e.g., the threshold of the separation of its
   dynamic constraints) is written as the other one followed by that slot
-  alone [see `BlockConfig::merge_overrides()`].
+  alone; a negative number of slots, an unknown slot and a slot without its
+  `Configuration` are refused [see `BlockConfig::merge_overrides()`].
 
 - `reduced_cost()`, which reconstructs the reduced cost of a `ColVariable`
   out of the dual values stored in the `RowConstraint` where it is active,
@@ -268,8 +269,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - the differential override `*file.txt +` of a meta-configuration refuses a
   negative number of entries, which was read as a huge one and swallowed
   the Configuration that followed, and an entry without its Configuration
-  at the end of the stream, which emptied the entry; the same holds for the
-  override of a `BlockConfig` [see `BlockConfig::merge_overrides()`].
+  at the end of the stream, which emptied the entry; its `load()` refuses a
+  negative or unreadable number of entries and a key without its
+  Configuration as well, and deletes the Configuration of a key given twice,
+  and those of the map it empties with a count of 0, instead of leaking
+  them.
 
 - `LagBFunction::has_linearization()` gives a diagonal linearization only if
   the solution of the inner Solver is feasible [see

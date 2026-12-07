@@ -1196,18 +1196,15 @@ static void test_BlockConfig_override( void )
 		     1 ) );
  delete c;
 
+ // a wrong override nested in a slot is refused as well
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_bc.txt +\n"
+	       "1  structure *tests_Configuration_bc.txt + 1 constraints *\n" );
+    } ) );
+
  std::filesystem::remove( "tests_Configuration_bc.txt" );
  std::filesystem::remove( "tests_Configuration_bc_extra.txt" );
- // the same for the body of a meta-configuration
- write_file( "tests_Configuration_meta.txt" ,
-	     "SimpleConfiguration<std::map<std::string,Configuration*>> 0\n" );
- assert( throws< std::invalid_argument >( []() {
-    from_text( "*tests_Configuration_meta.txt + 1 BlockConfig" ); } ) );
- assert( throws< std::invalid_argument >( []() {
-    from_text( "*tests_Configuration_meta.txt + -1" ); } ) );
-
  std::filesystem::remove( "tests_Configuration_bc0.txt" );
- std::filesystem::remove( "tests_Configuration_meta.txt" );
 
  std::cout << "BlockConfig differential override: OK" << std::endl;
  }
@@ -2679,9 +2676,37 @@ static void test_map_override( void )
  assert( value_of< int >( m->f_value.at( "C" ) ) == 3 );
  delete m;
 
- // an empty body changes nothing
+ // an empty body changes nothing, also at the end of the stream
  m = text_as< SC_map >( "*" + file( "map.txt" ) + " + 0" );
  assert( m && ( m->f_value.size() == 3 ) );
+ delete m;
+ m = text_as< SC_map >( "*" + file( "map.txt" ) + " +" );
+ assert( m && ( m->f_value.size() == 3 ) );
+ delete m;
+
+ // a negative count and a key without its Configuration are refused
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*" + file( "map.txt" ) + " + -1" ); } ) );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*" + file( "map.txt" ) + " + 1 A" ); } ) );
+
+ // the full text of a meta-configuration refuses a truncated body, and a
+ // negative or unreadable count, as well, and a key given twice keeps the
+ // last value
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "SimpleConfiguration<std::map<std::string,Configuration*>>"
+	       " 1 A" ); } ) );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "SimpleConfiguration<std::map<std::string,Configuration*>>"
+	       " -1" ); } ) );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "SimpleConfiguration<std::map<std::string,Configuration*>>"
+	       " x A SimpleConfiguration<int> 1" ); } ) );
+ m = text_as< SC_map >( "SimpleConfiguration<std::map<std::string,"
+			"Configuration*>> 2 A SimpleConfiguration<int> 1 "
+			"A SimpleConfiguration<int> 2" );
+ assert( m && ( m->f_value.size() == 1 ) &&
+	 ( value_of< int >( m->f_value.at( "A" ) ) == 2 ) );
  delete m;
 
  std::cout << "override of a meta-configuration: OK" << std::endl;

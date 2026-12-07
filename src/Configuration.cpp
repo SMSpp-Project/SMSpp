@@ -852,24 +852,48 @@ template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::load( std::istream & input )
 {
- size_t k = 0;
+ long k = 0;
  input >> eatcomments;
  if( ! input.eof() )
   input >> k;
+ if( input.fail() || ( k < 0 ) )
+  throw( std::invalid_argument( "SimpleConfiguration::load: stream read "
+                                "error" ) );
 
  if( ! k ) {
+  for( auto & [ key , val ] : f_value )
+   delete val;
   f_value.clear();
   return;
   }
 
+ // a count larger than the entries is tolerated at the end of the stream, as
+ // it always has been, while a key without its Configuration is refused
  while( k-- ) {
   if( input.eof() )
    break;
 
   std::string ti;
   input >> eatcomments >> ti;
+  if( input.fail() )
+   throw( std::invalid_argument( "SimpleConfiguration::load: stream read "
+                                 "error" ) );
+
+  // a key without its Configuration is a truncated body, not a nullptr
+  input >> eatcomments;
+  if( input.eof() )
+   throw( std::invalid_argument( "SimpleConfiguration::load: key " + ti +
+                                 " without its Configuration" ) );
+
   auto ci = Configuration::deserialize( input );
-  f_value[ ti ] = ci;
+  // a key given twice: the last one wins, and the previous one is deleted
+  auto it = f_value.find( ti );
+  if( it != f_value.end() ) {
+   delete it->second;
+   it->second = ci;
+   }
+  else
+   f_value[ ti ] = ci;
   }
  }
 

@@ -9884,8 +9884,8 @@ class BlockConfig : public Configuration {
   * BlockConfig read out of the file by it. The body is the number k of the
   * slots that change, followed by k pairs, each the name of a slot and its
   * Configuration in any of the forms of Configuration::deserialize(
-  * std::istream & ) ('*' for nullptr included); the names are those of the
-  * groups of serialize( netCDF::NcGroup ), i.e., "structure",
+  * std::istream & ) ('*' included, which empties the slot); the names are
+  * those of the groups of serialize( netCDF::NcGroup ), i.e., "structure",
   * "static_constraints", "dynamic_constraints", "static_variables",
   * "dynamic_variables", "objective", "is_feasible", "is_optimal",
   * "solution" and "extra". Each Configuration replaces that of its slot
