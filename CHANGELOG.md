@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Block::get_fixing_penalties()`, by which a Block that can compute them
+  cheaply gives, for each of its free binary ColVariable, by how much its
+  optimal value with the current Objective gets worse if the Variable is
+  fixed to 0 or to 1, i.e., what a Lagrangian method uses to fix by reduced
+  cost or to choose the Variable that a restricted problem keeps free; the
+  base Block gives none
+
+- the latent entities of a restricted formulation: a Block whose abstract
+  representation is a restriction of its problem, grown along the way, names
+  by an index the parts that its Solver sees and that have no Variable yet
+  (e.g., the arcs that no path has used), `get_latent_coefficients()` of an
+  ancestor gives the coefficients that a Constraint of it has on them, and
+  `set_latent_costs()` and `get_latent_solution()` carry the costs and the
+  solution to and from the Block; `LagBFunction` keeps the latent terms of
+  each relaxed Constraint (`set_latent_terms()`), gives the Lagrangian costs
+  of the latent entities to its inner Block, and throws if a linearization
+  is read from a solution that has any
+
 - the differential override `*file.txt +` of the text format also for a
   `BlockConfig`, whose body is the number of the slots that change followed
   by, for each of them, its name (that of its group in netCDF) and its

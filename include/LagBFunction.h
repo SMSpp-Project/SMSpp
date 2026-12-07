@@ -35,6 +35,8 @@
 
 #include <limits>
 
+#include <unordered_map>
+
 #include <utility>
 
 #include "Block.h"
@@ -1608,6 +1610,58 @@ class LagBFunction : public C05Function , public Block
  void add_dual_pairs( v_dual_pair && lp , ModParam issueMod = eNoBlck );
 
 /*--------------------------------------------------------------------------*/
+ /// sets the latent coefficients of the Lagrangian term of a multiplier
+ /** Sets to \p coeffs the latent coefficients of the Lagrangian term of the
+  * multiplier \p y, i.e., the pairs ( j , a ), sorted by j, of the latent
+  * entities j of the inner Block [see Block::get_latent_coefficients()]
+  * whose Variable, once created, would have coefficient a in the relaxed
+  * constraint of \p y; an empty \p coeffs removes them. Each time the
+  * Lagrangian costs are computed, the inner Block is given those of its
+  * latent entities, i.e., for each j the sum of y a over the multipliers,
+  * divided by the weight of its Objective as the Lagrangian costs of its
+  * Variable are [see Block::set_latent_costs()], so that its Solver looks
+  * at all its problem while its formulation has only a part of it. A
+  * multiplier that is not, or no longer, the one of a Lagrangian term is
+  * ignored.
+  *
+  * The value of a latent entity in a solution of the inner Block cannot
+  * enter the linearizations, which are read from the Variable: a solution
+  * with any latent entity at a nonzero value [see
+  * Block::get_latent_solution()] makes the linearization methods throw, and
+  * it is meant to be turned into Variable first, as BundleSolver does for
+  * an easy component that it evaluates as a hard one [see intDoEasy]. */
+
+ void set_latent_terms( ColVariable * y ,
+                        std::vector< std::pair< Index , double > > && coeffs );
+
+/*--------------------------------------------------------------------------*/
+ /// moves on their new Variable the latent coefficients of opened entities
+ /** Reads from the inner Block the latent entities that have got their
+  * Variable [see Block::get_latent_opened()], and for each of them, j with
+  * Variable x, and each latent coefficient ( j , a ) of the term of a
+  * multiplier y, adds ( x , a ) to that term, i.e., to the LinearFunction
+  * of the dual pair of y, which issues the Modification that any other
+  * addition to it does; j is then no longer latent. Returns the
+  * multipliers whose term has changed, sorted by address, for whoever has
+  * to follow the change at once, e.g., the master problem of a bundle
+  * method for which this is an easy component [see intDoEasy]. */
+
+ std::vector< ColVariable * > latent_to_terms( void );
+
+/*--------------------------------------------------------------------------*/
+ /// true if any latent coefficient has ever been set
+ /** True if set_latent_terms() has ever been given any coefficient, i.e.,
+  * if the abstract representation of the inner Block is a restriction of
+  * its problem, which it stays when its latent entities have all become
+  * Variable: what is computed out of that representation alone (e.g., a
+  * bound of the problem from the bounds of its Variable) is not about the
+  * whole problem. */
+
+ [[nodiscard]] bool has_latent_entities( void ) const {
+  return( f_latent_seen );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// remove the i-th Lagrangian term < y_i , g_i( x ) > from the LagBFunction
  /** Remove the i-th Lagrangian term < y_i , g_i( x ) > from the LagBFunction,
   * i.e., its i-th "active" Variable. If there is no Variable with the given
@@ -1646,6 +1700,20 @@ class LagBFunction : public C05Function , public Block
 
  void remove_variables( Subset && nms , bool ordered = false ,
 			ModParam issueMod = eModBlck ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// writes the solution of the last compute() into the inner Block
+ /** Writes into the Variable of the inner Block the solution (or the
+  * direction) that the inner Solver has found in the last compute(), unless
+  * they hold it already. It is what get_linearization_coefficients() and
+  * get_linearization_constant() do for the last computed linearization, for
+  * whoever wants the solution and not the linearization, say to have the
+  * inner Block generate what its abstract representation lacks to describe
+  * it [see Block::generate_dynamic_variables()]. */
+
+ void solution_to_block( void ) {
+  last_solution_to_block( "solution_to_block" );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// stores the Solution in position i of the global pool to the Block
@@ -2885,6 +2953,10 @@ class LagBFunction : public C05Function , public Block
   for( const auto & dp : LagPairs )
    delete dp.second;
   LagPairs.clear();
+  if( ! m_latent.empty() )
+   f_dirty_Lc = true;  // the latent costs are to be taken away
+  m_latent.clear();
+  m_latent_inv.clear();
   for( auto & CMh : CostMatrix )
    for( auto & col : CMh )
     col.second.clear();
@@ -3212,6 +3284,10 @@ class LagBFunction : public C05Function , public Block
 
 /*--------------------------------------------------------------------------*/
 
+ void last_solution_to_block( const char * caller );
+
+/*--------------------------------------------------------------------------*/
+
  Solver * inner_Solver( void ) const {
   // note: we used to save the pointer to the inner Solver in a field of the
   //       class to avoid having to std::advance()-ing the list each time,
@@ -3291,6 +3367,25 @@ class LagBFunction : public C05Function , public Block
  * structural change). */
 
  bool f_active_dirty;   ///< true if v_active must be rebuilt from CostMatrix
+
+ /// the latent coefficients of the Lagrangian terms, by multiplier
+ std::unordered_map< ColVariable * ,
+                     std::vector< std::pair< Index , double > > > m_latent;
+
+ /// the latent coefficients by entity: ( y , a ) for each term that has it
+ std::unordered_map< Index ,
+                     std::vector< std::pair< ColVariable * , double > > >
+                                                             m_latent_inv;
+
+ /// removes the latent coefficients of the term of \p y, if any
+ void drop_latent( ColVariable * y );
+
+ /// gives CostMatrix a column for each Variable the Objective has got
+ void grow_CostMatrix( void );
+
+ bool f_latent_sent = false;  ///< true if the inner Block has latent costs
+
+ bool f_latent_seen = false;  ///< true if latent coefficients were ever set
 
  bool f_lazy_eval;      /**< selects how a convexified linearization's value
 			 * is kept up to date as the costs change; it is the

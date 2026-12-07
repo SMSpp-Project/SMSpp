@@ -121,6 +121,7 @@
 #include <list>
 #include <netcdf>
 #include <span>
+#include <tuple>
 #include <type_traits>
 
 /*--------------------------------------------------------------------------*/
@@ -131,6 +132,8 @@
 namespace SMSpp_di_unipi_it
 {
 class Variable;            // forward definition of Variable
+
+class ColVariable;         // forward definition of ColVariable
 
 class Constraint;          // forward definition of Constraint
 
@@ -3266,6 +3269,102 @@ class Block : public Observer {
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the penalties of fixing the binary Variable at the current Objective
+ /** For a Block that can compute them cheaply, fills \p pen with one entry
+  * ( v , p0 , p1 ) for each binary ColVariable v of the Block: p0 (p1) is by
+  * how much the optimal value of the Block, with its current Objective and
+  * its current fixings, gets worse if v is fixed to 0 (1), i.e., is larger
+  * for a minimization and smaller for a maximization; it is 0 for the value
+  * v has in an optimal solution, Inf< double >() if v cannot take that
+  * value, and v already fixed has no entry. These are what a Lagrangian
+  * method uses to fix Variable by reduced cost, or to choose which ones a
+  * restricted problem keeps free, when the Block is a component of a
+  * decomposition and its Objective holds the Lagrangian costs.
+  *
+  * The base Block cannot compute them, and returns false leaving \p pen
+  * untouched; a derived Block that can returns true. */
+
+ virtual bool get_fixing_penalties(
+       std::vector< std::tuple< ColVariable * , double , double > > & pen ) {
+  return( false );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /** @name Latent entities of a restricted formulation
+  *
+  * A Block whose abstract representation is a restriction of its problem,
+  * grown along the way [see generate_dynamic_variables()], may have parts
+  * of the problem that its Solver sees and that have no Variable yet, e.g.,
+  * the arcs of a graph that no path has used so far: these are its latent
+  * entities, each named by an index of the Block. A Constraint of an
+  * ancestor that the Variable of such a part would enter, once created,
+  * has a latent coefficient on it. When that Constraint is relaxed in a
+  * Lagrangian fashion, the multiplier changes the cost of the latent
+  * entity as it does that of a Variable, and the Solver of the Block, which
+  * looks for what the restriction lacks, must see that cost: these methods
+  * carry the latent coefficients from the ancestor to whoever relaxes the
+  * Constraint, and the costs from there to the Block. Since a Variable that
+  * is created enters the Constraint as any other, by a Modification of the
+  * ancestor, a latent entity with a Variable is no longer latent, and its
+  * latent coefficient and cost are ignored from then on.
+  *  @{ */
+
+ /// the latent coefficients of a Constraint of this Block on a sub-Block
+ /** Fills \p coeffs with the pairs ( j , a ), j being a latent entity of
+  * the (possibly indirect) sub-Block \p sub and a the coefficient that the
+  * Variable of j would have in \p cnst, a Constraint of this Block, sorted
+  * by j. The base Block has no latent coefficients, and clears \p coeffs. */
+
+ virtual void get_latent_coefficients( const Constraint * cnst ,
+                                       const Block * sub ,
+                std::vector< std::pair< Index , double > > & coeffs ) const {
+  coeffs.clear();
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// sets the costs to add to those of the latent entities of this Block
+ /** \p costs has the pairs ( j , d ), sorted by j: d is to be added to the
+  * original cost of the latent entity j, the latent entities not in
+  * \p costs getting their original cost, until the next call; d is in the
+  * terms of the Objective of the Block, as a coefficient of it would be.
+  * The base Block has no latent entities, and throws if \p costs is not
+  * empty. */
+
+ virtual void set_latent_costs(
+                  const std::vector< std::pair< Index , double > > & costs ) {
+  if( ! costs.empty() )
+   throw( std::logic_error( "Block::set_latent_costs: no latent entities" ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the value of the latent entities in the last solution of the Block
+ /** Fills \p sol with the pairs ( j , v ), sorted by j, of the latent
+  * entities j whose value v in the last solution that a Solver of the Block
+  * has written is not 0, i.e., what that solution has outside the
+  * restriction. The base Block has no latent entities, and clears \p sol. */
+
+ virtual void get_latent_solution(
+                  std::vector< std::pair< Index , double > > & sol ) const {
+  sol.clear();
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the latent entities that have got a Variable since the last call
+ /** Fills \p opened with the pairs ( j , x ), sorted by j, of the latent
+  * entities j of this Block that have got their Variable x since the last
+  * call [see generate_dynamic_variables()], and forgets them, so that each
+  * is returned once; whoever has the latent coefficients of j moves them on
+  * x [see LagBFunction::latent_to_terms()]. The base Block has no latent
+  * entities, and clears \p opened. */
+
+ virtual void get_latent_opened(
+           std::vector< std::pair< Index , ColVariable * > > & opened ) {
+  opened.clear();
+  }
+
+/** @} ---------------------------------------------------------------------*/
+
+/*--------------------------------------------------------------------------*/
  /// reading the vector of sub-Blocks of the Block
  /** Method for reading the vector of sub-Blocks of the Block. Note that the
   * vector v_Block is the "abstract representation" of the sub-Block. In this
@@ -4158,13 +4257,20 @@ class Block : public Observer {
   * after the call and can be used, now iterating into \p list.
   *
   * The parameter issueMod decides if and how the BlockModAdd is issued, as
-  * described in Observer::make_par(). */
+  * described in Observer::make_par(), and \p changes is what it says it
+  * changes [see Modification::changes()]: by default that new Constraint
+  * may shrink the feasible region, which is always correct, while who adds
+  * Constraint that the current solutions satisfy, say Constraint only on
+  * Variable just added whose value is 0, can say that they do not. */
 
  template< class Const >
  std::enable_if_t< std::is_base_of_v< Constraint , Const > , void >
  add_dynamic_constraints( std::list< Const > & list ,
                           std::list< Const > & newlist ,
-                          ModParam issueMod = eModBlck );
+                          ModParam issueMod = eModBlck ,
+                          Modification::ModConcern changes =
+                           Modification::eModCnsSet |
+                           Modification::eRegnShrink );
 
 /*--------------------------------------------------------------------------*/
  /// adds a bunch of new Variable at the end of the given list
@@ -10353,7 +10459,8 @@ template< class Const >
 std::enable_if_t< std::is_base_of_v< Constraint , Const > , void >
 Block::add_dynamic_constraints( std::list< Const > & list ,
                                 std::list< Const > & newlist ,
-                                ModParam issueMod ) {
+                                ModParam issueMod ,
+                                Modification::ModConcern changes ) {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
@@ -10379,10 +10486,11 @@ Block::add_dynamic_constraints( std::list< Const > & list ,
   list.splice( list.end() , newlist );
 
   // now issue the BlockModAdd
-  add_Modification( std::make_shared< BlockModAdd< Const > >( list ,
+  auto mod = std::make_shared< BlockModAdd< Const > >( list ,
                                         std::move( names ) , first ,
-                                        Observer::par2concern( issueMod ) ) ,
-		    Observer::par2chnl( issueMod ) );
+                                        Observer::par2concern( issueMod ) );
+  mod->set_changes( changes );
+  add_Modification( mod , Observer::par2chnl( issueMod ) );
   }
  else {
   for( auto & el : newlist ) {  // all the new Constraint

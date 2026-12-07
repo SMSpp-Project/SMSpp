@@ -956,6 +956,8 @@ void LagBFunction::remove_variable( Index i , ModParam issueMod )
   throw( std::invalid_argument( "LagBFunction::remove_variable: wrong index"
 				) );
 
+ drop_latent( LagPairs[ i ].first );
+
  // update CostMatrix - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  for( Index h = 0 ; h < CostMatrix.size() ; ++h ) {
   auto & CMh = CostMatrix[ h ];
@@ -1034,6 +1036,9 @@ void LagBFunction::remove_variables( Range range , ModParam issueMod )
  range.second = std::min( range.second , Index( LagPairs.size() ) );
  if( range.second <= range.first )  // actually nothing to remove
   return;                           // cowardly (and silently) return
+
+ for( Index i = range.first ; i < range.second ; ++i )
+  drop_latent( LagPairs[ i ].first );
 
  if( ( ! range.first ) && ( range.second >= LagPairs.size() ) ) {
   // removing *all* variables
@@ -1170,6 +1175,10 @@ void LagBFunction::remove_variables( Subset && nms , bool ordered ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ for( auto i : nms )
+  if( i < LagPairs.size() )
+   drop_latent( LagPairs[ i ].first );
 
  if( nms.empty() ) {  // removing all Variables
   if( f_Observer && f_Observer->issue_mod( issueMod , Function::eModFVars ) ) {
@@ -2034,6 +2043,129 @@ void LagBFunction::restore_purged_solutions( v_gpool_el && sols ,
 
 /*--------------------------------------------------------------------------*/
 
+void LagBFunction::set_latent_terms( ColVariable * y ,
+                     std::vector< std::pair< Index , double > > && coeffs )
+{
+ drop_latent( y );
+ if( coeffs.empty() )
+  return;
+ for( const auto & [ j , a ] : coeffs )
+  m_latent_inv[ j ].emplace_back( y , a );
+ m_latent[ y ] = std::move( coeffs );
+ f_latent_seen = true;
+ f_dirty_Lc = true;  // the costs of the latent entities are to be given
+
+ }  // end( LagBFunction::set_latent_terms )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::grow_CostMatrix( void )
+{
+ // a Variable that the Objective has got without this LagBFunction seeing
+ // it (e.g., from its inner Block in the master problem of a bundle method)
+ // has no term yet, and its original cost is the coefficient it has there
+ for( Index h = 0 ; h < CostMatrix.size() ; ++h ) {
+  auto * fn = v_Obj[ h ]->get_function();
+  const Index nv = ! v_ObjIsQuad[ h ]
+                    ? static_cast< p_LF >( fn )->get_num_active_var()
+                    : static_cast< p_QF >( fn )->get_num_active_var();
+  if( CostMatrix[ h ].size() >= nv )
+   continue;
+  CostMatrix[ h ].reserve( nv );
+  for( Index j = CostMatrix[ h ].size() ; j < nv ; ++j ) {
+   CostMatrix[ h ].emplace_back();
+   CostMatrix[ h ].back().first = ! v_ObjIsQuad[ h ]
+    ? static_cast< p_LF >( fn )->get_v_var()[ j ].second
+    : std::get< 1 >( static_cast< p_QF >( fn )->get_v_var()[ j ] );
+   }
+  f_active_dirty = true;
+  }
+ }  // end( LagBFunction::grow_CostMatrix )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::drop_latent( ColVariable * y )
+{
+ const auto it = m_latent.find( y );
+ if( it == m_latent.end() )
+  return;
+
+ for( const auto & el : it->second ) {
+  const auto iit = m_latent_inv.find( el.first );
+  if( iit == m_latent_inv.end() )
+   continue;
+  auto & v = iit->second;
+  v.erase( std::remove_if( v.begin() , v.end() ,
+                           [ y ]( const auto & p ) { return( p.first == y ); }
+                           ) , v.end() );
+  if( v.empty() )
+   m_latent_inv.erase( iit );
+  }
+
+ m_latent.erase( it );
+ f_dirty_Lc = true;  // the latent costs of its entities change
+
+ }  // end( LagBFunction::drop_latent )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< ColVariable * > LagBFunction::latent_to_terms( void )
+{
+ std::vector< ColVariable * > chgd;
+ if( m_latent_inv.empty() )
+  return( chgd );
+
+ std::vector< std::pair< Index , ColVariable * > > opened;
+ v_Block.front()->get_latent_opened( opened );
+ if( opened.empty() )
+  return( chgd );
+
+ // the new terms of each multiplier, j leaving the latent lists
+ std::unordered_map< ColVariable * , LinearFunction::v_coeff_pair > add;
+ for( const auto & [ j , x ] : opened ) {
+  const auto iit = m_latent_inv.find( j );
+  if( iit == m_latent_inv.end() )
+   continue;
+  for( const auto & [ y , a ] : iit->second ) {
+   add[ y ].emplace_back( x , a );
+   const auto lit = m_latent.find( y );
+   if( lit == m_latent.end() )
+    continue;
+   auto & l = lit->second;
+   const auto pos = std::lower_bound( l.begin() , l.end() , j ,
+                                      []( const auto & p , Index k ) {
+                                       return( p.first < k ); } );
+   if( ( pos != l.end() ) && ( pos->first == j ) )
+    l.erase( pos );
+   if( l.empty() )
+    m_latent.erase( lit );
+   }
+  m_latent_inv.erase( iit );
+  }
+
+ // the terms get them as any other addition, whose Modification updates
+ // CostMatrix [see guts_of_this_add_Modification()], which has first to
+ // have the new Variable of the Objective
+ grow_CostMatrix();
+ for( auto & [ y , terms ] : add ) {
+  const auto it = std::find_if( LagPairs.begin() , LagPairs.end() ,
+                                [ y ]( const auto & p ) {
+                                 return( p.first == y ); } );
+  if( it == LagPairs.end() )
+   continue;
+  static_cast< p_LF >( it->second )->add_variables( std::move( terms ) ,
+                                                    eModBlck );
+  chgd.push_back( y );
+  }
+
+ std::sort( chgd.begin() , chgd.end() );
+ f_dirty_Lc = true;
+ return( chgd );
+
+ }  // end( LagBFunction::latent_to_terms )
+
+/*--------------------------------------------------------------------------*/
+
 void LagBFunction::store_linearization( Index name , ModParam issueMod )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
@@ -2487,18 +2619,7 @@ int LagBFunction::compute( bool changedvars )
 
  // ensure CostMatrix has at least as many columns as the current #active var
  // in each objective (do not shrink here; we will use min(cm,nv) below)
- for( Index h = 0 ; h < CostMatrix.size() ; ++h ) {
-  auto * fn = v_Obj[ h ]->get_function();
-  Index nv = ! v_ObjIsQuad[ h ]
-              ? static_cast< p_LF >( fn )->get_num_active_var()
-              : static_cast< p_QF >( fn )->get_num_active_var();
-
-  if( CostMatrix[ h ].size() < nv ) {
-   CostMatrix[ h ].reserve( nv );
-   while( CostMatrix[ h ].size() < nv )
-    CostMatrix[ h ].emplace_back();  // default column (0.0, {})
-  }
- }
+ grow_CostMatrix();
 
  // if necessary, recompute the Lagrangian costs c^y = c + yA- - - - - - - - -
  if( f_dirty_Lc ) {
@@ -2646,6 +2767,38 @@ int LagBFunction::compute( bool changedvars )
     blk->unlock( f_id );      // unlock it
    }
 
+  // the inner Block gets the Lagrangian costs of its latent entities
+  if( ( ! m_latent.empty() ) || f_latent_sent ) {
+   std::vector< std::pair< Index , double > > lc;
+   for( Index i = 0 ; i < LagPairs.size() ; ++i )
+    if( auto it = m_latent.find( LagPairs[ i ].first ) ;
+        it != m_latent.end() )
+     for( const auto & [ j , a ] : it->second )
+      lc.emplace_back( j , y[ i ] * a / obj_w( 0 ) );
+   std::sort( lc.begin() , lc.end() ,
+              []( const auto & a , const auto & b ) {
+               return( a.first < b.first ); } );
+   Index k = 0;  // merge the costs of the same entity
+   for( Index h = 0 ; h < lc.size() ; ++h )
+    if( k && ( lc[ k - 1 ].first == lc[ h ].first ) )
+     lc[ k - 1 ].second += lc[ h ].second;
+    else
+     lc[ k++ ] = lc[ h ];
+   lc.resize( k );
+
+   Block * blk = v_Block.front();
+   bool block_locked = false;
+   if( ! blk->is_owned_by( f_id ) ) {
+    if( ! blk->lock( f_id ) )
+     return( kError );
+    block_locked = true;
+    }
+   blk->set_latent_costs( lc );
+   f_latent_sent = ! lc.empty();
+   if( block_locked )
+    blk->unlock( f_id );
+   }
+
   f_dirty_Lc = false;           // Lagrangian costs are current
   f_c_changed = true;           // ... and hence no longer original
   }
@@ -2733,6 +2886,51 @@ Function::FunctionValue LagBFunction::get_constant_term( void ) const
   return( get_recours_obj( bk , inner_weight() ) );
  return( 0 );
  }
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::last_solution_to_block( const char * caller )
+{
+ // a solution outside the formulation of the inner Block has no Variable
+ // to read the linearization from [see set_latent_terms()]
+ if( ! m_latent.empty() ) {
+  std::vector< std::pair< Index , double > > ls;
+  v_Block.front()->get_latent_solution( ls );
+  if( ! ls.empty() )
+   throw( std::logic_error( std::string( "LagBFunction::" ) + caller +
+                            ": the solution has latent entities" ) );
+  }
+
+ if( LastSolution != Inf< Index >() ) {  // the Block does not hold it yet
+  auto is = inner_Solver();
+  if( ! is )
+   throw( std::logic_error( std::string( "LagBFunction::" ) + caller +
+                           ": called with no Solver" ) );
+  if( VarSol ) {
+   is->get_var_solution();
+   #if CHECK_SOLUTIONS
+    auto blck = v_Block.front();
+    #if CHECK_SOLUTIONS & 1
+     SimpleConfiguration< double > sc( 1e-6 );
+     if( ! blck->is_feasible( true , & sc ) )
+      std::cout << "Error: solution infeasible " << std::endl;
+    #endif
+    #if CHECK_SOLUTIONS & 2
+     auto ov = cptobj( blck );
+     auto iv = is->get_var_value();
+     if( std::abs( ov - iv ) >
+	  1e-6 * std::max( double( 1 ) , std::abs( iv ) ) )
+      std::cout << "Error: objval = " << ov << " != isval = " << iv
+		 << std::endl;
+    #endif
+   #endif
+   }
+  else
+   is->get_var_direction();
+
+  LastSolution = Inf< Index >();
+  }
+ }  // end( LagBFunction::last_solution_to_block )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2934,36 +3132,7 @@ void LagBFunction::get_linearization_coefficients( FunctionValue * g ,
 
  if( name == Inf< Index >() ) {  // the last computed linearization- - - - - -
 
-  // get solution/direction from the solver
-  if( LastSolution != Inf< Index >() ) {  // ... if necessary
-   auto is = inner_Solver();
-   if( ! is )
-    throw( std::logic_error(
-    "LagBFunction:::get_linearization_coefficients called with no Solver" ) );
-   if( VarSol ) {
-    is->get_var_solution();
-    #if CHECK_SOLUTIONS
-     auto blck = v_Block.front();
-     #if CHECK_SOLUTIONS & 1
-      SimpleConfiguration< double > sc( 1e-6 );
-      if( ! blck->is_feasible( true , & sc ) )
-       std::cout << "Error: solution infeasible " << std::endl;
-     #endif
-     #if CHECK_SOLUTIONS & 2
-      auto ov = cptobj( blck );
-      auto iv = is->get_var_value();
-      if( std::abs( ov - iv ) >
-	  1e-6 * std::max( double( 1 ) , std::abs( iv ) ) )
-       std::cout << "Error: objval = " << ov << " != isval = " << iv
-		 << std::endl;
-     #endif
-    #endif
-    }
-   else
-    is->get_var_direction();
-
-   LastSolution = Inf< Index >();
-   }
+  last_solution_to_block( "get_linearization_coefficients" );
   }
  else {  // a linearization of the global pool - - - - - - - - - - - - - - - -
   if( NoSol )
@@ -3016,36 +3185,7 @@ void LagBFunction::get_linearization_coefficients( FunctionValue * g ,
  //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
  if( name == Inf< Index >() ) {  // the last computed linearization- - - - - -
-  // get solution/direction from the solver
-  if( LastSolution != Inf< Index >() ) {  // ... if necessary
-   auto is = inner_Solver();
-   if( ! is )
-    throw( std::logic_error(
-    "LagBFunction:::get_linearization_coefficients called with no Solver" ) );
-   if( VarSol ) {
-    is->get_var_solution();
-    #if CHECK_SOLUTIONS
-     auto blck = v_Block.front();
-     #if CHECK_SOLUTIONS & 1
-      SimpleConfiguration< double > sc( 1e-6 );
-      if( ! blck->is_feasible( true , & sc ) )
-       std::cout << "Error: solution infeasible " << std::endl;
-     #endif
-     #if CHECK_SOLUTIONS & 2
-      auto ov = cptobj( blck );
-      auto iv = is->get_var_value();
-      if( std::abs( ov - iv ) >
-	  1e-6 * std::max( double( 1 ) , std::abs( iv ) ) )
-       std::cout << "Error: objval = " << ov << " != isval = " << iv
-		 << std::endl;
-     #endif
-    #endif
-    }
-   else
-    is->get_var_direction();
-
-   LastSolution = Inf< Index >();
-   }
+  last_solution_to_block( "get_linearization_coefficients" );
   }
  else {  // a linearization of the global pool - - - - - - - - - - - - - - - -
   if( NoSol )
@@ -3095,36 +3235,7 @@ Function::FunctionValue LagBFunction::get_linearization_constant( Index name )
 
  if( name == Inf< Index >() ) {  // the last computed linearization- - - - - -
 
-  // get solution/direction from the solver
-  if( LastSolution != Inf< Index >() ) {  // ... if necessary
-   auto is = inner_Solver();
-   if( ! is )
-    throw( std::logic_error(
-      "LagBFunction:::get_linearization_constant called with no Solver" ) );
-   if( VarSol ) {
-    is->get_var_solution();
-    #if CHECK_SOLUTIONS
-     auto blck = v_Block.front();
-     #if CHECK_SOLUTIONS & 1
-      SimpleConfiguration< double > sc( 1e-6 );
-      if( ! blck->is_feasible( true , & sc ) )
-       std::cout << "Error: solution infeasible " << std::endl;
-     #endif
-     #if CHECK_SOLUTIONS & 2
-      auto ov = cptobj( blck );
-      auto iv = is->get_var_value();
-      if( std::abs( ov - iv ) >
-	  1e-6 * std::max( double( 1 ) , std::abs( iv ) ) )
-       std::cout << "Error: objval = " << ov << " != isval = " << iv
-		 << std::endl;
-     #endif
-    #endif
-    }
-   else
-    is->get_var_direction();
-
-   LastSolution = Inf< Index >();
-   }
+  last_solution_to_block( "get_linearization_constant" );
   }
  else {  // a linearization of the global pool - - - - - - - - - - - - - - - -
   if( NoSol )
