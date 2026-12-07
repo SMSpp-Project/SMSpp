@@ -11,9 +11,10 @@
  * followed by a filename, with the executable-wide prefix and the "[idx]"
  * position in a netCDF file) and through the differential override "*file +"
  * of a ComputeConfig, with and without the slot of its extra Configuration,
- * and of a meta-configuration, whose entries replace or add classes. The
- * Configuration of a Block are got from a Block and applied to another, in
- * both modes, and cleared; the BlockSolverConfig register their Solver, and
+ * of a meta-configuration, whose entries replace or add classes, and of a
+ * BlockConfig, whose entries replace slots. The Configuration of a Block
+ * are got from a Block and applied to another, in both modes, and
+ * cleared; the BlockSolverConfig register their Solver, and
  * the cleared ones remove all and only these. The "meta" Configuration that
  * chooses the parts of a solution is visited over a tree of Block of two
  * classes [see for_each_selected()].
@@ -1096,6 +1097,62 @@ static void test_BlockConfig_load( void )
     from_text( "BlockConfig 0 3" ); } ) );
 
  std::cout << "BlockConfig load: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* "*file +" on a BlockConfig: the body is the number of the slots that
+ * change and each slot by name with its Configuration, which replaces that
+ * of the file, the other slots and the flag being kept; an unknown name
+ * throws, and in a container the next Configuration is read as the next
+ * element [see BlockConfig::merge_overrides()]. */
+
+static void test_BlockConfig_override( void )
+{
+ write_file( "tests_Configuration_bc.txt" ,
+	     "BlockConfig 1 2\n"
+	     "*  *  SimpleConfiguration<double> 1e-7  *  *\n"
+	     "SimpleConfiguration<int> 1\n"
+	     "*  *  *  SimpleConfiguration<int> 2\n" );
+
+ auto c = from_text( "*tests_Configuration_bc.txt +\n"
+		     "2\n"
+		     "dynamic_constraints SimpleConfiguration<double> 1e-9\n"
+		     "extra *\n" );
+ auto bc = dynamic_cast< BlockConfig * >( c );
+ assert( bc && bc->is_diff() );
+ assert( value_of< double >( bc->f_dynamic_constraints_Configuration ) ==
+	 1e-9 );
+ assert( value_of< int >( bc->f_objective_Configuration ) == 1 );
+ assert( ! bc->f_extra_Configuration );
+ delete c;
+
+ // an empty body keeps everything
+ c = from_text( "*tests_Configuration_bc.txt + 0" );
+ bc = dynamic_cast< BlockConfig * >( c );
+ assert( bc && ( value_of< double >(
+			bc->f_dynamic_constraints_Configuration ) == 1e-7 ) &&
+	 ( value_of< int >( bc->f_extra_Configuration ) == 2 ) );
+ delete c;
+
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_bc.txt + 1 constraints *" ); } ) );
+
+ // in a container, the next element follows the body
+ c = from_text( "SimpleConfiguration<std::vector<Configuration*>> 2\n"
+		"*tests_Configuration_bc.txt +\n"
+		"1  objective SimpleConfiguration<int> 5\n"
+		"*tests_Configuration_bc.txt\n" );
+ auto v = dynamic_cast< VecConf * >( c );
+ assert( v && ( v->f_value.size() == 2 ) );
+ auto first = dynamic_cast< BlockConfig * >( v->f_value[ 0 ] );
+ auto second = dynamic_cast< BlockConfig * >( v->f_value[ 1 ] );
+ assert( first && ( value_of< int >( first->f_objective_Configuration ) ==
+		    5 ) );
+ assert( second && ( value_of< int >( second->f_objective_Configuration ) ==
+		     1 ) );
+ delete c;
+
+ std::cout << "BlockConfig differential override: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3003,6 +3060,7 @@ int main( void )
  test_ComputeConfig_override_in_a_container();
 
  test_BlockConfig_load();
+ test_BlockConfig_override();
  test_BlockConfig_get_apply();
  test_BlockConfig_netCDF();
  test_BlockConfig_move();

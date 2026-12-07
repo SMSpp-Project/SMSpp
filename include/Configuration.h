@@ -453,13 +453,14 @@ class Configuration
   * "*file.txt +" [see deserialize( std::istream & )], this Configuration
   * being the one read out of the file, and changes it by that body, which
   * only says what differs from the file. A :Configuration that supports the
-  * override reads a body of the same form as that of its load(), and takes
-  * each entry of it as one to replace or to add, all the others being kept;
-  * those of the core that do are ComputeConfig, whose entries are the
-  * parameters, and SimpleConfiguration< std::map< std::string ,
-  * Configuration * > >, the "meta"-configuration, whose entries are the
-  * classes. The base class does not support it, and throws
-  * std::invalid_argument. */
+  * override reads a body of the same form as that of its load(), or a form
+  * that says how many entries it has, and takes each entry of it as one to
+  * replace or to add, all the others being kept; those of the core that do
+  * are ComputeConfig, whose entries are the parameters,
+  * SimpleConfiguration< std::map< std::string , Configuration * > >, the
+  * "meta"-configuration, whose entries are the classes, and BlockConfig,
+  * whose entries are its slots [see BlockConfig::merge_overrides()]. The
+  * base class does not support it, and throws std::invalid_argument. */
 
  virtual void merge_overrides( [[maybe_unused]] std::istream & input ) {
   throw( std::invalid_argument(

@@ -9877,6 +9877,33 @@ class BlockConfig : public Configuration {
 
  void set_diff( bool diff = true ) { f_diff = diff; }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// change this BlockConfig by the body of a differential override
+ /** Extends Configuration::merge_overrides() to a BlockConfig, i.e., reads
+  * the body that follows the '+' of "*file.txt +" and changes the
+  * BlockConfig read out of the file by it. The body is the number k of the
+  * slots that change, followed by k pairs, each the name of a slot and its
+  * Configuration in any of the forms of Configuration::deserialize(
+  * std::istream & ) ('*' for nullptr included); the names are those of the
+  * groups of serialize( netCDF::NcGroup ), i.e., "structure",
+  * "static_constraints", "dynamic_constraints", "static_variables",
+  * "dynamic_variables", "objective", "is_feasible", "is_optimal",
+  * "solution" and "extra". Each Configuration replaces that of its slot
+  * (which is deleted), the other slots and the differential flag being
+  * kept; for instance, a BlockConfig that differs from another one only in
+  * the threshold of the separation of its dynamic constraints is
+  *
+  *     *base.txt +
+  *     1
+  *     dynamic_constraints SimpleConfiguration<double> 1e-9
+  *
+  * The body says how many items it has, rather than being the positional
+  * one of load(), so that the override can be an element of a container
+  * of Configuration followed by the next one. An unknown slot name throws
+  * std::invalid_argument. */
+
+ void merge_overrides( std::istream & input ) override;
+
 /** @} ---------------------------------------------------------------------*/
 /*------------- Methods for reading the data of the BlockConfig ------------*/
 /*--------------------------------------------------------------------------*/
