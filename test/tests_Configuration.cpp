@@ -1138,6 +1138,27 @@ static void test_BlockConfig_override( void )
     from_text( "*tests_Configuration_bc.txt + 1 constraints *" ); } ) );
  assert( throws< std::invalid_argument >( []() {
     from_text( "*tests_Configuration_bc.txt + -1" ); } ) );
+ // a slot without its Configuration is a truncated body
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_bc.txt + 1 objective" ); } ) );
+
+ // the differential flag of the file is kept, also when it is 0
+ write_file( "tests_Configuration_bc0.txt" ,
+	     "BlockConfig 0 2  *  *  *  *  *  SimpleConfiguration<int> 1\n" );
+ c = from_text( "*tests_Configuration_bc0.txt +\n"
+		"1  objective SimpleConfiguration<int> 6\n" );
+ bc = dynamic_cast< BlockConfig * >( c );
+ assert( bc && ( ! bc->is_diff() ) &&
+	 ( value_of< int >( bc->f_objective_Configuration ) == 6 ) );
+ delete c;
+
+ // a slot given twice: the last one wins
+ c = from_text( "*tests_Configuration_bc.txt +\n"
+		"2  objective SimpleConfiguration<int> 7\n"
+		"   objective SimpleConfiguration<int> 8\n" );
+ bc = dynamic_cast< BlockConfig * >( c );
+ assert( bc && ( value_of< int >( bc->f_objective_Configuration ) == 8 ) );
+ delete c;
 
  // an empty body at the end of the stream changes nothing
  c = from_text( "*tests_Configuration_bc.txt +" );
@@ -1177,6 +1198,16 @@ static void test_BlockConfig_override( void )
 
  std::filesystem::remove( "tests_Configuration_bc.txt" );
  std::filesystem::remove( "tests_Configuration_bc_extra.txt" );
+ // the same for the body of a meta-configuration
+ write_file( "tests_Configuration_meta.txt" ,
+	     "SimpleConfiguration<std::map<std::string,Configuration*>> 0\n" );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_meta.txt + 1 BlockConfig" ); } ) );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_meta.txt + -1" ); } ) );
+
+ std::filesystem::remove( "tests_Configuration_bc0.txt" );
+ std::filesystem::remove( "tests_Configuration_meta.txt" );
 
  std::cout << "BlockConfig differential override: OK" << std::endl;
  }
@@ -3113,6 +3144,14 @@ int main( void )
  test_handlers();
  test_BlockSolverConfig_fields();
  std::filesystem::remove_all( dir() );
+
+ // the files that the first set of tests writes in the current directory
+ for( const char * fn : { "tests_Configuration_base.txt" ,
+			  "tests_Configuration_int.txt" ,
+			  "tests_Configuration_int.nc4" ,
+			  "tests_Configuration_multi.nc4" ,
+			  "tests_Configuration_prob.nc4" } )
+  std::filesystem::remove( fn );
 
  // last, since what they find broken may not leave the test standing
  test_OCRBlockConfig();

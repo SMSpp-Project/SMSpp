@@ -9900,8 +9900,12 @@ class BlockConfig : public Configuration {
   * The body says how many items it has, rather than being the positional
   * one of load(), so that the override can be an element of a container
   * of Configuration followed by the next one; an empty body at the end of
-  * the stream changes nothing. An unknown slot name, or a negative number
-  * of slots, throws std::invalid_argument. A :BlockConfig with fields of
+  * the stream changes nothing. An unknown slot name, a negative number of
+  * slots or a slot without its Configuration throws std::invalid_argument;
+  * note that when the override is in a file read by deserialize( const
+  * std::string & ), as by "*file.txt" in another file, the exception is
+  * caught there and the result is nullptr, which in a differential
+  * BlockConfig means "leave the slot as it is". A :BlockConfig with fields of
   * its own inherits this method, which only reaches the ten slots above;
   * one that wants its fields overridden as well has to redefine it. */
 

@@ -879,11 +879,11 @@ template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::merge_overrides( std::istream & input )
 {
- size_t k = 0;
+ long k = 0;
  input >> eatcomments;
  if( ! input.eof() )
   input >> k;
- if( input.fail() )
+ if( input.fail() || ( k < 0 ) )
   throw( std::invalid_argument( "SimpleConfiguration::merge_overrides: "
                                 "stream read error" ) );
 
@@ -893,6 +893,13 @@ void SimpleConfiguration< std::map< std::string , Configuration * >
   if( input.fail() )
    throw( std::invalid_argument( "SimpleConfiguration::merge_overrides: "
                                  "stream read error" ) );
+
+  // a key without its Configuration is a truncated body, not a nullptr
+  input >> eatcomments;
+  if( input.eof() )
+   throw( std::invalid_argument( "SimpleConfiguration::merge_overrides: "
+                                 "key " + ti + " without its "
+                                 "Configuration" ) );
   auto ci = Configuration::deserialize( input );
   auto it = f_value.find( ti );
   if( it != f_value.end() ) {

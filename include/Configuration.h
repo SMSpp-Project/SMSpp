@@ -460,7 +460,9 @@ class Configuration
   * SimpleConfiguration< std::map< std::string , Configuration * > >, the
   * "meta"-configuration, whose entries are the classes, and BlockConfig,
   * whose entries are its slots [see BlockConfig::merge_overrides()]. The
-  * base class does not support it, and throws std::invalid_argument. */
+  * base class does not support it, and throws std::invalid_argument; an
+  * exception thrown while reading a file by deserialize( const std::string
+  * & ) is caught there, and the result is nullptr. */
 
  virtual void merge_overrides( [[maybe_unused]] std::istream & input ) {
   throw( std::invalid_argument(

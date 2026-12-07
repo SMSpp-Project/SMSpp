@@ -265,6 +265,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the differential override `*file.txt +` of a meta-configuration refuses a
+  negative number of entries, which was read as a huge one and swallowed
+  the Configuration that followed, and an entry without its Configuration
+  at the end of the stream, which emptied the entry; the same holds for the
+  override of a `BlockConfig` [see `BlockConfig::merge_overrides()`].
+
 - `LagBFunction::has_linearization()` gives a diagonal linearization only if
   the solution of the inner Solver is feasible [see
   `Solver::is_var_feasible()`]: c x^* + y ( A x^* + b ) bounds the

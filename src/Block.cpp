@@ -1491,6 +1491,12 @@ void BlockConfig::merge_overrides( std::istream & input )
   if( input.fail() )
    throw( std::invalid_argument( sre ) );
 
+  // a slot without its Configuration is a truncated body, not a nullptr
+  input >> eatcomments;
+  if( input.eof() )
+   throw( std::invalid_argument( "BlockConfig::merge_overrides: slot " +
+                                 name + " without its Configuration" ) );
+
   Configuration * BlockConfig::* slot;
   if( name == "structure" )
    slot = & BlockConfig::f_structure_Configuration;
