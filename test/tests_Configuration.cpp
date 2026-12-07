@@ -1136,6 +1136,29 @@ static void test_BlockConfig_override( void )
 
  assert( throws< std::invalid_argument >( []() {
     from_text( "*tests_Configuration_bc.txt + 1 constraints *" ); } ) );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_bc.txt + -1" ); } ) );
+
+ // an empty body at the end of the stream changes nothing
+ c = from_text( "*tests_Configuration_bc.txt +" );
+ bc = dynamic_cast< BlockConfig * >( c );
+ assert( bc && ( value_of< int >( bc->f_objective_Configuration ) == 1 ) );
+ delete c;
+
+ // the Configuration of a slot can be an override itself
+ write_file( "tests_Configuration_bc_extra.txt" ,
+	     "*tests_Configuration_bc.txt +\n"
+	     "1  extra SimpleConfiguration<int> 3\n" );
+ c = from_text( "*tests_Configuration_bc.txt +\n"
+		"1  structure *tests_Configuration_bc_extra.txt +\n"
+		"   1  objective SimpleConfiguration<int> 4\n" );
+ bc = dynamic_cast< BlockConfig * >( c );
+ assert( bc );
+ auto inner = dynamic_cast< BlockConfig * >( bc->f_structure_Configuration );
+ assert( inner && ( value_of< int >( inner->f_extra_Configuration ) == 3 ) &&
+	 ( value_of< int >( inner->f_objective_Configuration ) == 4 ) );
+ assert( value_of< int >( bc->f_objective_Configuration ) == 1 );
+ delete c;
 
  // in a container, the next element follows the body
  c = from_text( "SimpleConfiguration<std::vector<Configuration*>> 2\n"
@@ -1151,6 +1174,9 @@ static void test_BlockConfig_override( void )
  assert( second && ( value_of< int >( second->f_objective_Configuration ) ==
 		     1 ) );
  delete c;
+
+ std::filesystem::remove( "tests_Configuration_bc.txt" );
+ std::filesystem::remove( "tests_Configuration_bc_extra.txt" );
 
  std::cout << "BlockConfig differential override: OK" << std::endl;
  }

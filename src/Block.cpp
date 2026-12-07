@@ -1474,9 +1474,15 @@ void BlockConfig::merge_overrides( std::istream & input )
  static const std::string sre(
                     "BlockConfig::merge_overrides: stream read error" );
 
- size_t k = 0;
- input >> eatcomments >> k;
- if( input.fail() )
+ // an empty body at the end of the stream changes nothing, as for the
+ // meta-configuration
+ input >> eatcomments;
+ if( input.eof() )
+  return;
+
+ long k = 0;
+ input >> k;
+ if( input.fail() || ( k < 0 ) )
   throw( std::invalid_argument( sre ) );
 
  while( k-- ) {

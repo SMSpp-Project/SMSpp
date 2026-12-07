@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the differential override `*file.txt +` of the text format also for a
   `BlockConfig`, whose body is the number of the slots that change followed
-  by each slot, by the name of its group in netCDF, and its
+  by, for each of them, its name (that of its group in netCDF) and its
   `Configuration`, which replaces that of the file, the other slots and the
   differential flag being kept; hence, a `BlockConfig` that differs from
   another one in a slot (e.g., the threshold of the separation of its

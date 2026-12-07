@@ -364,7 +364,7 @@ class Configuration
   * - Either the character '*' is the first one that is found after any
   *   whitespace and comment, after which two cases arise:
   *
-  *   = The characters immediately following '*' a nonempty string, which
+  *   = The characters immediately following '*' form a nonempty string, which
   *     means that '*' is not immediately followed by a whitespace (note that
   *     comments are *not* skipped here): then, the string is used as the
   *     filename of deserialize( string ), which opens it and reads the
@@ -1062,8 +1062,9 @@ class SimpleConfiguration : public Configuration
 
 /*--------------------------------------------------------------------------*/
  /// change this meta-configuration by the body of a differential override
- /** As Configuration::merge_overrides(), which refuses the override, but
-  * for SimpleConfiguration< std::map< std::string , Configuration * > >:
+ /** For a generic T this is Configuration::merge_overrides(), which refuses
+  * the override. The specialization for SimpleConfiguration< std::map<
+  * std::string , Configuration * > >, the "meta"-configuration, accepts it:
   * its body is that of load(), the number of entries and then each key with
   * its Configuration, and each entry replaces the one of the same key (the
   * Configuration of which is deleted) or is added, the others being kept;
