@@ -5545,6 +5545,7 @@ void LagBFunction::compute_Lipschitz_constant( void )
  auto ib = get_inner_block();
  if( ! ib ) {                     // if there is no inner Block
   f_Lc = Inf< FunctionValue >();  // there is no finite constant
+  f_Lci.assign( LagPairs.size() , Inf< FunctionValue >() );
   return;
   }
 
@@ -5557,23 +5558,21 @@ void LagBFunction::compute_Lipschitz_constant( void )
  // pairs compute (an upper/lower estimate of) the maximum and minimum of
  // its value on the feasible region of the inner Block, take the max of
  // the absolute values of the two, and take the sum of the squares of
- // these: this is an upper estimate of the (square of) the Lipschitz constant
+ // these: this is an upper estimate of the (square of) the Lipschitz
+ // constant, while each of them is that of its multiplier
  f_Lc = 0;
- for( auto el : LagPairs ) {
-  f_BS->set_Objective_Function( el.second );
+ f_Lci.resize( LagPairs.size() );
+ for( Index i = 0 ; i < LagPairs.size() ; ++i ) {
+  f_BS->set_Objective_Function( LagPairs[ i ].second );
   f_BS->compute();
-  auto vv = std::abs( f_BS->get_var_value() );
-  if( vv == Inf< FunctionValue >() ) {
+  const auto mx = std::max( std::abs( f_BS->get_var_value() ) ,
+                            std::abs( f_BS->get_opposite_value() ) );
+  f_Lci[ i ] = mx;
+  if( mx == Inf< FunctionValue >() )
    f_Lc = Inf< FunctionValue >();
-   break;
-   }
-  auto ivv = std::abs( f_BS->get_opposite_value() );
-  if( vv == Inf< FunctionValue >() ) {
-   f_Lc = Inf< FunctionValue >();
-   break;
-   }
-  auto mx = std::max( vv , ivv );
-  f_Lc += mx * mx;
+  else
+  if( f_Lc < Inf< FunctionValue >() )
+   f_Lc += mx * mx;
   }
 
  if( f_Lc < Inf< FunctionValue >() )

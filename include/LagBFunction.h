@@ -2085,6 +2085,24 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*--------------------------------------------------------------------------*/
+ /// returns a Lipschitz constant for each Lagrangian multiplier
+ /** The constant of the i-th Lagrangian multiplier is the largest absolute
+  * value of the LinearFunction of its Lagrangian pair over the feasible
+  * region of the inner Block, as estimated by the BoxSolver, i.e., a bound
+  * on the i-th component of every subgradient; get_Lipschitz_constant() is
+  * the Euclidean norm of these [see Function::get_Lipschitz_constants()]. */
+
+ void get_Lipschitz_constants( FunctionValue * L ,
+                               Range range = Range( 0 , Inf< Index >() ) )
+  override {
+  if( f_Lc < 0 )
+   compute_Lipschitz_constant();
+  range.second = std::min( range.second , Index( f_Lci.size() ) );
+  for( Index i = range.first ; i < range.second ; ++i )
+   L[ i - range.first ] = f_Lci[ i ];
+  }
+
+/*--------------------------------------------------------------------------*/
 
  bool is_convex( void ) override { return( IsConvex ); }
 
@@ -3450,6 +3468,8 @@ class LagBFunction : public C05Function , public Block
  bool f_c_changed;    ///< true if the costs in the Block are not original
 
  FunctionValue f_Lc;  ///< the Lipschitz constant
+
+ std::vector< FunctionValue > f_Lci;  ///< that of each multiplier
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 

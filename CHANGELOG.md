@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `get_Lipschitz_constants()` of `Function`, a Lipschitz constant for each
+  active Variable, i.e., a bound on the absolute value of each component of
+  the (sub)gradients, Inf (unknown) by default; `LagBFunction` gives, for
+  each multiplier, the largest absolute value of its LinearFunction over
+  the inner Block that its BoxSolver already computed for
+  `get_Lipschitz_constant()`, which is their Euclidean norm
+
 - `set_metric()` of `MasterProblemBlock`, a diagonal metric w of the
   proximal stabilizing term, which becomes
   ( 1 / 2t ) sum_j d_j^2 / w_j in the primal master and

@@ -575,6 +575,30 @@ class Function : public ThinComputeInterface , public ThinVarDepInterface
   }
 
 /*--------------------------------------------------------------------------*/
+ /// returns a Lipschitz constant for each active Variable of the Function
+ /** Method that writes in L[ i - range.first ], for each i in range (as
+  * restricted to [ 0 , get_num_active_var() ) ), a (real) scalar L_i such
+  * that
+  *
+  *   | f( x ) - f( y ) | <= L_i * | x_i - y_i |
+  *
+  * for all x and y in the domain of the Function that differ only in the
+  * i-th active Variable, i.e., a bound on the absolute value of the i-th
+  * component of its (sub)gradients; hence, \f$ \sqrt{ \sum_i L_i^2 } \f$
+  * is a (global) Lipschitz constant as that of get_Lipschitz_constant().
+  * These are the bounds that a diagonal scaling of the Variable needs. By
+  * default, the method writes Inf< FunctionValue >(), i.e., no finite
+  * constant is known. As get_Lipschitz_constant(), the method is not const
+  * because it may compute the constants and cache them. */
+
+ virtual void get_Lipschitz_constants( FunctionValue * L ,
+                                       Range range = INFRange ) {
+  range.second = std::min( range.second , get_num_active_var() );
+  for( Index i = range.first ; i < range.second ; ++i )
+   L[ i - range.first ] = Inf< FunctionValue >();
+  }
+
+/*--------------------------------------------------------------------------*/
  /// returns true only if this Function is convex
  /** Method that returns true only if this function is convex. The default is
   * false (convexity being good for optimization, in particular minimization,
