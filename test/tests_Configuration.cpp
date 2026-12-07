@@ -1196,6 +1196,18 @@ static void test_BlockConfig_override( void )
 		     1 ) );
  delete c;
 
+ // an unreadable count and more slots announced than given are refused
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_bc.txt + x" ); } ) );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*tests_Configuration_bc.txt + 2 objective *" ); } ) );
+
+ // a wrong override in a file read by name gives nullptr, the exception
+ // being caught by deserialize( const std::string & )
+ write_file( "tests_Configuration_bc_bad.txt" ,
+	     "*tests_Configuration_bc.txt + 1 constraints *\n" );
+ assert( ! Configuration::deserialize( "tests_Configuration_bc_bad.txt" ) );
+
  // a wrong override nested in a slot is refused as well
  assert( throws< std::invalid_argument >( []() {
     from_text( "*tests_Configuration_bc.txt +\n"
@@ -1205,6 +1217,7 @@ static void test_BlockConfig_override( void )
  std::filesystem::remove( "tests_Configuration_bc.txt" );
  std::filesystem::remove( "tests_Configuration_bc_extra.txt" );
  std::filesystem::remove( "tests_Configuration_bc0.txt" );
+ std::filesystem::remove( "tests_Configuration_bc_bad.txt" );
 
  std::cout << "BlockConfig differential override: OK" << std::endl;
  }

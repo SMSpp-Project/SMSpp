@@ -9884,11 +9884,12 @@ class BlockConfig : public Configuration {
   * BlockConfig read out of the file by it. The body is the number k of the
   * slots that change, followed by k pairs, each the name of a slot and its
   * Configuration in any of the forms of Configuration::deserialize(
-  * std::istream & ) ('*' included, which empties the slot); the names are
-  * those of the groups of serialize( netCDF::NcGroup ), i.e., "structure",
-  * "static_constraints", "dynamic_constraints", "static_variables",
-  * "dynamic_variables", "objective", "is_feasible", "is_optimal",
-  * "solution" and "extra". Each Configuration replaces that of its slot
+  * std::istream & ) ('*' included, which sets the slot to nullptr, i.e., in
+  * a differential BlockConfig, leaves the slot of the Block as it is); the
+  * names are those of the groups of serialize( netCDF::NcGroup ), i.e.,
+  * "structure", "static_constraints", "dynamic_constraints",
+  * "static_variables", "dynamic_variables", "objective", "is_feasible",
+  * "is_optimal", "solution" and "extra". Each Configuration replaces that of its slot
   * (which is deleted), the other slots and the differential flag being
   * kept; for instance, a BlockConfig that differs from another one only in
   * the threshold of the separation of its dynamic constraints is
@@ -9900,8 +9901,9 @@ class BlockConfig : public Configuration {
   * The body says how many items it has, rather than being the positional
   * one of load(), so that the override can be an element of a container
   * of Configuration followed by the next one; an empty body at the end of
-  * the stream changes nothing. An unknown slot name, a negative number of
-  * slots or a slot without its Configuration throws std::invalid_argument;
+  * the stream changes nothing. An unknown slot name, a negative or
+  * unreadable number of slots, more slots announced than given, or a slot
+  * without its Configuration throws std::invalid_argument;
   * note that when the override is in a file read by deserialize( const
   * std::string & ), as by "*file.txt" in another file, the exception is
   * caught there and the result is nullptr, which in a differential

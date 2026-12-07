@@ -14,8 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by, for each of them, its name (that of its group in netCDF) and its
   `Configuration`, which replaces that of the file, the other slots and the
   differential flag being kept; hence, a `BlockConfig` that differs from
-  another one in a slot (e.g., the threshold of the separation of its
-  dynamic constraints) is written as the other one followed by that slot
+  another one in a slot is written as the other one followed by that slot
   alone; a negative number of slots, an unknown slot and a slot without its
   `Configuration` are refused [see `BlockConfig::merge_overrides()`].
 
