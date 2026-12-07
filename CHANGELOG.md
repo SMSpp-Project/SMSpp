@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MetricChanged` is issued; only the proximal stabilization takes it, not
   with the fixed curvature of the dual master [see `MasterProblemBlock.h`].
 
+- the differential override `*file.txt +` of the text format also for a
+  `BlockConfig`, whose body is the number of the slots that change followed
+  by, for each of them, its name (that of its group in netCDF) and its
+  `Configuration`, which replaces that of the file, the other slots and the
+  differential flag being kept; hence, a `BlockConfig` that differs from
+  another one in a slot (e.g., the threshold of the separation of its
+  dynamic constraints) is written as the other one followed by that slot
+  alone; a negative number of slots, an unknown slot and a slot without its
+  `Configuration` are refused [see `BlockConfig::merge_overrides()`].
+
 - `reduced_cost()`, which reconstructs the reduced cost of a `ColVariable`
   out of the dual values stored in the `RowConstraint` where it is active,
   i.e., the derivative of the Lagrangian function with respect to it, with
@@ -163,6 +173,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `intMaxThread` of `ThinComputeInterface` follows the convention of the
+  solvers of MILP and of OpenMP: 1 means that `compute()` only uses the
+  calling thread, k > 1 at most k threads, the calling one included, and 0
+  as many as the `:ThinComputeInterface` sees fit, up to all the cores, which
+  `ThinComputeInterface::max_thread()` gives; the default of `Solver` and of
+  `Function` is 1, where it was 0, which meant only the calling thread
+
 - `BendersBFunction` asks the `Solver` of its inner `Block` for the dual
   solution of the last `compute()` once, and computes the coefficients of
   its diagonal linearization once, rather than in each of
@@ -259,6 +276,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- the differential override `*file.txt +` of a meta-configuration refuses a
+  negative number of entries, which was read as a huge one and swallowed
+  the Configuration that followed, and an entry without its Configuration
+  at the end of the stream, which emptied the entry; its `load()` refuses a
+  negative or unreadable number of entries and a key without its
+  Configuration as well, and deletes the Configuration of a key given twice,
+  and those of the map it empties with a count of 0, instead of leaking
+  them.
+
+- `LagBFunction::has_linearization()` gives a diagonal linearization only if
+  the solution of the inner Solver is feasible [see
+  `Solver::is_var_feasible()`]: c x^* + y ( A x^* + b ) bounds the
+  Lagrangian function only for a feasible x^*, and a LagrangianDualSolver as
+  inner Solver, stopped at a target, has a convexified solution that
+  violates the relaxed Constraint, whose "linearization" cut the function;
+  a LagrangianDualSolver over LagBFunction whose inner Solver is in turn a
+  LagrangianDualSolver, with targets and without easy components, then
+  stopped with an inexact oracle at a wrong value
 
 - `BendersBFunction` gives the CDASolver of its sub-Block `dblAbsAcc`,
   `dblUpCutOff` and `dblLwCutOff` divided by `inner_weight()`, the cutoffs

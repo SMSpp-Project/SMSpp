@@ -1592,7 +1592,7 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
 
   update_f_max_glob();
 
-  // a separate C0FunctionMod for removals (if any)
+  // a separate C05FunctionMod for removals (if any)
   if( ! whiche.empty() )
    f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
                                   this , C05FunctionMod::GlobalPoolRemoved ,
@@ -1746,7 +1746,7 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
 
   update_f_max_glob();
 
-  // a separate C0FunctionMod for removals (if any)
+  // a separate C05FunctionMod for removals (if any)
   if( ! whiche.empty() )
    f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
                                   this , C05FunctionMod::GlobalPoolRemoved ,
@@ -1864,7 +1864,7 @@ void PolyhedralFunction::modify_row( Index i , RealVector && Ai ,
  
   update_f_max_glob();
 
-  // a separate C0FunctionMod for removals (if any)
+  // a separate C05FunctionMod for removals (if any)
   if( ! whiche.empty() )
    f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
                                   this , C05FunctionMod::GlobalPoolRemoved ,
@@ -1981,7 +1981,7 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
 
   update_f_max_glob();
 
-  // a separate C0FunctionMod for removals (if any)
+  // a separate C05FunctionMod for removals (if any)
   if( ! whiche.empty() )
    f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
                                   this , C05FunctionMod::GlobalPoolRemoved ,
@@ -2116,7 +2116,7 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb ,
 
   update_f_max_glob();
 
-  // a separate C0FunctionMod for removals (if any)
+  // a separate C05FunctionMod for removals (if any)
   if( ! whiche.empty() )
    f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
                                   this , C05FunctionMod::GlobalPoolRemoved ,
@@ -2211,7 +2211,7 @@ void PolyhedralFunction::modify_constant( Index i , FunctionValue bi ,
 
   update_f_max_glob();
 
-  // a separate C0FunctionMod for removals (if any)
+  // a separate C05FunctionMod for removals (if any)
   if( ! whiche.empty() )
    f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
                                   this , C05FunctionMod::GlobalPoolRemoved ,

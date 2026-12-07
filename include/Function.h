@@ -654,7 +654,7 @@ class Function : public ThinComputeInterface , public ThinVarDepInterface
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
   switch( par ) {
    case( intMaxIter ):   return( Inf< int >() );
-   case( intMaxThread ): return( 0 );
+   case( intMaxThread ): return( 1 );
    case( intEverykIt ):  return( 0 );
    }
 

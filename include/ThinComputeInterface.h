@@ -424,8 +424,15 @@ class ThinComputeInterface
   * control of these aspects can define their own specific algorithmic
   * parameters, but the concept of "maximum allowed amount of computational
   * resources" (as governed by a simple int) should be general enough as to
-  * warrant a parameter in the base class. The default is 0, which means that
-  * compute() must only use the thread/task that is calling it. Note that
+  * warrant a parameter in the base class. The value 1 means that compute()
+  * must only use the thread/task that is calling it, a value k > 1 that it
+  * may use at most k of them (the calling one included), and 0 that it may
+  * use as many as it sees fit, up to all the cores available, which is up
+  * to the :ThinComputeInterface to decide [see max_thread()]; this is the
+  * convention of the solvers of MILP (CPLEX, Gurobi, HiGHS, MOSEK) and of
+  * OpenMP. The default is 1, i.e., a sequential compute(), unless the
+  * :ThinComputeInterface says otherwise (say, a :MILPSolver whose default
+  * is that of the solver it wraps). Note that
   * this does not prevent the caller to call compute() in an asynchronous
   * way, see e.g. compute_async() for an example, but in this case the
   * responsibility of spawning (and then controlling) the new task is on
@@ -1434,6 +1441,20 @@ class ThinComputeInterface
   * "?" in place of what is missing. */
 
  virtual void print_parameters( std::ostream & os ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the number of threads that a value of intMaxThread allows
+ /** Returns the number of threads (the calling one included) that the value
+  * \p value of intMaxThread allows: \p value itself if positive, and all
+  * the cores available [see std::thread::hardware_concurrency()] if 0 (or
+  * negative), at least 1 in any case. A :ThinComputeInterface may then use
+  * fewer, e.g., no more than the independent tasks it has. */
+
+ [[nodiscard]] static int max_thread( int value ) {
+  if( value > 0 )
+   return( value );
+  return( std::max( 1 , int( std::thread::hardware_concurrency() ) ) );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// get the default value of an int parameter

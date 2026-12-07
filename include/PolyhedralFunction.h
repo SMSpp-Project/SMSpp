@@ -1816,10 +1816,10 @@ class PolyhedralFunction : public C05Function {
 /*---------------------- CLASS PolyhedralFunctionMod -----------------------*/
 /*--------------------------------------------------------------------------*/
 /// class to describe modifications specific to a PolyhedralFunction
-/** Derived class from C0FunctionMod to describe modifications to a
+/** Derived class from C05FunctionMod to describe modifications to a
  * PolyhedralFunction. This obviously "keeps the same interface" as
- * C0FunctionMod, so that it can be used by Solver and/or Block just relying
- * on the C0Function interface, but it also add PolyhedralFunction-specific
+ * C05FunctionMod, so that it can be used by Solver and/or Block just relying
+ * on the C05Function interface, but it also add PolyhedralFunction-specific
  * information, so that Solver and/or Block can actually react in
  * PolyhedralFunction-specific if they want to.
  *

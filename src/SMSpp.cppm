@@ -376,6 +376,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::smspp_netCDF_file_type;
 
  // SMSnetCDF.h
+ using SMSpp_di_unipi_it::NcDeferredPuts;
  using SMSpp_di_unipi_it::NcMemFile;
  using SMSpp_di_unipi_it::_nc_read_type;
  using SMSpp_di_unipi_it::check_dimensions;
@@ -386,6 +387,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::get_sizes_dimensions;
  using SMSpp_di_unipi_it::get_var_values;
  using SMSpp_di_unipi_it::is_netCDF_type_v;
+ using SMSpp_di_unipi_it::put_var;
  using SMSpp_di_unipi_it::read_stacked;
  using SMSpp_di_unipi_it::read_type_t;
  using SMSpp_di_unipi_it::serialize;

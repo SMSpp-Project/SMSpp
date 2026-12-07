@@ -146,9 +146,9 @@ namespace SMSpp_di_unipi_it {
  *   instance, even if u^* is unique, any \f$ \epsilon \f$-optimal solution
  *   u' of P(x) produces a linearization \f$ ( g', \alpha' ) = L( u' ) \f$
  *   which is an \f$ \epsilon \f$-subgradient of f, i.e.,
- *   \f$ \alpha' \geq f(x) - \epsilon \f$ (by the very definition of
- *   \f$ \epsilon \f$-optimal solution) and
- *   \f$ f(y) \geq \alpha' + g' ( y - x ) \f$ for all y.
+ *   \f$ \alpha' + g' x \geq f(x) - \epsilon \f$ (by the very definition
+ *   of \f$ \epsilon \f$-optimal solution) and
+ *   \f$ f(y) \geq \alpha' + g' y \f$ for all y.
  *
  * Thus, one linearization may in fact "refer to multiple points", and,
  * conversely, "a single point may provide multiple linearizations". This
@@ -332,9 +332,9 @@ namespace SMSpp_di_unipi_it {
  * all ( x , v ) in the (epi)graph of f but that "cuts off" y, i.e.,
  * such that 0 < g y + alpha. This is true for instance in the Lagrangian
  * case P(x) where U is an unbounded set, say a convex one: then, P(x) is
- * unbounded below if there is some v in the recession cone of U such that
- * ( c + x A ) v > 0. This immediately implies that \f$ f(y) = +\infty \f$ for
- * all y with the same property, i.e., that the constraint c v + x ( A v ) <= 0
+ * unbounded above if there is some v in the recession cone of U such that
+ * ( c - x A ) v > 0. This immediately implies that \f$ f(y) = +\infty \f$ for
+ * all y with the same property, i.e., that the constraint c v - x ( A v ) <= 0
  * is valid for the (epi)graph of f. Since v is typically constructed by
  * whatever algorithm is used to solve P(x) in order to prove that it is
  * unbounded above, the corresponding vertical linearization of the form (**)

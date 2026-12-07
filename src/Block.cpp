@@ -1469,6 +1469,67 @@ void BlockConfig::load( std::istream & input )
 
 /*--------------------------------------------------------------------------*/
 
+void BlockConfig::merge_overrides( std::istream & input )
+{
+ static const std::string sre(
+                    "BlockConfig::merge_overrides: stream read error" );
+
+ // an empty body at the end of the stream changes nothing, as for the
+ // meta-configuration
+ input >> eatcomments;
+ if( input.eof() )
+  return;
+
+ long k = 0;
+ input >> k;
+ if( input.fail() || ( k < 0 ) )
+  throw( std::invalid_argument( sre ) );
+
+ while( k-- ) {
+  std::string name;
+  input >> eatcomments >> name;
+  if( input.fail() )
+   throw( std::invalid_argument( sre ) );
+
+  Configuration * BlockConfig::* slot;
+  if( name == "structure" )
+   slot = & BlockConfig::f_structure_Configuration;
+  else if( name == "static_constraints" )
+   slot = & BlockConfig::f_static_constraints_Configuration;
+  else if( name == "dynamic_constraints" )
+   slot = & BlockConfig::f_dynamic_constraints_Configuration;
+  else if( name == "static_variables" )
+   slot = & BlockConfig::f_static_variables_Configuration;
+  else if( name == "dynamic_variables" )
+   slot = & BlockConfig::f_dynamic_variables_Configuration;
+  else if( name == "objective" )
+   slot = & BlockConfig::f_objective_Configuration;
+  else if( name == "is_feasible" )
+   slot = & BlockConfig::f_is_feasible_Configuration;
+  else if( name == "is_optimal" )
+   slot = & BlockConfig::f_is_optimal_Configuration;
+  else if( name == "solution" )
+   slot = & BlockConfig::f_solution_Configuration;
+  else if( name == "extra" )
+   slot = & BlockConfig::f_extra_Configuration;
+  else
+   throw( std::invalid_argument( "BlockConfig::merge_overrides: unknown "
+                                 "slot " + name ) );
+
+  // a slot without its Configuration is a truncated body, not a nullptr
+  input >> eatcomments;
+  if( input.eof() )
+   throw( std::invalid_argument( "BlockConfig::merge_overrides: slot " +
+                                 name + " without its Configuration" ) );
+
+  auto cfg = Configuration::deserialize( input );
+  delete ( this->*slot );
+  this->*slot = cfg;
+  }
+ }  // end( BlockConfig::merge_overrides )
+
+/*--------------------------------------------------------------------------*/
+
 void BlockConfig::serialize( netCDF::NcGroup & group ) const
 {
  Configuration::serialize( group );
