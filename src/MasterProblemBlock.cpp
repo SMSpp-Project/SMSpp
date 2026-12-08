@@ -6656,11 +6656,15 @@ int MasterProblemBlock::solve_master( void )
  // A solution returned with kLowPrecision may exist but be infeasible.
  // Neither a missing nor an infeasible solution can be used as a master
  // step; in both cases let the caller handle a failed master solve. The
- // point at which the cutoff of set_improvement_cutoff() has stopped the
- // Solver is a solution as well.
+ // point at which a cutoff has stopped the Solver, as that of
+ // set_improvement_cutoff() does, is a solution as well; a Solver stopped
+ // by its bound reaching dblUpCutOff has no point, and kCutOff is returned
+ // with no solution read.
  const bool has_point = ( rc == Solver::kOK ) ||
                         ( rc == Solver::kLowPrecision ) ||
-                        ( ( rc == Solver::kCutOff ) && f_impr_set );
+                        ( ( rc == Solver::kCutOff ) &&
+                          slv->has_var_solution() &&
+                          slv->is_var_feasible() );
  if( has_point &&
      ( ( ! slv->has_var_solution() ) || ( ! slv->is_var_feasible() ) ) )
   rc = Solver::kError;

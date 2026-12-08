@@ -2026,8 +2026,11 @@ class MasterProblemBlock : public Block {
  /** Forwards to the compute() method of the first Solver registered to
   * MasterProblemBlock through register_Solver(); throws std::logic_error if no
   * Solver is attached. Returns the status returned by compute(), which is
-  * kCutOff, with the solution read as after kOK, when the cutoff of
-  * set_improvement_cutoff() has stopped the Solver. */
+  * kCutOff, with the solution read as after kOK, when a cutoff has stopped
+  * the Solver at a feasible point, as that of set_improvement_cutoff()
+  * does. A Solver stopped by its bound reaching dblUpCutOff has no point:
+  * kCutOff is returned with no solution read, and get_master_bound() is at
+  * least that cutoff. */
 
  int solve_master( void );
 
