@@ -265,6 +265,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock::solve_master()` reads the point at which any cutoff
+  has stopped the `Solver`, if it is feasible, and returns `kCutOff` with
+  no solution read when the `Solver` has none, i.e., when its bound has
+  reached `dblUpCutOff`: with the cutoff of `set_improvement_cutoff()` set
+  that was a `kError`
+
 - the differential override `*file.txt +` of a meta-configuration refuses a
   negative number of entries, which was read as a huge one and swallowed
   the Configuration that followed, and an entry without its Configuration
