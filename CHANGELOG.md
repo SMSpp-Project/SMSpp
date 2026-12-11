@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BranchingRule`, the choice of the variable to branch upon and the
+  estimates of the children that a `RelaxationSolver` branching upon
+  fractional variables delegates to it: the strategies `eMostFractional`,
+  `eStrongBranching` (the product score on the first candidates, a child
+  not evaluated counting as no improvement) and `eLearned` (a model read
+  from a file), the log of strong branching, the pseudocosts learned from
+  strong branching and from the bounds the `RelaxationSolver` observes, and
+  the estimates of `PseudoCosts` with the priors of `LearnedPseudoCosts`;
+  the `RelaxationSolver` keeps which variables are candidates, how a child
+  is evaluated and the `Change` of the children [see `BranchingRule.h`].
+
 - the differential override `*file.txt +` of the text format also for a
   `BlockConfig`, whose body is the number of the slots that change followed
   by, for each of them, its name (that of its group in netCDF) and its

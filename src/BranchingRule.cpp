@@ -4,8 +4,8 @@
 /** @file
  * Implementation of the components that a RelaxationSolver can use to
  * choose the variable to branch upon and to estimate its children:
- * BranchingFeatures, StrongBranching, LearnedBranching, PseudoCosts and
- * LearnedPseudoCosts.
+ * BranchingFeatures, StrongBranching, LearnedBranching, PseudoCosts,
+ * LearnedPseudoCosts and BranchingRule.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -355,6 +355,132 @@ std::array< double , 2 > LearnedPseudoCosts::prior(
 	   std::max( f_up.score( x ) , 0.0 ) * scale } );
 
  }  // end( LearnedPseudoCosts::prior )
+
+/*--------------------------------------------------------------------------*/
+/*------------------------ METHODS OF BranchingRule ------------------------*/
+/*--------------------------------------------------------------------------*/
+
+std::size_t BranchingRule::choose( std::vector< BranchCandidate > & cands ,
+				   double node , bool maximize ,
+				   const Fixed & fixed ,
+				   const Evaluator & children ,
+				   std::ostream * log )
+{
+ static const std::string _prfx = "BranchingRule::choose: ";
+
+ if( f_strategy == eMostFractional )
+  return( 0 );
+
+ if( ( f_strategy != eStrongBranching ) && ( f_strategy != eLearned ) )
+  throw( std::invalid_argument( _prfx + ( f_strategy == eOnline ?
+					  "eOnline is not handled here" :
+					  "unknown strategy" ) ) );
+
+ if( f_strong_cands <= 0 )
+  throw( std::invalid_argument( _prfx + "the number of the candidates must "
+				"be positive" ) );
+ if( cands.size() > std::size_t( f_strong_cands ) )
+  cands.resize( f_strong_cands );
+
+ if( f_strategy == eStrongBranching ) {
+  const auto evals = strong( cands , node , maximize , children , log );
+  const auto best_c = StrongBranching::best( evals );
+  write_log( cands , evals , best_c , node , fixed );
+  return( best_c );
+  }
+
+ // eLearned: the candidate that the model scores best
+ if( f_model.empty() ) {
+  if( f_branch_model.empty() )
+   throw( std::invalid_argument( _prfx + "eLearned needs a model" ) );
+  f_model.load( f_branch_model );
+  }
+ return( f_model.best( BranchingFeatures::features( cands , fixed() ) ) );
+
+ }  // end( BranchingRule::choose )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< StrongBranching::Eval > BranchingRule::strong(
+				  const std::vector< BranchCandidate > & cands ,
+				  double node , bool maximize ,
+				  const Evaluator & children ,
+				  std::ostream * log )
+{
+ // a child not evaluated counts as no improvement, and as no observation
+ std::vector< std::array< bool , 2 > > tried( cands.size() ,
+					      { false , false } );
+ auto bounds = [ & ]( const BranchCandidate & bc ) {
+  const std::size_t i = std::size_t( & bc - cands.data() );
+  auto b = children( i );
+  for( int d = 0 ; d < 2 ; ++d )
+   if( std::isnan( b[ d ] ) )
+    b[ d ] = node;
+   else
+    tried[ i ][ d ] = true;
+  return( b );
+  };
+
+ auto evals = StrongBranching::evaluate( cands , bounds , node , maximize ,
+					 log );
+
+ if( f_estimate )
+  for( std::size_t i = 0 ; i < cands.size() ; ++i ) {
+   const double v = cands[ i ].value;
+   for( int d = 0 ; d < 2 ; ++d )
+    if( tried[ i ][ d ] )
+     observe( cands[ i ].id , d , d ? std::ceil( v ) - v
+		                    : v - std::floor( v ) ,
+	      node , evals[ i ][ d ] , maximize );
+   }
+ return( evals );
+
+ }  // end( BranchingRule::strong )
+
+/*--------------------------------------------------------------------------*/
+
+void BranchingRule::write_log( const std::vector< BranchCandidate > & cands ,
+			       const std::vector< StrongBranching::Eval > &
+			       evals , std::size_t chosen , double node ,
+			       const Fixed & fixed ) const
+{
+ if( f_strong_log.empty() )
+  return;
+
+ StrongBranching::write_log( f_strong_log , f_calls , node , cands ,
+			     BranchingFeatures::features( cands , fixed() ) ,
+			     evals , chosen );
+
+ }  // end( BranchingRule::write_log )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< double > BranchingRule::estimates(
+				  const std::vector< BranchCandidate > & cands ,
+				  std::size_t id , double node , bool maximize ,
+				  const Fixed & fixed )
+{
+ std::size_t b = 0;
+ while( ( b < cands.size() ) && ( cands[ b ].id != id ) )
+  ++b;
+ if( b == cands.size() )
+  throw( std::logic_error( "BranchingRule::estimates: the variable "
+			   "branched upon is not a candidate" ) );
+
+ PseudoCosts::Prior prior;
+ std::vector< BranchingFeatures::Features > x;
+ if( ! f_estimate_model.empty() ) {
+  if( f_pc_model.empty() )
+   f_pc_model.load( f_estimate_model );
+  x = BranchingFeatures::features( cands , fixed() );
+  prior = [ & ]( std::size_t i ) {
+   return( f_pc_model.prior( x[ i ] , node ) );
+   };
+  }
+ const auto e = f_pc.estimates( cands , b , node , maximize , prior );
+ return( std::vector< double >{ e[ 0 ] , e[ 1 ] } );
+
+ }  // end( BranchingRule::estimates )
 
 /*--------------------------------------------------------------------------*/
 /*---------------------- End File BranchingRule.cpp ------------------------*/
