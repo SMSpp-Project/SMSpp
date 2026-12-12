@@ -2217,7 +2217,11 @@ class MasterProblemBlock : public Block {
   * stabilizing term follows w: get_z_vector() and get_d_vector() are related
   * by \f$ d^* = - t W z^* \f$, and get_dual_norm_squared() and
   * get_conjugate_stabilization() give the dual norm
-  * \f$ \sum_j w_j ( z^*_j )^2 \f$.
+  * \f$ \sum_j w_j ( z^*_j )^2 \f$. See
+  *
+  *    A. Frangioni, E. Gorgone, D. Meoli "A General Scaling Scheme for
+  *    Lagrangian Relaxation in Structured Optimization Problems" preprint,
+  *    2026
   *
   * The metric is given after configure(), which forgets it, either before
   * the MP is created or at any later time. \p w must either be empty, which
