@@ -2581,15 +2581,28 @@ int LagBFunction::compute( bool changedvars )
      continue;
     // the Lagrangian term is divided by the weight of the Objective, which
     // the Solver of the inner Block multiplies it by [see v_ObjW]
+    // a value within the rounding of its own terms, i.e., not above
+    // (n + 1) eps ( |c_i| + \sum_k | y_k a_{ki} | / w ) for n terms, is a
+    // cancellation and is written as 0
     double lag = 0;
-    for( const auto & el : cm[ i ].second )
-     lag += y[ el.first ] * el.second;
-    const double newval = cm[ i ].first + lag / obj_w( h );
+    double mag = 0;
+    for( const auto & el : cm[ i ].second ) {
+     const double term = y[ el.first ] * el.second;
+     lag += term;
+     mag += std::abs( term );
+     }
+    double newval = cm[ i ].first + lag / obj_w( h );
+    if( std::abs( newval ) <=
+        double( cm[ i ].second.size() + 1 ) *
+        std::numeric_limits< double >::epsilon() *
+        ( std::abs( cm[ i ].first ) + mag / std::abs( obj_w( h ) ) ) )
+     newval = 0;
     double oldval = ! v_ObjIsQuad[ h ]
        ? static_cast< p_LF >( fn )->get_v_var()[ i ].second
        : std::get< 1 >( static_cast< p_QF >( fn )->get_v_var()[ i ] );
-    if( std::abs( newval - oldval ) >
-        tol * std::max( double( 1 ) , std::abs( newval ) ) ) {
+    if( ( std::abs( newval - oldval ) >
+	  tol * std::max( double( 1 ) , std::abs( newval ) ) ) ||
+        ( ( newval == 0 ) && ( oldval != 0 ) ) ) {
      chgidx.push_back( i );
      chgval.push_back( newval );
      }
