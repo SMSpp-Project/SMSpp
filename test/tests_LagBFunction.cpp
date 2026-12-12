@@ -1360,6 +1360,33 @@ static void test_pool_sizes_and_no_Solver_estimates( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A Lagrangian cost within the rounding of its own terms is written as 0:
+ * with y = ( 1 , 1 - 2^-51 ) the cost of x_1 is - 2 + y_0 + y_1 = - 2^-51,
+ * below 3 eps ( |c_1| + |y_0| + |y_1| ), which is a cancellation and not a
+ * cost, while the costs of x_0 and x_2 are written as they are. */
+
+static void test_cost_cancellation( void )
+{
+ Fixture f;
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+
+ const double y1 = 1 - std::ldexp( 1.0 , -51 );
+ f.set_y( { 1 , y1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+
+ const auto & cost = static_cast< LinearFunction * >(
+			      f.inner_obj->get_function() )->get_v_var();
+ expect( cost[ 1 ].second == 0 , "cost cancellation: the cost of x_1 is " +
+	 std::to_string( cost[ 1 ].second ) + ", expected exactly 0" );
+ expect( equal( cost[ 0 ].second , c_cost[ 0 ] + 1 ) ,
+	 "cost cancellation: the cost of x_0 is wrong" );
+ expect( equal( cost[ 2 ].second , c_cost[ 2 ] - 2 * y1 ) ,
+	 "cost cancellation: the cost of x_2 is wrong" );
+
+ std::cout << "cost cancellation: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The Modification of the inner Block handled after the inner Block has
  * changed further, as a Solver does that gives the inner Block back to its
  * father while it does not need it: a change of a cost, then a Variable
@@ -2180,6 +2207,7 @@ int main( int argc , char ** argv )
  test_unfixing_told( false );
  test_unfixing_told( true );
  test_no_solution_flush();
+ test_cost_cancellation();
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );
