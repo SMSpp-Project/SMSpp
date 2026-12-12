@@ -564,6 +564,16 @@ void BoxSolver::add_Modification( sp_Mod & mod )
  if( f_no_Mod || ( ! f_Block ) )
   return;
 
+ // Batched edits carry the same changes as individual notifications.
+ // In particular a grouped rate-bound update invalidates both senses
+ // of the box objective used to certify Lagrangian infeasibility.
+ if( const auto group =
+       std::dynamic_pointer_cast< const GroupModification >( mod ) ) {
+  for( auto child : group->sub_Modifications() )
+   add_Modification( child );
+  return;
+ }
+
  // changing the sense
  if( memo_pointer_cast< const ObjectiveMod >( mod ) ) {
   f_sense = -1;  // check it has to be set

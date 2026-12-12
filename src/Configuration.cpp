@@ -867,14 +867,15 @@ void SimpleConfiguration< std::map< std::string , Configuration * >
   return;
   }
 
- // a count larger than the entries is tolerated at the end of the stream, as
- // it always has been, while a key without its Configuration is refused
+ // a count larger than the entries is tolerated at the end of the stream,
+ // while a key without its Configuration is refused
  while( k-- ) {
+  input >> eatcomments;
   if( input.eof() )
    break;
 
   std::string ti;
-  input >> eatcomments >> ti;
+  input >> ti;
   if( input.fail() )
    throw( std::invalid_argument( "SimpleConfiguration::load: stream read "
                                  "error" ) );

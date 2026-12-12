@@ -32,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by, for each of them, its name (that of its group in netCDF) and its
   `Configuration`, which replaces that of the file, the other slots and the
   differential flag being kept; hence, a `BlockConfig` that differs from
-  another one in a slot (e.g., the threshold of the separation of its
-  dynamic constraints) is written as the other one followed by that slot
+  another one in a slot is written as the other one followed by that slot
   alone; a negative number of slots, an unknown slot and a slot without its
   `Configuration` are refused [see `BlockConfig::merge_overrides()`].
 
@@ -283,6 +282,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `BendersBFunction::set_par( intGPMaxSz )`, when it shrinks the global
+  pool, reports in its `GlobalPoolRemoved` the names from the new size to
+  the old one; their number was taken after the resize, hence it was 0 and
+  the empty `Subset` meant all of them
+
+- `C05SumFunction::delete_linearizations()` with `ordered == false` sorts
+  the names, as the other `C05Function` do, before handing them to the
+  members and to the `C05FunctionMod` it issues, which wants them in
+  increasing order: the eager deletion of `BundleSolver` with the
+  components gathered in groups (`dblCmpAggr > 0`) gave them in the order
+  of the bundle, which in a build with the assertions threw "unordered or
+  repeated which" and in Release reached the Observer unordered
+
+- `MasterProblemBlock::solve_master()` reads the point at which any cutoff
+  has stopped the `Solver`, if it is feasible, and returns `kCutOff` with
+  no solution read when the `Solver` has none, i.e., when its bound has
+  reached `dblUpCutOff`: with the cutoff of `set_improvement_cutoff()` set
+  that was a `kError`
 
 - the differential override `*file.txt +` of a meta-configuration refuses a
   negative number of entries, which was read as a huge one and swallowed

@@ -1069,7 +1069,9 @@ class SimpleConfiguration : public Configuration
   * std::string , Configuration * > >, the "meta"-configuration, accepts it:
   * its body is that of load(), the number of entries and then each key with
   * its Configuration, and each entry replaces the one of the same key (the
-  * Configuration of which is deleted) or is added, the others being kept;
+  * Configuration of which is deleted) or is added, the others being kept
+  * (unlike load(), a count of 0 changes nothing and a count larger than the
+  * entries given is refused);
   * hence, a "meta"-configuration that differs from another in some classes
   * is written as the other one followed by those classes alone. */
 
