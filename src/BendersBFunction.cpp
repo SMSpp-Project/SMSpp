@@ -447,7 +447,7 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
    if( f_Observer && ( decltype( old_size )( value ) < old_size ) ) {
     // The size of the global pool is being reduced. We store in "which" the
     // indices of the deleted linearizations.
-    Subset which( global_pool.size() - value );
+    Subset which( old_size - value );
     std::iota( which.begin() , which.end() , value );
     f_Observer->add_Modification( std::make_shared< BendersBFunctionMod >(
      this , C05FunctionMod::GlobalPoolRemoved , std::move( which ) , 0 ) );

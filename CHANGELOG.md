@@ -265,6 +265,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BendersBFunction::set_par( intGPMaxSz )`, when it shrinks the global
+  pool, reports in its `GlobalPoolRemoved` the names from the new size to
+  the old one; their number was taken after the resize, hence it was 0 and
+  the empty `Subset` meant all of them
+
 - `C05SumFunction::delete_linearizations()` with `ordered == false` sorts
   the names, as the other `C05Function` do, before handing them to the
   members and to the `C05FunctionMod` it issues, which wants them in
