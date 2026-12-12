@@ -1375,12 +1375,17 @@ void C05SumFunction::delete_linearizations( Subset && which , bool ordered ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ // the names go in increasing order to the members and to the
+ // C05FunctionMod, as both want them
+ if( ! ordered )
+  std::sort( which.begin() , which.end() );
+
  {
   own_operation mine( f_own_op );
 
   if( which.empty() ) {  // all of them, in every member
    for( auto m : v_members )
-    m->delete_linearizations( Subset() , ordered , issueMod );
+    m->delete_linearizations( Subset() , true , issueMod );
    for( auto & f : v_flat )
     f.clear();
    }
@@ -1394,7 +1399,7 @@ void C05SumFunction::delete_linearizations( Subset && which , bool ordered ,
      v_flat[ h ].erase( name );
      }
     if( ! own.empty() )
-     m->delete_linearizations( std::move( own ) , ordered , issueMod );
+     m->delete_linearizations( std::move( own ) , true , issueMod );
     }
   }
 

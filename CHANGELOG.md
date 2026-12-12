@@ -265,6 +265,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `C05SumFunction::delete_linearizations()` with `ordered == false` sorts
+  the names, as the other `C05Function` do, before handing them to the
+  members and to the `C05FunctionMod` it issues, which wants them in
+  increasing order: the eager deletion of `BundleSolver` with the
+  components gathered in groups (`dblCmpAggr > 0`) gave them in the order
+  of the bundle, which in a build with the assertions threw "unordered or
+  repeated which" and in Release reached the Observer unordered
+
 - `MasterProblemBlock::solve_master()` reads the point at which any cutoff
   has stopped the `Solver`, if it is feasible, and returns `kCutOff` with
   no solution read when the `Solver` has none, i.e., when its bound has
