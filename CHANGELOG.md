@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- support for affine dependence of the constant terms of a
+  `PolyhedralFunction` on parameter Variable, with explicit updates
+  via `update_from_parameters()`. The dependence is preserved by
+  serialization and R3 copies of `PolyhedralFunctionBlock`. Parallel
+  and redundant rows can be removed treating the parameter Variable
+  as either fixed or free.
+
 - the differential override `*file.txt +` of the text format also for a
   `BlockConfig`, whose body is the number of the slots that change followed
   by, for each of them, its name (that of its group in netCDF) and its

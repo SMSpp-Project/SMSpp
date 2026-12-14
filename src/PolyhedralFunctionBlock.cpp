@@ -611,15 +611,18 @@ Block * PolyhedralFunctionBlock::get_R3_Block( Configuration *r3bc ,
  else
   PFB = new PolyhedralFunctionBlock( father );
 
- PFB->PF().set_PolyhedralFunction( MultiVector( PF().get_A() ) ,
-				      RealVector( PF().get_b() ) ,
-				      PF().get_global_bound() ,
-				      PF().is_convex() , eNoMod ,
-				      PolyhedralFunction::BoolVector(
-					PF().get_is_vert() ) );
+ // copy the numerical data of the PolyhedralFunction, including the
+ // parameter-independent constant terms and the matrix D, if any.
+ // Both the active and the parameter Variable are supposed to be
+ // provided externally
+ PFB->PF().set_PolyhedralFunction(
+   MultiVector( PF().get_A() ) , RealVector( PF().get_bbar() ) ,
+   PF().get_global_bound() , PF().is_convex() , eNoMod ,
+   PolyhedralFunction::BoolVector( PF().get_is_vert() ) ,
+   MultiVector( PF().get_D() ) );
  return( PFB );
 
- }  // end( MCFBlock::get_R3_Block )
+ }  // end( PolyhedralFunctionBlock::get_R3_Block )
 
 /*--------------------------------------------------------------------------*/
 
@@ -678,10 +681,24 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    MultiVector nA( tmod->addedrows() );
    RealVector nb( tmod->addedrows() );
    PolyhedralFunction::BoolVector niV;  // empty unless some are vertical
+
+   // copy the parameter-independent constant terms and the corresponding
+   // rows of D, if any. The effective constant terms are computed by
+   // add_rows() using the parameter Variable of the R3 Block, if set
+   const auto & D = PF().get_D();
+   const auto & bbar = PF().get_bbar();
+
+   MultiVector nD;
+   if( ! D.empty() )
+    nD.resize( tmod->addedrows() );
+
    Index j = 0;
    for( Index i = nr - tmod->addedrows() ; i < nr ; ) {
     nA[ j ] = PF().get_A()[ i ];
-    nb[ j ] = PF().get_b()[ i ];
+    nb[ j ] = bbar[ i ];
+    if( ! nD.empty() )
+     nD[ j ] = D[ i ];
+
     if( PF().is_row_vertical( i ) ) {
      if( niV.empty() )
       niV.assign( tmod->addedrows() , false );
@@ -690,7 +707,8 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
     ++j; ++i;
     }
 
-   PFB->PF().add_rows( std::move( nA ) , nb , iPM , std::move( niV ) );
+   PFB->PF().add_rows( std::move( nA ) , nb , iPM , std::move( niV ) ,
+		       std::move( nD ) );
    return( true );
    }
 
@@ -700,14 +718,21 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
     return( false );                    // none of my business
 
    Index n = tmod->range().second - tmod->range().first;
+
+   // use the parameter-independent constant terms, since the
+   // parameter Variable of the R3 Block may have different values
+   // from those of the original Block. The corresponding effective
+   // constant terms are updated internally by the PolyhedralFunction
+   // of the R3 Block
+   const auto & bbar = PF().get_bbar();
+
    switch( tmod->PFtype() ) {
     case( PolyhedralFunctionMod::ModifyRows ):
      if( n == 1 )
-      PFB->PF().modify_row(
-		    tmod->range().first ,
-		    RealVector( PF().get_A()[ tmod->range().first ] ) ,
-		    PF().get_b()[ tmod->range().first ] , iPM ,
-		    PF().is_row_vertical( tmod->range().first ) );
+      PFB->PF().modify_row( tmod->range().first ,
+			    RealVector( PF().get_A()[ tmod->range().first ] ) ,
+			    bbar[ tmod->range().first ] , iPM ,
+			    PF().is_row_vertical( tmod->range().first ) );
      else {
       MultiVector nA( n );
       RealVector nb( n );
@@ -715,7 +740,7 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
       Index j = 0;
       for( Index i = tmod->range().first ; i < tmod->range().second ; ) {
        nA[ j ] = PF().get_A()[ i ];
-       nb[ j ] = PF().get_b()[ i ];
+       nb[ j ] = bbar[ i ];
        if( PF().is_row_vertical( i ) ) {
 	if( niV.empty() )
 	 niV.assign( n , false );
@@ -733,16 +758,20 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
       PFB->PF().modify_bound(  PF().get_global_bound() , iPM );
       break;
       }
-       
+
+     // only propagate changes in the parameter-independent constant
+     // terms. In particular, if the Modification has been issued by
+     // update_from_parameters(), the parameter-independent constant
+     // terms have not changed, so that the following calls have no
+     // effect if the two PolyhedralFunction are already synchronized
      if( n == 1 )
       PFB->PF().modify_constant( tmod->range().first ,
-				    PF().get_b()[ tmod->range().first ] ,
-				    iPM );
+				 bbar[ tmod->range().first ] , iPM );
      else {
       RealVector nb( n );
       auto bit = nb.begin();
       for( Index i = tmod->range().first ; i < tmod->range().second ; )
-       *(bit++) = PF().get_b()[ i++ ];
+       *( bit++ ) = bbar[ i++ ];
 
       PFB->PF().modify_constants( std::move( nb ) , tmod->range() , iPM );
       }
@@ -766,14 +795,20 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
     return( false );                    // none of my business
 
    Index n = tmod->rows().size();
+
+   // use the parameter-independent constant terms, since the
+   // parameter Variable of the R3 Block may have different values
+   // from those of the original Block, see also the discussion
+   // for PolyhedralFunctionModRngd above
+   const auto & bbar = PF().get_bbar();
+
    switch( tmod->PFtype() ) {
     case( PolyhedralFunctionMod::ModifyRows ):
      if( n == 1 )
-      PFB->PF().modify_row(
-		    tmod->rows()[ 0 ] ,
-		    RealVector( PF().get_A()[ tmod->rows()[ 0 ] ] ) ,
-		    PF().get_b()[ tmod->rows()[ 0 ] ] , iPM ,
-		    PF().is_row_vertical( tmod->rows()[ 0 ] ) );
+      PFB->PF().modify_row( tmod->rows()[ 0 ] ,
+			    RealVector( PF().get_A()[ tmod->rows()[ 0 ] ] ) ,
+			    bbar[ tmod->rows()[ 0 ] ] , iPM ,
+			    PF().is_row_vertical( tmod->rows()[ 0 ] ) );
      else {
       MultiVector nA( n );
       RealVector nb( n );
@@ -781,12 +816,12 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
       Index j = 0;
       for( auto i : tmod->rows() ) {
        nA[ j ] = PF().get_A()[ i ];
-       nb[ j ] = PF().get_b()[ i ];
+       nb[ j ] = bbar[ i ];
        if( PF().is_row_vertical( i ) ) {
 	if( niV.empty() )
 	 niV.assign( n , false );
 	niV[ j ] = true;
-	}
+        }
        ++j;
        }
 
@@ -798,16 +833,16 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
     case( PolyhedralFunctionMod::ModifyCnst ):
      if( n == 1 )
       PFB->PF().modify_constant( tmod->rows()[ 0 ] ,
-				    PF().get_b()[ tmod->rows()[ 0 ] ] ,
-				    iPM );
+				 bbar[ tmod->rows()[ 0 ] ] ,
+				 iPM );
      else {
       RealVector nb( n );
       auto bit = nb.begin();
       for( auto i : tmod->rows() )
-       *(bit++) = PF().get_b()[ i ];
-       
-      PFB->PF().modify_constants( std::move( nb ) ,
-				     Subset( tmod->rows() ) , true , iPM );
+       *( bit++ ) = bbar[ i ];
+
+      PFB->PF().modify_constants( std::move( nb ) , Subset( tmod->rows() ) ,
+				  true , iPM );
       }
      break;
     case( PolyhedralFunctionMod::DeleteRows ):
@@ -817,8 +852,8 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
       PFB->PF().delete_rows( Subset( tmod->rows() ) , true , iPM );
      break;
     default:
-     throw( std::invalid_argument(
-			      "unknown PolyhedralFunctionModRngd PFtype" ) );
+     throw(
+       std::invalid_argument( "unknown PolyhedralFunctionModSbst PFtype" ) );
     }
    return( true );
    }
@@ -867,22 +902,25 @@ bool PolyhedralFunctionBlock::map_forward_Modification(
    return( true );
    }
 
-  // FunctionMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+  // FunctionMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   if( auto tmod = memo_cast< const FunctionMod * >( mod ) ) {
    // "nuclear Modification for Function": everything changed
 
-   if( tmod->function() != & PF() )  // not my PolyhedralFunction
-    return( false );                    // none of my business
+   if( tmod->function() != &PF() )  // not my PolyhedralFunction
+    return( false );               // none of my business
 
    if( ! std::isnan( tmod->shift() ) )
     throw( std::invalid_argument( "unexpected shift() in FunctionMod" ) );
 
-   PFB->PF().set_PolyhedralFunction( MultiVector( PF().get_A() ) ,
-					RealVector( PF().get_b() ) ,
-					PF().get_global_bound() ,
-					PF().is_convex() , iPM ,
-					PolyhedralFunction::BoolVector(
-					  PF().get_is_vert() ) );
+   // reset all the numerical data of the PolyhedralFunction,
+   // including the parameter-independent constant terms and the
+   // matrix D, if any. The effective constant terms are computed
+   // using the parameter Variable of the R3 Block, if already set
+   PFB->PF().set_PolyhedralFunction(
+     MultiVector( PF().get_A() ) , RealVector( PF().get_bbar() ) ,
+     PF().get_global_bound() , PF().is_convex() , iPM ,
+     PolyhedralFunction::BoolVector( PF().get_is_vert() ) ,
+     MultiVector( PF().get_D() ) );
    return( true );
    }
 
@@ -1430,6 +1468,13 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
    ++i;
    }
 
+  // the linearized representation contains no information concerning
+  // the dependence of the newly added rows on the parameter Variable.
+  // Hence, rows added directly through the abstract representation
+  // are assumed to be independent of the parameter Variable, i.e.,
+  // the corresponding rows of D are implicitly set to zero.
+  // Parameter-dependent rows have to be added directly through the
+  // physical representation of the PolyhedralFunction
   PF().add_rows( std::move( A ) , b , make_par( eNoBlck , chnl ) ,
 		    std::move( iV ) );
   f_row_scale.insert( f_row_scale.end() , row_scale.begin() ,
@@ -1512,10 +1557,14 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
    throw( std::logic_error(
 		    "wrong RowConstraintMod in PolyhedralFunctionBlock" ) );
 
-  PF().modify_constant( i , ( PF().is_convex() ? ci->get_lhs()
-		                                     : ci->get_rhs() ) /
-                                ScaledRowFactor( i ) ,
-			   make_par( eNoBlck , chnl ) );
+  // the constant term recovered from the linearized representation
+  // is the effective one, as it already includes the contribution
+  // of the parameter Variable, if any
+  PF().modify_constant( i ,
+			( PF().is_convex() ? ci->get_lhs() : ci->get_rhs() ) /
+			  ScaledRowFactor( i ) ,
+			make_par( eNoBlck , chnl ) ,
+			PolyhedralFunction::ConstantUpdate::Effective );
   RefreshRowMeasure( i );
   RescaleGlobalIfNeeded( chnl );
   return( false );
@@ -1577,8 +1626,12 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
     }
    }
 
+  // preserve the current effective constant term while updating
+  // the coefficients of the active Variable and, possibly, the
+  // type of the linearization
   PF().modify_row( i , std::move( ai ) , PF().get_b()[ i ] ,
-		      make_par( eNoBlck , chnl ) , is_vert );
+		   make_par( eNoBlck , chnl ) , is_vert ,
+		   PolyhedralFunction::ConstantUpdate::Effective );
   RefreshRowMeasure( i );
   RescaleGlobalIfNeeded( chnl );
   return( false );
@@ -1623,8 +1676,11 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_LR( c_p_Mod mod ,
     }
    }
 
+  // preserve the current effective constant term, as in the
+  // case of C05FunctionModLinRngd above
   PF().modify_row( i , std::move( ai ) , PF().get_b()[ i ] ,
-		      make_par( eNoBlck , chnl ) , is_vert );
+		   make_par( eNoBlck , chnl ) , is_vert ,
+		   PolyhedralFunction::ConstantUpdate::Effective );
   RefreshRowMeasure( i );
   RescaleGlobalIfNeeded( chnl );
   return( false );
@@ -2970,7 +3026,7 @@ void PolyhedralFunctionBlock::DeleteRowScaling( const Subset & rows )
 /*--------------------------------------------------------------------------*/
 
 void PolyhedralFunctionBlock::remove_redundant_rows(
-				 BlockSolverConfig * solver_config )
+  BlockSolverConfig * solver_config , bool treat_parameters_as_free )
 {
  // the four tolerances are read from the "extra" Configuration of this
  // Block's BlockConfig, a SimpleConfiguration< std::vector< double > > with
@@ -2988,9 +3044,11 @@ void PolyhedralFunctionBlock::remove_redundant_rows(
    if( tv.size() > 3 ) opt_rel = tv[ 3 ];
    }
 
- // first eliminate the parallel ( dominated ) rows geometrically, then the
- // inactive ones via the LP below
- PF().remove_parallel_rows( par_abs , par_rel );
+ // first eliminate the parallel (dominated) rows geometrically,
+ // treating the parameter Variable consistently with the subsequent
+ // LP test for redundancy
+ PF().remove_parallel_rows( par_abs , par_rel , eModBlck ,
+			    treat_parameters_as_free );
 
  auto & polyf = PF();
  const auto num_rows = polyf.get_nrows();
@@ -2999,26 +3057,57 @@ void PolyhedralFunctionBlock::remove_redundant_rows(
 
  const bool convex = polyf.is_convex();
  const double s = convex ? - 1.0 : 1.0;
- const auto nv = polyf.get_num_active_var();
- const auto & A = polyf.get_A();
- const auto & b = polyf.get_b();
 
- // The "active" x of the PolyhedralFunction are not Variable of this Block
- // (they live in the parent model), so the epigraph LP cannot be assembled
- // over them directly. Build a transient, self-contained LP: an AbstractBlock
- // holding fresh *free* x, with an inner PolyhedralFunctionBlock that SHARES
- // this' PolyhedralFunction (via the pointer constructor), so that its own
- // linearized representation (v, the v >= a_i x + b_i rows) is reused as the
- // LP. The active Variables are silently swapped to the free x while the
- // inner constraints are generated, and restored at the end. Row h is
- // redundant iff, with its own constraint relaxed, max s ( v - a_h x ) < s b_h
- // within tolerances; the removals are applied only at the end, so every test
- // sees the full cut set.
+ const auto & D = polyf.get_D();
 
- // save the current active Variables, to be restored at the end
- PolyhedralFunction::VarVector saved_vars( nv );
- for( Index j = 0 ; j < nv ; ++j )
-  saved_vars[ j ] = static_cast< ColVariable * >( polyf.get_active_var( j ) );
+ // construct the auxiliary LP over both the active and the parameter
+ // Variable only if the latter are present and have to be treated
+ // as free. Otherwise, the original PolyhedralFunction can be used
+ // directly, with its current effective constant terms
+ const bool use_joint_lp = treat_parameters_as_free && ( ! D.empty() );
+
+ const Index nv = use_joint_lp
+		    ? polyf.get_A().front().size() + D.front().size()
+		    : polyf.get_num_active_var();
+
+ // if the parameter Variable are treated as free, construct the
+ // augmented matrix [ A D ] defining the linear mapping of the
+ // auxiliary PolyhedralFunction
+ MultiVector joint_A;
+
+ if( use_joint_lp ) {
+  const auto & orig_A = polyf.get_A();
+  joint_A.resize( num_rows );
+
+  for( Index i = 0 ; i < num_rows ; ++i ) {
+   auto & row = joint_A[ i ];
+   row.reserve( nv );
+   row.insert( row.end() , orig_A[ i ].begin() , orig_A[ i ].end() );
+   row.insert( row.end() , D[ i ].begin() , D[ i ].end() );
+   }
+  }
+
+ // The "active" x of the PolyhedralFunction are not Variable of this
+ // Block (they live in the parent model), so the epigraph LP cannot be
+ // assembled over them directly. Build a transient, self-contained LP
+ // consisting of an AbstractBlock holding fresh free Variable and an
+ // inner PolyhedralFunctionBlock providing the linearized representation.
+ //
+ // If D is empty or the parameter Variable are treated as fixed,
+ // the inner PolyhedralFunctionBlock shares the original
+ // PolyhedralFunction, whose active Variable are temporarily replaced by
+ // the free ones and must therefore be saved and restored at the end.
+ // Otherwise, the inner PolyhedralFunctionBlock owns a separate
+ // PolyhedralFunction defined by the augmented matrix [ A D ] and the
+ // parameter-independent constant terms, leaving both the active and
+ // the parameter Variable of the original PolyhedralFunction untouched.
+ PolyhedralFunction::VarVector saved_vars;
+
+ if( ! use_joint_lp ) {
+  saved_vars.resize( nv );
+  for( Index j = 0 ; j < nv ; ++j )
+   saved_vars[ j ] = static_cast< ColVariable * >( polyf.get_active_var( j ) );
+  }
 
  auto AB = new AbstractBlock;
 
@@ -3029,28 +3118,50 @@ void PolyhedralFunctionBlock::remove_redundant_rows(
  for( Index j = 0 ; j < nv ; ++j )
   new_vars[ j ] = & ( * x )[ j ];
 
- // silently point the PolyhedralFunction at the free x (set_variables issues
- // no Modification); the inner Block builds its constraints on these
- polyf.set_variables( std::move( new_vars ) );
-
- auto inner = new PolyhedralFunctionBlock( AB , & polyf );
+ // the inner PolyhedralFunctionBlock owns a separate
+ // PolyhedralFunction only when the auxiliary LP also involves
+ // the parameter Variable as free Variable
+ auto inner = use_joint_lp ? new PolyhedralFunctionBlock( AB )
+			   : new PolyhedralFunctionBlock( AB , &polyf );
  AB->add_nested_Block( inner );
+
+ // silently set the active Variable of the PolyhedralFunction used
+ // in the auxiliary LP (set_variables issues no Modification)
+ auto & lp_pf = inner->PF();
+ lp_pf.set_variables( std::move( new_vars ) );
+
+ // when the parameter Variable are treated as free, initialize the
+ // auxiliary PolyhedralFunction with the augmented matrix [ A D ]
+ // and the parameter-independent constant terms, preserving the
+ // global bound, the verse and the type of each linearization
+ if( use_joint_lp )
+  lp_pf.set_PolyhedralFunction(
+    std::move( joint_A ) , RealVector( polyf.get_bbar() ) ,
+    polyf.get_global_bound() , convex , eNoMod ,
+    PolyhedralFunction::BoolVector( polyf.get_is_vert() ) );
+
+ // use the coefficients and constant terms of the PolyhedralFunction
+ // defining the auxiliary LP, both in the objective and in the test
+ // for redundancy
+ const auto & A = lp_pf.get_A();
+ const auto & b = lp_pf.get_b();
 
  SimpleConfiguration< int > lin_cfg( 1 );  // linearized primal representation
  inner->generate_abstract_variables( & lin_cfg );
  inner->generate_abstract_constraints();
  inner->generate_objective();
 
- // from now on the inner Block must NOT mirror the changes we make to its
- // Constraint / Objective back onto the shared PolyhedralFunction (which
- // would corrupt it): the Modification still reach the Solver, PF() is
- // left untouched
+ // prevent the inner Block from mirroring the changes made to its
+ // Constraint / Objective back onto the underlying PolyhedralFunction;
+ // the Modification still reach the Solver
  inner->set_play_dumb();
 
- // reuse the inner's own objective ( min v convex, max v concave ) as the LP
- // objective, extending it into min/max ( v - a_h x ) by appending the free x
- // ( coefficient - a_hj, set per row h below ); v is its first Variable, so
- // the x sit at positions 1 .. nv
+ // reuse the inner's own objective ( min v convex, max v concave ) as
+ // the LP objective, extending it into min/max ( delta_h v - a_h x )
+ // by appending the free x, whereby delta_h is 1 if row h is diagonal
+ // and 0 if it is vertical. The coefficients of the objective are set
+ // for each row h below; v is its first Variable, so the x sit at
+ // positions 1 .. nv
  auto of = static_cast< LinearFunction * >(
 	    static_cast< FRealObjective * >( inner->get_objective()
 					     )->get_function() );
@@ -3066,7 +3177,15 @@ void PolyhedralFunctionBlock::remove_redundant_rows(
  rows_to_remove.reserve( num_rows );
 
  for( Index h = 0 ; h < num_rows ; ++h ) {
-  for( Index j = 0 ; j < nv ; ++j )       // aim the objective at row h
+  // aim the objective at row h. A vertical linearization defines a
+  // constraint on the domain of the PolyhedralFunction, whence the
+  // coefficient of v in the objective must be 0 rather than 1
+  const bool vertical = lp_pf.is_row_vertical( h );
+
+  if( ! lp_pf.get_is_vert().empty() )
+   of->modify_coefficient( 0 , vertical ? 0.0 : 1.0 );
+
+  for( Index j = 0 ; j < nv ; ++j )
    of->modify_coefficient( j + 1 , - A[ h ][ j ] );
 
   auto ch = std::next( inner_const.begin() , h );
@@ -3078,13 +3197,16 @@ void PolyhedralFunctionBlock::remove_redundant_rows(
 
   if( ( solver->compute() == Solver::kOK ) && solver->has_var_solution() ) {
    solver->get_var_solution();
-   // objective value max s ( v - a_h x ), read from the solution rather than
-   // via get_var_value() ( which is unreliable across these warm-started
-   // re-solves ); a non-finite value flags an unbounded relaxation, i.e. row
-   // h is needed, so it is not removed
-   Function::FunctionValue val = s * inner->f_v.get_value();
+   // signed objective value s ( delta_h v - a_h x ), read directly
+   // from the solution rather than via get_var_value() ( which is
+   // unreliable across these warm-started re-solves ); a non-finite
+   // value flags an unbounded relaxation, i.e. row h is needed, so
+   // it is not removed
+   Function::FunctionValue val = vertical ? 0.0 : s * inner->f_v.get_value();
+
    for( Index j = 0 ; j < nv ; ++j )
     val -= s * A[ h ][ j ] * ( * x )[ j ].get_value();
+
    if( std::isfinite( val ) &&
        ( val < s * b[ h ] + opt_abs ) &&
        ( val < s * b[ h ] + opt_rel *
@@ -3099,19 +3221,24 @@ void PolyhedralFunctionBlock::remove_redundant_rows(
   }
 
  // tear down: detach inner from AB ( so ~AbstractBlock does not delete it ),
- // destroy inner ( it shares polyf, hence does NOT destroy it ) while the free
- // x are still alive, then destroy AB ( which destroys the x )
- delete( solver );
+ // destroy inner while the free Variable are still alive, then destroy AB
+ // ( which destroys the free Variable )
+ AB->unregister_Solvers();
  AB->access_nested_Blocks().clear();
  delete( inner );
  delete( AB );
 
- // restore the original active Variables, then apply the removals: the
- // Modification now reaches this Block ( the PolyhedralFunction's Observer )
+ // restore the original active Variable only if the inner Block shared
+ // the original PolyhedralFunction
+ if( ! use_joint_lp )
+  polyf.set_variables( std::move( saved_vars ) );
+
+ // apply the removals to the original PolyhedralFunction, so that the
+ // Modification reaches this Block ( the PolyhedralFunction's Observer )
  // and its parent, keeping the real model in sync
- polyf.set_variables( std::move( saved_vars ) );
  polyf.delete_rows( std::move( rows_to_remove ) );
- }
+
+ }  // end( PolyhedralFunctionBlock::remove_redundant_rows )
 
 /*--------------------------------------------------------------------------*/
 /*--------------- End File PolyhedralFunctionBlock.cpp ---------------------*/

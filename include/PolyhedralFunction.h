@@ -28,6 +28,10 @@
 
 #include "ColVariable.h"
 
+#include "Observer.h"
+
+#include <span>
+
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -100,11 +104,42 @@ namespace SMSpp_di_unipi_it
  * non-decreasing in the concave one), and are reported in that order. The
  * global pool is just a subset of the fixed index set 0, ..., m - 1 (, m if
  * the lower/upper bound is defined), *except if aggregate linearizations are
- * defined*. 
+ * defined*.
+ *
+ * Optionally, a PolyhedralFunction may also depend on a set of q
+ * ColVariable acting as "parameters". Denoting by p the vector of
+ * parameter variables, the constant term of each affine form may itself
+ * depend affinely on p, i.e.,
+ * \f[
+ *     b_i( p ) = \bar{b}_i + D_i p
+ * \f]
+ * where D is a \f$ m \times q \f$ matrix and \f$ \bar{b} \f$ is a
+ * \f$ m \times 1 \f$ vector. Hence, in the convex case, the
+ * PolyhedralFunction takes the form
+ * \f[
+ *     pf( x ; p ) = \max \{ A_i x + \bar{b}_i + D_i p :
+ *                           i = 0, ... , m - 1 \}
+ * \f]
+ * and analogously in the concave case.
+ *
+ * Parameter variables are assumed to be fixed when evaluating the
+ * PolyhedralFunction with respect to x. As such, they do not belong
+ * to the set of "active" Variable of the PolyhedralFunction and are
+ * not accounted for by get_num_active_var(), get_active_var() and
+ * the corresponding iterators. In particular, the coefficients of
+ * the linearizations returned through the C05Function interface only
+ * refer to the active Variable x, whereas the contribution of the
+ * parameter variables is incorporated into the constant term of
+ * each linearization.
+ *
+ * The parameter variables can be provided by means of
+ * set_parameter_variables(), and their ownership remains with the
+ * caller. By default, the set of parameter variables is empty,
+ * thereby recovering the standard definition above.
  *
  * PolyhedralFunction handles all possible changes in its input data:
  *
- * - A complete reset of all the data (A, b), with our without also changing
+ * - A complete reset of all the data (A, b), with or without also changing
  *   the set of "active" Variable x, which results in a FunctionMod (with
  *   shift() == FunctionMod::NaNshift, i.e., "everything changed") being
  *   issued.
@@ -143,7 +178,12 @@ namespace SMSpp_di_unipi_it
  *   has) if any of the modified rows is in the global pool, NothingChanged
  *   otherwise, and PFtype() == ModifyCnst. As for with shift(), it may be
  *   == NANshift, but also to +-INFshift if the elements of b have changed
- *   "monotonically".
+ *   "monotonically". When the PolyhedralFunction depends on parameter Variable, 
+ *   both the parameter-independent and the effective constant terms can
+ *   be modified, depending on the value of the optional parameter
+ *   update, see ConstantUpdate. In either case, the values of the
+ *   parameter Variable are assumed to remain unchanged, and the same
+ *   kind of Modification is issued.
 
  * - Changes of the global lower/upper bound, which is basically the value
  *   of b for a "virtual" all-0 row that is not explicitly stored; this
@@ -175,10 +215,21 @@ namespace SMSpp_di_unipi_it
  *   = any of the deleted rows are present in the global pool;
  *
  *   = any aggregated linearization is present in the global pool.
- *
+ * 
  *   Otherwise no linearization is affected, and the PolyhedralFunctionMod*
  *   will have type() = C05FunctionMod::NothingChanged. In all cases, the
- *   PolyhedralFunctionMod* will have PFtype() == DeleteRows. */
+ *   PolyhedralFunctionMod* will have PFtype() == DeleteRows. 
+ * 
+ * - Changes in the values of the parameter Variable p, if any, which
+ *   result in changes of the constant terms
+ *   \f$ b_i( p ) = \bar{b}_i + D_i p \f$, while leaving the matrix A
+ *   unchanged. Since changes in the values of ColVariable do not
+ *   result in any Modification being issued, it is the responsibility
+ *   of the caller to explicitly invoke update_from_parameters() after
+ *   having changed the values of the parameter Variable. Any resulting
+ *   change in the constant terms is then handled as described above,
+ *   i.e., by issuing a PolyhedralFunctionModRngd with 
+ *   PFtype() == ModifyCnst, if required. */
 
 class PolyhedralFunction : public C05Function {
 
@@ -220,6 +271,32 @@ class PolyhedralFunction : public C05Function {
   * diagonal: see the GENERAL NOTES of PolyhedralFunction for details. */
 
  using c_BoolVector = const BoolVector;
+
+/*--------------------------------------------------------------------------*/
+ /// specifies how the constant terms of the PolyhedralFunction are updated
+ /** The constant terms of the PolyhedralFunction can be modified in three
+  * different ways, depending on whether the modification concerns the
+  * parameter-independent constant terms, the effective constant terms or
+  * the values of the parameter Variable.
+  *
+  * In the first two cases, the values of the parameter Variable are
+  * assumed to remain unchanged, so that both the parameter-independent
+  * and the effective constant terms can be updated in constant time
+  * for each modified row, without explicitly computing the contribution
+  * of the parameter Variable.
+  *
+  * In the latter case, the effective constant terms are recomputed by
+  * means of compute_effective_constants(), leaving the parameter-
+  * independent ones unchanged.
+  *
+  * If D is empty, the first two cases are equivalent. 
+  * 
+  * @note ConstantUpdate::FromParameters is reserved for internal
+  *       use by update_from_parameters(). It cannot be explicitly
+  *       specified when calling the public methods for modifying
+  *       the constant terms of the PolyhedralFunction.*/
+
+ enum class ConstantUpdate { Independent , Effective , FromParameters };
 
 /*--------------------------------------------------------------------------*/
  /// virtualized concrete iterator
@@ -391,11 +468,13 @@ class PolyhedralFunction : public C05Function {
 /*--------------------------------------------------------------------------*/
  /// de-serialize a PolyhedralFunction out of netCDF::NcGroup
  /** The method takes a netCDF::NcGroup supposedly containing all the
-  * *numerical* information required to de-serialize the PolyhedralFunction,
-  * i.e., a m x n real matrix A, a real m-vector b, the "verse" of the
-  * function and its global [lower/upper] bound, and initializes the
-  * PolyhedralFunction by calling set_PolyhedralFunction() with the recovered
-  * data. See the comments to PolyhedralFunction::serialize() for the detailed
+  * *numerical* information required to de-serialize the
+  * PolyhedralFunction, i.e., a m x n real matrix A, a real m-vector
+  * b of parameter-independent constant terms, an optional m x q
+  * real matrix D, the "verse" of the function and its global
+  * [lower/upper] bound, and initializes the PolyhedralFunction by
+  * calling set_PolyhedralFunction() with the recovered data. See the
+  * comments to PolyhedralFunction::serialize() for the detailed
   * description of the expected format of the netCDF::NcGroup.
   *
   * Note that this method does *not* change the set of active variables, that
@@ -415,6 +494,18 @@ class PolyhedralFunction : public C05Function {
   * that in the former case the function is "not completely initialized yet"
   * after deserialize(), and therefore it should not be passed to the
   * Observer quite as yet.
+  * 
+  * Analogous considerations hold for the parameter Variable, which
+  * may be provided by means of set_parameter_variables() either
+  * before or after deserialize(). In particular, if the matrix D
+  * is provided in the netCDF::NcGroup and the parameter Variable
+  * have already been defined, the effective constant terms are
+  * immediately computed according to their current values. Otherwise,
+  * this is deferred until set_parameter_variables() is called.
+  *
+  * If the matrix D is not provided, the constant terms are assumed
+  * to be independent of the parameter Variable, even if the
+  * PolyhedralFunction previously depended on them.
   *
   * Usually [de]serialization is done by Block, but PolyhedralFunction is a
   * complex enough object so that having its own ready-made [de]serialization
@@ -511,6 +602,53 @@ class PolyhedralFunction : public C05Function {
  void set_variables( VarVector && x );
 
 /*--------------------------------------------------------------------------*/
+
+ /// sets the set of parameter Variable of the PolyhedralFunction
+ /** Sets the set of parameter Variable of the PolyhedralFunction. As
+  * discussed in the GENERAL NOTES of PolyhedralFunction, besides the set
+  * of "active" Variable x, a PolyhedralFunction may optionally depend on
+  * a set of "parameter" Variable p, whose values determine the constant
+  * terms of the affine forms defining the function according to
+  * \f[
+  *     b( p ) = \bar{b} + D p.
+  * \f]
+  *
+  * The parameter Variable are assumed to be fixed when evaluating the
+  * PolyhedralFunction with respect to x. Hence, they do not belong to the
+  * set of "active" Variable of the PolyhedralFunction and are therefore
+  * transparent to the standard interface inherited from C05Function for
+  * accessing the active Variable and the linearization coefficients.
+  *
+  * If the matrix D has already been provided, this method also
+  * updates the effective constant terms of the PolyhedralFunction
+  * according to the current values of the parameter Variable.
+  *
+  * Since subsequent changes in the values of ColVariable do not
+  * result in any Modification being issued, it is the responsibility
+  * of the caller to invoke update_from_parameters() whenever the
+  * values of the parameter Variable change. 
+  *
+  * Analogously to set_variables(), this method is only intended to be
+  * called during initialization, when no Observer is attached to the
+  * PolyhedralFunction, whence no "issueMod" parameter.
+  *
+  * @param p a q-vector of pointers to ColVariable representing the p
+  *        parameter vector in the definition of the function. Note that
+  *        the order of the variables in p is crucial, since the
+  *        correspondence with D is positional. In particular, entry
+  *        D[ i ][ j ] is meant to be the coefficient of variable *p[ j ]
+  *        in the constant term of the i-th affine form.
+  *
+  * As the && implies, the vector p becomes property of the
+  * PolyhedralFunction object, whereas ownership of the ColVariable it
+  * points to remains with the caller, who is responsible for ensuring
+  * that they remain valid for as long as they are referenced by the
+  * PolyhedralFunction. */
+
+ void set_parameter_variables( VarVector && p );
+
+/*--------------------------------------------------------------------------*/
+
  /// set a given integer (int) numerical parameter
  /** Set a given integer (int) numerical parameter. PolyhedralFunction takes
   * care of intLPMaxSz and intGPMaxSz, leaving all the rest to Function.
@@ -882,11 +1020,36 @@ class PolyhedralFunction : public C05Function {
  /// returns a (const reference) to the current b vector in the mapping
 
  const RealVector & get_b( void ) const { return( v_b ); }
- 
+
+/*--------------------------------------------------------------------------*/
+ /// returns a const reference to the parameter-independent constant terms
+ /** Returns the vector of parameter-independent constant terms
+  * \f$ \bar{b} \f$ in the definition of the PolyhedralFunction,
+  * i.e.,
+  * \f[
+  *     b( p ) = \bar{b} + D p.
+  * \f]
+  *
+  * If D is empty, the constant terms are independent of the parameter
+  * Variable, hence this method returns the same vector as get_b(). */
+
+ const RealVector & get_bbar( void ) const {
+  return( v_D.empty() ? v_b : v_bbar );
+  }
+
 /*--------------------------------------------------------------------------*/
  /// returns the number of rows in the PolyhedralFunction
 
  Index get_nrows( void ) const { return( v_A.size() ); }
+
+/*--------------------------------------------------------------------------*/
+ /// returns a const reference to the matrix D
+ /** Returns a const reference to the matrix D defining the affine
+  * dependence of the constant terms on the parameter Variable.
+  * An empty matrix is equivalent to an identically zero matrix
+  * (see the GENERAL NOTES of PolyhedralFunction). */
+
+ const MultiVector & get_D( void ) const { return( v_D ); }
 
 /*--------------------------------------------------------------------------*/
  /// returns the BoolVector marking which rows are vertical linearizations
@@ -1026,14 +1189,29 @@ class PolyhedralFunction : public C05Function {
   }
 
 /** @} ---------------------------------------------------------------------*/
+/*-- METHODS FOR HANDLING "PARAMETER" variables IN THE PolyhedralFunction --*/
+/*--------------------------------------------------------------------------*/
+/** @name Methods for handling the set of "parameter" Variables in the
+ * PolyhedralFunction; this is the actual concrete implementation exploiting
+ * the vector v_p of pointers.
+ * @{ */
+
+ Index get_num_parameter_var( void ) const { return( v_p.size() ); }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ ColVariable * get_parameter_var( Index i ) const { return( v_p[ i ] ); }
+
+/** @} ---------------------------------------------------------------------*/
 /*------------ METHODS FOR MODIFYING THE PolyhedralFunction ----------------*/
 /*--------------------------------------------------------------------------*/
 /** @name Methods for modifying the PolyhedralFunction
  *  @{ */
 
  /// completely resets the PolyhedralFunction with entirely new data
- /** Completely resets the PolyhedralFunction with entirely new data,
-  * but leaving the current set of n = get_num_active_var() input Variable:
+ /** Completely resets the data of the PolyhedralFunction ( A , b , D ),
+  * but leaving the current sets of active Variable x and parameter
+  * Variable p unchanged.
   *
   * @param A a m-vector of n-vectors of FunctionValue representing the A
   *        matrix in the definition of the function: entry A[ i ][ j ] is
@@ -1052,11 +1230,19 @@ class PolyhedralFunction : public C05Function {
   *        defined as the maximization of the provided linear (affine)
   *        functions, and therefore is a convex function, or as the
   *        minimization and therefore it is a concave function, with
-  *        default true.
+  *        default true;
   *
   * @param issueMod which decides if and how the FunctionMod (with f_shift
   *        == FunctionMod::NaNshift, i.e., "everything changed") is issued,
-  *        as described in Observer::make_par().
+  *        as described in Observer::make_par();
+  * 
+  * @param D a MultiVector && defining the matrix of coefficients of
+  *        the parameter Variable. The matrix is either empty (the
+  *        default, equivalent to D being identically zero) or has
+  *        exactly as many rows as A, all having the same number of
+  *        columns. In particular, D[ i ][ j ] is meant to be the
+  *        coefficient of the j-th parameter Variable in the i-th
+  *        affine form.
   *
   * This completely resets the PolyhedralFunction, save that it remains
   * defined on the very same variable space, which means that
@@ -1075,7 +1261,48 @@ class PolyhedralFunction : public C05Function {
 			      FunctionValue bound = - Inf< FunctionValue >() ,
 			      bool is_convex = true ,
 			      ModParam issueMod = eModBlck ,
-			      BoolVector && is_vert = {} );
+			      BoolVector && is_vert = {} ,
+			      MultiVector && D = {} );
+
+/*--------------------------------------------------------------------------*/
+
+ /// updates the constant terms according to the current parameter values
+ /** Updates the constant terms of the PolyhedralFunction according to
+  * the current values of the parameter Variable p. As discussed in the
+  * GENERAL NOTES of PolyhedralFunction, the constant terms of the affine
+  * forms defining the PolyhedralFunction are given by
+  * \f[
+  *     b( p ) = \bar{b} + D p
+  * \f]
+  * where \f$ \bar{b} \f$ is the vector of parameter-independent constant
+  * terms and D is the matrix of coefficients of the parameter Variable.
+  *
+  * Since changes in the values of ColVariable do not result in any
+  * Modification being issued, it is the responsibility of the caller
+  * to explicitly invoke this method whenever the values of the parameter
+  * Variable change and before the PolyhedralFunction is used again.
+  * 
+  * Any actual change in the effective constant terms results in the
+  * same kind of Modification as that issued by the ranged version
+  * of modify_constants(), to whose documentation we refer for further
+  * details. However, since the change is entirely due to a change in
+  * the values of the parameter Variable, the corresponding
+  * parameter-independent constant terms are left unchanged.
+  *
+  * If D is empty, the method does nothing.
+  *
+  * Any actual change in the effective constant terms results in the
+  * same kind of Modification as that issued by
+  * modify_effective_constants(), to whose documentation we refer for
+  * further details. However, since the change is entirely due to a
+  * change in the values of the parameter Variable, the corresponding
+  * parameter-independent constant terms are left unchanged.
+  *
+  * @param issueMod which decides if and how the corresponding
+  *        Modification is issued, as described in Observer::make_par().
+  */
+
+ void update_from_parameters( ModParam issueMod = eModBlck );
 
 /*--------------------------------------------------------------------------*/
  /// change the "sign" of the PolyhedralFunction
@@ -1237,8 +1464,8 @@ class PolyhedralFunction : public C05Function {
  /// modify a range of rows of the linear mapping
  /** Modifies a range of rows of the linear mapping:
   *
-  * @param range contains the indices of the rows to be modified, hence
-  *        range.second < get_A().size();
+  * @param range contains the indices of the rows to be modified,
+  *        hence range.second <= get_A().size().
   *
   * @param nA a MultiVector && with nA.size() == range.second - range.first,
   *        and exactly as many columns as the current A matrix; entry
@@ -1246,9 +1473,10 @@ class PolyhedralFunction : public C05Function {
   *        the h-th variable in row range.first + i; as the && implies, nA 
   *        becomes property of the PolyhedralFunction object;
   *
-  * @param nb the RealVector &, a vector of FunctionValue with nb.size() ==
-  *        range.second - range.first: entry nb[ i ] is (obviously) meant to
-  *        be the new value of the constant term for row range.first + i;
+  * @param nb a vector of FunctionValue with nb.size() ==
+  *        range.second - range.first, where nb[ i ] is the new
+  *        constant term of row range.first + i, interpreted
+  *        according to the value of update.
   *
   * @param issueMod which decides if and how the PolyhedralFunctionModRngd is
   *        issued, as described in Observer::make_par(). Note that shift() ==
@@ -1256,12 +1484,28 @@ class PolyhedralFunction : public C05Function {
   *        AllLinearizationChanged (all the linearizations may have changed,
   *        although actually only a subset of them has) if any of the
   *        modified rows is in the global pool, NothingChanged otherwise, and
-  *        PFtype() == ModifyRows. */  
+  *        PFtype() == ModifyRows.
+  *
+  * @param update specifies whether the constant terms provided as
+  *        input are the parameter-independent ones
+  *        (ConstantUpdate::Independent, the default) or the effective
+  *        ones (ConstantUpdate::Effective). In either case, the
+  *        corresponding effective or parameter-independent constant
+  *        terms are updated accordingly, assuming that the values of
+  *        the parameter Variable remain unchanged. The matrix D is
+  *        left unchanged. If D is empty, the two alternatives are
+  *        equivalent.
+  *
+  *        ConstantUpdate::FromParameters is reserved for internal use
+  *        by update_from_parameters() and is not allowed here.
+  *
+  *        See also modify_constants() for further details concerning
+  *        the update of the constant terms. */
 
  void modify_rows( MultiVector && nA , c_RealVector & nb , Range range ,
-		   ModParam issueMod = eModBlck ,
-		   BoolVector && is_vert = {} );
- 
+		   ModParam issueMod = eModBlck , BoolVector && is_vert = {} ,
+		   ConstantUpdate update = ConstantUpdate::Independent );
+
 /*--------------------------------------------------------------------------*/
  /// modify a subset of rows of the linear mapping
  /** Modifies a subset of rows of the linear mapping:
@@ -1282,9 +1526,9 @@ class PolyhedralFunction : public C05Function {
   *        in row rows[ i ]; as the && implies, nA becomes property of the
   *        PolyhedralFunction object;
   *
-  * @param nb the RealVector &, a vector of FunctionValue with nb.size() ==
-  *        nms.size(): entry nb[ i ] is (obviously) meant to be the new value
-  *        of the constant term for row rows[ i ];
+  * @param nb a vector of FunctionValue with nb.size() == rows.size(),
+  *        where nb[ i ] is the new constant term of row rows[ i ],
+  *        interpreted according to the value of update.
   *
   * @param issueMod which decides if and how the PolyhedralFunctionModSbst is
   *        issued, as described in Observer::make_par(). Note that shift() ==
@@ -1292,12 +1536,17 @@ class PolyhedralFunction : public C05Function {
   *        AllLinearizationChanged (all the linearizations may have changed,
   *        although actually only a subset of them has) if any of the
   *        modified rows is in the global pool, NothingChanged otherwise, and
-  *        PFtype() == ModifyRows. */  
+  *        PFtype() == ModifyRows. 
+  * 
+  * @param update specifies how the constant terms provided as input
+  *        have to be interpreted. The same considerations as for
+  *        the ranged version of modify_rows() apply. */
 
  void modify_rows( MultiVector && nA , c_RealVector & nb , Subset && rows ,
 		   bool ordered = false , ModParam issueMod = eModBlck ,
-		   BoolVector && is_vert = {} );
- 
+		   BoolVector && is_vert = {} ,
+		   ConstantUpdate update = ConstantUpdate::Independent );
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// modify one single row of the linear mapping
  /** Like modify_rows(), but only for one row:
@@ -1310,7 +1559,8 @@ class PolyhedralFunction : public C05Function {
   *        PolyhedralFunction object and physically replaces the previous
   *        vector;
   *
-  * @param bi is the new constant term of the i-th mapping;
+  * @param bi the new constant term of the i-th row, interpreted
+  *        according to the value of update.
   *
   * @param issueMod which decides if and how the PolyhedralFunctionModRngd is
   *        issued, as described in Observer::make_par(). Note that shift() ==
@@ -1318,43 +1568,76 @@ class PolyhedralFunction : public C05Function {
   *        AllLinearizationChanged (all the linearizations may have changed,
   *        although actually only a subset of them has) if any of the
   *        modified rows is in the global pool, NothingChanged otherwise, and
-  *        PFtype() == ModifyRows. */  
+  *        PFtype() == ModifyRows.
+  * 
+  * @param update specifies how the constant term provided as input
+  *        has to be interpreted. The same considerations as for
+  *        the ranged version of modify_rows() apply. */
 
  void modify_row( Index i , RealVector && Ai , FunctionValue bi ,
-		  ModParam issueMod = eModBlck ,
-		  bool is_vert = false );
+		  ModParam issueMod = eModBlck , bool is_vert = false ,
+		  ConstantUpdate update = ConstantUpdate::Independent );
 
 /*--------------------------------------------------------------------------*/
- /// modify only the constant term of a range of rows of the linear mapping
+
+ /// modify only the constant terms of a range of rows of the linear mapping
  /** Like modify_rows( range ), but modify the constant terms only.
   *
-  * @param range contains the indices of the rows to be modified, hence
-  *        range.second < get_A().size();
-  * 
-  * @param nb the RealVector &, a vector of FunctionValue with nb.size() ==
-  *        range.second - range.first: entry nb[ i ] is (obviously) meant to
-  *        be the new value of the constant term for row range.first + i;
+  * If the PolyhedralFunction depends on parameter Variable, the
+  * constant terms provided as input may be either the parameter-
+  * independent or the effective ones, depending on the value of
+  * \p update (see below).
   *
-  * @param issueMod which decides if and how the PolyhedralFunctionModRngd is
-  *        issued, as described in Observer::make_par(). Note that type() ==
-  *        AlphaChanged (all the alphas may have changed, although actually
-  *        only a subset of them has) and PFtype() == ModifyCnst. As for
-  *        shift(), however, the value of the function *may* change in a very
-  *        predictable way: if the new value of the constant is > than the
-  *        current value for *all* rows, then the function has necessarily
-  *        increased, hence the shift is +INFshift. If it is < for *all*
-  *        rows, then the function has necessarily decreased, hence the shift
-  *        is -INFshift. Otherwise the value has changed "unpredictably" and
-  *        the shift is NANshift (unless all the values are equal, in which
-  *        case the function value has not chsanged and the method does
-  *        nothing). */  
+  * In either case, the values of the parameter Variable are assumed
+  * to remain unchanged, as do the matrices A and D. Hence, the
+  * parameter-independent and effective constant terms change by
+  * exactly the same amount, i.e.,
+  * \f[
+  *     b_i^{new} - b_i^{old}
+  *        = \bar{b}_i^{new} - \bar{b}_i^{old}.
+  * \f]
+  * This allows both constant terms to be updated in constant time
+  * for each modified row, without explicitly computing the
+  * contribution of the parameter Variable.
+  *
+  * @param range contains the indices of the rows to be modified, hence
+  *        range.second <= get_A().size().
+  *
+  * @param nb a vector of FunctionValue with nb.size() ==
+  *        range.second - range.first, where nb[ i ] is the new
+  *        constant term of row range.first + i, interpreted
+  *        according to the value of update.
+  *
+  * @param issueMod which decides if and how the PolyhedralFunctionModRngd
+  *        is issued, as described in Observer::make_par(). Note that
+  *        type() == AlphaChanged if any of the affected rows is in the
+  *        global pool, NothingChanged otherwise, and PFtype() ==
+  *        ModifyCnst. As for shift(), it is +INFshift if all changes
+  *        are nonnegative, -INFshift if all changes are nonpositive,
+  *        and NaNshift otherwise. If none of the constant terms changes,
+  *        the method does nothing.
+  * 
+  * @param update specifies whether the constant terms provided as
+  *        input are the parameter-independent ones
+  *        (ConstantUpdate::Independent, the default) or the effective
+  *        ones (ConstantUpdate::Effective). In either case, the
+  *        corresponding effective or parameter-independent constant
+  *        terms are updated accordingly, assuming that the values of
+  *        the parameter Variable remain unchanged. If D is empty, the
+  *        two alternatives are equivalent.
+  *
+  *        ConstantUpdate::FromParameters is reserved for internal use
+  *        by update_from_parameters() and is not allowed here. */
 
  void modify_constants( c_RealVector & nb , Range range ,
-			ModParam issueMod = eModBlck );
+			ModParam issueMod = eModBlck ,
+			ConstantUpdate update = ConstantUpdate::Independent );
 
 /*--------------------------------------------------------------------------*/
- /// modify only the constant term of a subset of rows of the linear mapping
- /** Like modify_rows( subset ), but modify the constant terms only.
+
+ /// modify only the constant terms of a subset of rows of the linear mapping
+ /** Like modify_constants( range ), except that the rows to be modified
+  * are specified by means of a Subset.
   *
   * @param rows contains the indices of the rows to be modified; all
   *        entries must therefore be numbers in 0, ..., get_A().size() - 1;
@@ -1366,48 +1649,45 @@ class PolyhedralFunction : public C05Function {
   *        (if not it may be ordered inside, after all it becomes property
   *        of the PolyhedralFunction);
   *
-  * @param nb a vector of FunctionValue with nb.size() == rows.size(): entry
-  *        nb[ i ] is (obviously) meant to be the new value of the constant
-  *        term for row rows[ i ];
+  * @param nb a vector of FunctionValue with nb.size() == rows.size(),
+  *        where nb[ i ] is the new constant term of row rows[ i ],
+  *        interpreted according to the value of update.
   *
-  * @param issueMod which decides if and how the PolyhedralFunctionModSbst is
-  *        issued, as described in Observer::make_par(). Note that type() ==
-  *        AlphaChanged (all the alphas may have changed, although actually
-  *        only a subset of them has) and PFtype() == ModifyCnst. As for
-  *        shift(), however, the value of the function *may* change in a very
-  *        predictable way: if the new value of the constant is > than the
-  *        current value for *all* rows, then the function has necessarily
-  *        increased, hence the shift is +INFshift. If it is < for *all*
-  *        rows, then the function has necessarily decreased, hence the shift
-  *        is -INFshift. Otherwise the value has changed "unpredictably" and
-  *        the shift is NANshift (unless all the values are equal, in which
-  *        case the function value has not chsanged and the method does
-  *        nothing). */  
+  * @param issueMod which decides if and how the PolyhedralFunctionModSbst
+  *        is issued, as described in Observer::make_par(). The same
+  *        considerations concerning type(), PFtype() and shift() as in
+  *        the ranged version of modify_constants() apply.
+  *
+  * @param update specifies how the constant terms provided as input
+  *        have to be interpreted. The same considerations as for
+  *        the ranged version of modify_constants() apply. */
 
  void modify_constants( c_RealVector & nb , Subset && rows ,
-			bool ordered = false ,
-			ModParam issueMod = eModBlck );
+			bool ordered = false , ModParam issueMod = eModBlck ,
+			ConstantUpdate update = ConstantUpdate::Independent );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// modify only the constant term of one row of the linear mapping
- /** Like modify_constants(), but only for one row:
+
+ /// modify the constant term of a single row of the linear mapping
+ /** Like modify_constants(), but only for one row of the linear mapping.
   *
-  * @param i is the index of the row to be modified;
+  * @param i the index of the row whose constant term has to be modified.
   *
-  * @param bi is the new constant term of the i-th mapping;
+  * @param bi the new constant term of the i-th row, interpreted
+  *        according to the value of update.
   *
-  * @param issueMod which decides if and how the PolyhedralFunctionModRngd is
-  *        issued, as described in Observer::make_par(). Note that type() ==
-  *        AlphaChanged (all the alphas may have changed, although actually
-  *        only one of them has) and PFtype() == ModifyCnst. As for
-  *        shift(), the value of the function changes in a very predictable
-  *        way: if bi is > than the current value the function has
-  *        necessarily increased, otherwise necessarily decreased (if it is
-  *        == it has not changed and the method does nothing), hence the
-  *        shift is either +INFshift or -INFshift accordingly. */  
+  * @param issueMod which decides if and how the PolyhedralFunctionModRngd
+  *        is issued, as described in Observer::make_par(). See also
+  *        modify_constants() for further details concerning the
+  *        Modification being issued.
+  *
+  * @param update specifies how the constant term provided as input
+  *        has to be interpreted. The same considerations as for
+  *        the ranged version of modify_constants() apply. */
 
  void modify_constant( Index i , FunctionValue bi ,
-		       ModParam issueMod = eModBlck );
+		       ModParam issueMod = eModBlck ,
+		       ConstantUpdate update = ConstantUpdate::Independent );
 
 /*--------------------------------------------------------------------------*/
  /// modify the global lower/upper bound
@@ -1449,12 +1729,27 @@ class PolyhedralFunction : public C05Function {
   *        ] for the i-th new row; as the && tells, the object (most likely,
   *        its individual rows) becomes "property" of the PolyhedralFunction.
   *
-  * @param nb a k-vector of FunctionValue representing the new entries of b
-  *        vector in the definition of the function (that is, nb[ i ] is the
-  *        constant factor of the i-th given linear form);
+  * @param nb a k-vector of FunctionValue representing the new entries
+  *        of the b vector in the definition of the function. If nD is
+  *        nonempty, nb is understood to contain the parameter-independent
+  *        constant terms of the new rows (see the GENERAL NOTES of
+  *        PolyhedralFunction).
   *
   * @param issueMod which decides if and how the PolyhedralFunctionModAddd is
   *        issued, as described in Observer::make_par().
+  * 
+  * @param is_vert a k-vector of bool specifying which of the new rows
+  *        are vertical linearizations. An empty vector (the default)
+  *        is equivalent to all the new rows being diagonal ones.
+  *
+  * @param nD a k-vector of vectors of FunctionValue representing the
+  *        new rows of the D matrix in the definition of the function.
+  *        If nonempty, all the rows of nD must have the same number
+  *        of elements, equal to the number of parameter Variable, if
+  *        already provided, and to the number of columns of D, if
+  *        nonempty. If the parameter Variable have already been 
+  *        provided, the effective constant terms of the new rows 
+  *        are immediately computed according to their current values.
   *
   * Note that adding new rows makes a "max" (convex) function to increase in
   * value and a "min" (concave) one to decrease in value, but all existing
@@ -1463,22 +1758,37 @@ class PolyhedralFunction : public C05Function {
   * C05FunctionMod. */
 
  void add_rows( MultiVector && nA , c_RealVector & nb ,
-		ModParam issueMod = eModBlck ,
-		BoolVector && is_vert = {} );
+		ModParam issueMod = eModBlck , BoolVector && is_vert = {} ,
+		MultiVector && nD = {} );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// add one single new row to the linear mapping
- /** Like add_row(), but just only one row of the linear mapping:
+ /** Like add_rows(), but just only one row of the linear mapping:
   *
   * @param Ai is the RealVector, with exactly n = get_num_active_var()
   *        elements, with the coefficients of the new row in the mapping; as
   *        the && tells, Ai becomes "property" of the PolyhedralFunction
   *        object;
   *
-  * @param bi is the constant term of the new row in the mapping;
+  * @param bi is the constant term of the new row in the mapping. If Di
+  *        is nonempty, bi is understood to be the parameter-independent
+  *        constant term of the new row (see the GENERAL NOTES of
+  *        PolyhedralFunction).
   *
   * @param issueMod which decides if and how the PolyhedralFunctionModAddd is
   *        issued, as described in Observer::make_par().
+  * 
+  * @param is_vert if true, the new row defines a vertical linearization
+  *        rather than a diagonal one (see the GENERAL NOTES of
+  *        PolyhedralFunction).
+  *
+  * @param Di is the RealVector containing the coefficients of the
+  *        parameter Variable in the new row. If nonempty, Di must have
+  *        exactly as many elements as there are parameter Variable, if
+  *        already provided, and as many elements as there are columns
+  *        in D, if nonempty. If the parameter Variable have already been 
+  *        provided, the effective constant term of the new row is 
+  *        immediately computed according to their current values.
   *
   * Note that adding a new row makes a "max" (convex) function to increase in
   * value and a "min" (concave) one to decrease in value, but all existing
@@ -1487,9 +1797,9 @@ class PolyhedralFunction : public C05Function {
   * C05FunctionMod. */
 
  void add_row( RealVector && Ai , FunctionValue bi ,
-	       ModParam issueMod = eModBlck ,
-	       bool is_vert = false );
- 
+	       ModParam issueMod = eModBlck , bool is_vert = false ,
+	       RealVector && Di = {} );
+
 /*--------------------------------------------------------------------------*/
  /// deletes a range of rows from the linear mapping in the PolyhedralFunction
  /**< Deletes a range rows from the linear mapping in the PolyhedralFunction,
@@ -1538,7 +1848,7 @@ class PolyhedralFunction : public C05Function {
   *
   * @param rows contains the indices of the rows to be modified;
   *        all entries must therefore be numbers in 0, ..., get_A().size();
-  *        since the special value get_A().size() == get_b().size() - 1
+  *        since the special value get_A().size() == get_b().size()
   *        indicates the "virtual" all-0 row corresponding to the global
   *        lower/upper bound, is the index is found in rows then also that
   *        row is (virtually) deleted, which means that the bound is reset
@@ -1597,18 +1907,51 @@ class PolyhedralFunction : public C05Function {
 
 /*--------------------------------------------------------------------------*/
  /// remove the parallel ( dominated ) rows of the PolyhedralFunction
- /** Removes the rows that are parallel to ( and dominated by ) another one:
-  * two rows i and k are parallel if, for every component j,
-  * | a_{ij} - a_{kj} | <= abs_error and
-  * | a_{ij} - a_{kj} | <= rel_error * max( | a_{ij} | , | a_{kj} | ); among
-  * two parallel rows the dominated one ( the one with the worse constant ) is
-  * deleted. This is a purely geometric operation on ( A , b ), requiring no
-  * Solver. See also PolyhedralFunctionBlock::remove_redundant_rows() for the
-  * removal of the inactive rows, which needs to solve an LP. */
+ /** Removes the rows that are parallel to (and dominated by) another
+  * one. Two rows i and k are considered parallel if they are both
+  * diagonal or both vertical and, for every component j,
+  *
+  * - | a_{ij} - a_{kj} | <= abs_error;
+  *
+  * - | a_{ij} - a_{kj} | <= rel_error *
+  *                          max( | a_{ij} | , | a_{kj} | ).
+  *
+  * If the PolyhedralFunction depends on parameter Variable, the
+  * definition of parallel rows also depends on the value of
+  * \p treat_parameters_as_free:
+  *
+  * - if true (the default), the coefficients of the parameter
+  *   Variable are taken into account when checking whether two
+  *   rows are parallel. Hence, the corresponding rows of D must
+  *   also coincide within the prescribed absolute and relative
+  *   tolerances. Dominance is then determined by comparing the
+  *   parameter-independent constant terms;
+  *
+  * - if false, the parameter Variable are assumed to be fixed at
+  *   their current values. Hence, only the coefficients of the
+  *   active Variable are taken into account when checking whether
+  *   two rows are parallel, and dominance is determined by comparing
+  *   the effective constant terms.
+  *
+  * In either case, among two parallel rows the dominated one
+  * (the one with the worse constant term) is deleted.
+  *
+  * If D is empty, the two alternatives are equivalent.
+  *
+  * @note If treat_parameters_as_free is false, it is the
+  *       responsibility of the caller to ensure that the effective
+  *       constant terms are consistent with the current values of
+  *       the parameter Variable, see update_from_parameters().
+  *       Furthermore, rows removed in this way may no longer be
+  *       dominated for different values of the parameter Variable.
+  *
+  * See also PolyhedralFunctionBlock::remove_redundant_rows() for
+  * the removal of inactive rows, which requires solving an LP. */
 
  void remove_parallel_rows( FunctionValue abs_error = 0 ,
 			    FunctionValue rel_error = 0 ,
-			    ModParam issueMod = eModBlck );
+			    ModParam issueMod = eModBlck ,
+			    bool treat_parameters_as_free = true );
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------------- FRIENDS ---------------------------------*/
@@ -1710,16 +2053,156 @@ class PolyhedralFunction : public C05Function {
   }
 
 /*--------------------------------------------------------------------------*/
+
+ /// guts of the method for modifying the constant terms of a range of rows
+ /** This method implements the common part of the ranged version of
+  * modify_constants(), modify_constant() and update_from_parameters().
+  * Indeed, all these methods ultimately result in a change of the
+  * constant terms of a range of affine forms of the PolyhedralFunction,
+  * whence the same treatment of the local and global pools of
+  * linearizations and of the corresponding Modification.
+  *
+  * A std::span is used to allow modify_constant() to exploit the
+  * same implementation by providing a read-only view of a single
+  * constant term, without requiring the construction of a temporary
+  * RealVector.
+  *
+  * The interpretation of the new constant terms in nb depends on the
+  * value of \p update, as described in assign_constant().
+  *
+  * Note that, when the parameter-independent constant terms are modified
+  * at fixed values of the parameter Variable, the corresponding effective
+  * constant terms change by exactly the same amount. Hence, the shift
+  * associated with the Modification can be determined directly from the
+  * changes in the parameter-independent constant terms, without computing
+  * the contribution of the parameter Variable.
+  *
+  * @param update specifies how the constant terms have to be updated,
+  *        see ConstantUpdate.
+  *
+  * All the remaining arguments have the same meaning as in the
+  * corresponding version of modify_constants(), except for nb, whose
+  * interpretation depends on update as discussed above. */
+
+ void guts_of_modify_constants( std::span< const FunctionValue > nb ,
+				Range range , ModParam issueMod ,
+				ConstantUpdate update );
+
+/*--------------------------------------------------------------------------*/
+
+ /// assigns the constant term of a given row
+ /** Auxiliary method implementing the actual assignment of the constant
+  * term of a given row of the PolyhedralFunction. This method is provided
+  * to handle in a uniform way all possible changes in the constant terms,
+  * depending on the value of \p update.
+  *
+  * If D is empty, the method simply assigns bi to the i-th entry of v_b.
+  * Otherwise, three different cases are possible:
+  *
+  * - ConstantUpdate::Independent: bi is the new parameter-independent
+  *   constant term of the i-th row. Since the values of the parameter
+  *   Variable are assumed to remain unchanged, the corresponding
+  *   effective constant term is updated according to
+  *   \f[
+  *       b_i^{new} = b_i^{old}
+  *                   + ( \bar{b}_i^{new} - \bar{b}_i^{old} ).
+  *   \f]
+  *
+  * - ConstantUpdate::Effective: bi is the new effective constant term
+  *   of the i-th row. Again, the values of the parameter Variable are
+  *   assumed to remain unchanged, whence the corresponding parameter-
+  *   independent constant term is updated according to
+  *   \f[
+  *       \bar{b}_i^{new} = \bar{b}_i^{old}
+  *                         + ( b_i^{new} - b_i^{old} ).
+  *   \f]
+  *
+  * - ConstantUpdate::FromParameters: bi is the new effective constant
+  *   term resulting from a change in the values of the parameter
+  *   Variable, already computed by means of compute_effective_constants().
+  *   Hence, the corresponding parameter-independent constant term is
+  *   left unchanged.
+  *
+  * All the above operations are performed in constant time, independently
+  * of the number of parameter Variable.
+  *
+  * Checking the validity of the row index, handling the local and global
+  * pools of linearizations and issuing any appropriate Modification are
+  * left to the calling method.
+  *
+  * @note The above incremental updates assume that both the old and
+  *       the new constant terms, as well as their difference, are finite
+  *       and representable. In particular, changing an infinite constant
+  *       term into a finite one is not supported by these updates.
+  *
+  * @param i the index of the row whose constant term has to be changed.
+  *
+  * @param bi the new constant term of the i-th row, whose interpretation
+  *        depends on the value of update.
+  *
+  * @param update specifies how the constant terms have to be updated,
+  *        see ConstantUpdate. */
+
+ void assign_constant( Index i , FunctionValue bi , ConstantUpdate update );
+
+/*--------------------------------------------------------------------------*/
+
+ /// computes the effective constant terms of a range of rows
+ /** Auxiliary method computing the effective constant terms of a range
+  * of rows of the PolyhedralFunction according to the current values
+  * of the parameter Variable p, i.e.,
+  * \f[
+  *     b_i( p ) = \bar{b}_i + D_i p
+  * \f]
+  * for all i in the given range.
+  *
+  * The effective constant terms are stored consecutively starting
+  * from the position specified by the output iterator out. It is the
+  * responsibility of the caller to ensure that enough storage is
+  * available for all the computed constant terms.
+  *
+  * The matrix D and the parameter Variable are assumed to have already
+  * been provided. No Modification is issued by this method.
+  *
+  * @param range contains the indices of the rows whose effective
+  *        constant terms have to be computed.
+  *
+  * @param out an iterator to the position where the first computed
+  *        constant term has to be stored. */
+
+ void compute_effective_constants( Range range ,
+				   RealVector::iterator out ) const;
+
+/*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED FIELDS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
  VarVector v_x;       ///< the pointer to the variables x in A x + b
+
+ VarVector v_p;  ///< pointers to the parameter variables p
 
  bool f_is_convex;    ///< true if the function is a "max" = convex one
 
  MultiVector v_A;     ///< the A matrix of A x + b
 
  RealVector v_b;      ///< the b vector of A x + b
+
+ RealVector v_bbar;  ///< the parameter-independent constant terms
+ /**< Empty if v_D is empty. Otherwise, each entry v_bbar[ i ] is the
+  * constant term of row i before adding the contribution of the
+  * parameter Variable. */
+
+ MultiVector v_D;  ///< the D matrix of D p
+ /**< For each row i of v_A, v_D[ i ] contains the coefficients of
+  * the parameter Variable in the corresponding affine form. In
+  * particular, v_D[ i ][ j ] is the coefficient of the j-th parameter
+  * Variable in the i-th row.
+  *
+  * The matrix is either empty (the default, equivalent to D being
+  * identically zero) or has exactly v_A.size() rows, each having
+  * v_p.size() elements. The convention of an empty matrix being
+  * equivalent to a zero matrix preserves backward compatibility with
+  * code unaware of the existence of parameter Variable. */
 
  BoolVector v_is_vert;  ///< per-row flag: true iff row i is a vertical
  /**< For each row of v_A / v_b, true means the row encodes a vertical
