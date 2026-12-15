@@ -21,6 +21,7 @@
 #include "Solution.h"
 
 #include "ColVariable.h"
+#include "ConeConstraint.h"
 #include "FRowConstraint.h"
 #include "OneVarConstraint.h"
 
@@ -80,7 +81,7 @@ bool removed_of( const Modification & mod , const void * & cell ,
  }
 
 /*--------------------------------------------------------------------------*/
-/// as removed_of(), for the dynamic Constraint of the core
+/// as removed_of(), for the dynamic Constraint of the core, cones included
 
 bool removed_rows( const Modification & mod , const void * & cell ,
 		   Block::Subset & positions )
@@ -93,7 +94,11 @@ bool removed_rows( const Modification & mod , const void * & cell ,
 	 removed_of< UBConstraint >( mod , cell , positions ) ||
 	 removed_of< NNConstraint >( mod , cell , positions ) ||
 	 removed_of< NPConstraint >( mod , cell , positions ) ||
-	 removed_of< ZOConstraint >( mod , cell , positions ) );
+	 removed_of< ZOConstraint >( mod , cell , positions ) ||
+	 removed_of< SOConeConstraint >( mod , cell , positions ) ||
+	 removed_of< RotatedSOConeConstraint >( mod , cell , positions ) ||
+	 removed_of< ExponentialConeConstraint >( mod , cell , positions ) ||
+	 removed_of< PowerConeConstraint >( mod , cell , positions ) );
  }
 
 }  // end( unnamed namespace )

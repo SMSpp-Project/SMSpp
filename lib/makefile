@@ -50,6 +50,7 @@ SMS++OBJ = $(SMS++SDR)/obj/AbstractBlock.o \
 	$(SMS++SDR)/obj/ColRowSolution.o \
 	$(SMS++SDR)/obj/ColVariable.o \
 	$(SMS++SDR)/obj/ColVariableSolution.o \
+	$(SMS++SDR)/obj/ConeConstraint.o \
 	$(SMS++SDR)/obj/Configuration.o \
 	$(SMS++SDR)/obj/Constraint.o \
 	$(SMS++SDR)/obj/DataMapping.o \
@@ -83,6 +84,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/BendersBFunction.h \
 	$(SMS++SDR)/include/BendersBlock.h \
 	$(SMS++SDR)/include/Block.h \
+	$(SMS++SDR)/include/BlockInspection.h \
 	$(SMS++SDR)/include/BlockSolverConfig.h \
 	$(SMS++SDR)/include/BoxSolver.h \
 	$(SMS++SDR)/include/BranchingRule.h \
@@ -96,6 +98,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/ColRowSolution.h \
 	$(SMS++SDR)/include/ColVariable.h \
 	$(SMS++SDR)/include/ColVariableSolution.h \
+	$(SMS++SDR)/include/ConeConstraint.h \
 	$(SMS++SDR)/include/Configuration.h \
 	$(SMS++SDR)/include/Constraint.h \
 	$(SMS++SDR)/include/DataMapping.h \
@@ -159,7 +162,9 @@ $(SMS++SDR)/obj/Change.o: $(SMS++SDR)/src/Change.cpp \
 
 $(SMS++SDR)/obj/AbstractChange.o: $(SMS++SDR)/src/AbstractChange.cpp \
 	$(SMS++SDR)/include/AbstractChange.h $(SMS++SDR)/include/Change.h \
-	$(SMS++SDR)/include/AbstractPath.h
+	$(SMS++SDR)/include/AbstractPath.h \
+	$(SMS++SDR)/include/BlockInspection.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/AbstractChange.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/AbstractBlock.o: $(SMS++SDR)/src/AbstractBlock.cpp \
@@ -168,9 +173,11 @@ $(SMS++SDR)/obj/AbstractBlock.o: $(SMS++SDR)/src/AbstractBlock.cpp \
 	$(SMS++SDR)/include/Objective.h $(SMS++SDR)/include/FRealObjective.h \
 	$(SMS++SDR)/include/Constraint.h $(SMS++SDR)/include/RowConstraint.h  \
 	$(SMS++SDR)/include/FRowConstraint.h \
+	$(SMS++SDR)/include/ConeConstraint.h \
 	$(SMS++SDR)/include/OneVarConstraint.h $(SMS++SDR)/include/Function.h \
 	$(SMS++SDR)/include/ColVariableSolution.h \
-	$(SMS++SDR)/include/Solution.h
+	$(SMS++SDR)/include/Solution.h \
+	$(SMS++SDR)/include/BlockInspection.h
 	$(CC) -c $(SMS++SDR)/src/AbstractBlock.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/BendersBFunction.o: $(SMS++SDR)/src/BendersBFunction.cpp \
@@ -184,7 +191,9 @@ $(SMS++SDR)/obj/BendersBFunction.o: $(SMS++SDR)/src/BendersBFunction.cpp \
 	$(intTypedefsINC) $(SMS++SDR)/include/Variable.h \
 	$(SMS++SDR)/include/Solution.h \
 	$(SMS++SDR)/include/ThinComputeInterface.h \
-	$(SMS++SDR)/include/ThinVarDepInterface.h
+	$(SMS++SDR)/include/ThinVarDepInterface.h \
+	$(SMS++SDR)/include/BlockInspection.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/BendersBFunction.cpp -o $@ $(SMS++INC) $(SW)
  
 $(SMS++SDR)/obj/BendersBlock.o: $(SMS++SDR)/src/BendersBlock.cpp \
@@ -212,7 +221,9 @@ $(SMS++SDR)/obj/SMSnetCDF.o: $(SMS++SDR)/src/SMSnetCDF.cpp $(intTypedefsINC)
 	$(CC) -c $(SMS++SDR)/src/SMSnetCDF.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/BlockSolverConfig.o: $(SMS++SDR)/src/BlockSolverConfig.cpp \
-	$(SMS++SDR)/include/BlockSolverConfig.h $(intBlockINC)
+	$(SMS++SDR)/include/BlockSolverConfig.h $(intBlockINC) \
+	$(SMS++SDR)/include/BlockInspection.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/BlockSolverConfig.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/BoxSolver.o: $(SMS++SDR)/src/BoxSolver.cpp $(intBlockINC) \
@@ -227,7 +238,8 @@ $(SMS++SDR)/obj/BoxSolver.o: $(SMS++SDR)/src/BoxSolver.cpp $(intBlockINC) \
 	$(SMS++SDR)/include/OneVarConstraint.h \
 	$(SMS++SDR)/include/RowConstraint.h \
 	$(SMS++SDR)/include/ThinVarDepInterface.h \
-	$(SMS++SDR)/include/Variable.h
+	$(SMS++SDR)/include/Variable.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/BoxSolver.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/BranchingRule.o: $(SMS++SDR)/src/BranchingRule.cpp \
@@ -254,7 +266,7 @@ $(SMS++SDR)/obj/Configuration.o: $(SMS++SDR)/src/Configuration.cpp \
 
 $(SMS++SDR)/obj/ColVariable.o: $(SMS++SDR)/src/ColVariable.cpp \
 	$(SMS++SDR)/include/ColVariable.h $(SMS++SDR)/include/Variable.h \
-	$(intBlockINC)
+	$(SMS++SDR)/include/ConeConstraint.h $(intBlockINC)
 	$(CC) -c $(SMS++SDR)/src/ColVariable.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/ColRowSolution.o: $(SMS++SDR)/src/ColRowSolution.cpp \
@@ -280,6 +292,17 @@ $(SMS++SDR)/obj/ColVariableSolution.o: \
 	$(CC) -c $(SMS++SDR)/src/ColVariableSolution.cpp -o $@ $(SMS++INC) \
 	$(SW)
 
+$(SMS++SDR)/obj/ConeConstraint.o: $(SMS++SDR)/src/ConeConstraint.cpp \
+	$(intBlockINC) $(SMS++SDR)/include/ConeConstraint.h \
+	$(SMS++SDR)/include/ColVariable.h $(SMS++SDR)/include/Constraint.h \
+	$(SMS++SDR)/include/LinearFunction.h \
+	$(SMS++SDR)/include/DQuadFunction.h $(SMS++SDR)/include/Function.h \
+	$(SMS++SDR)/include/C05Function.h $(SMS++SDR)/include/C15Function.h \
+	$(SMS++SDR)/include/QuadFunction.h $(SMS++SDR)/include/Variable.h \
+	$(SMS++SDR)/include/ThinComputeInterface.h \
+	$(SMS++SDR)/include/ThinVarDepInterface.h
+	$(CC) -c $(SMS++SDR)/src/ConeConstraint.cpp -o $@ $(SMS++INC) $(SW)
+
 $(SMS++SDR)/obj/Constraint.o: $(SMS++SDR)/src/Constraint.cpp \
 	$(SMS++SDR)/include/Constraint.h \
 	$(SMS++SDR)/include/ThinVarDepInterface.h $(intBlockINC)
@@ -296,7 +319,9 @@ $(SMS++SDR)/obj/DataMapping.o: $(SMS++SDR)/src/DataMapping.cpp $(intBlockINC) \
 	$(SMS++SDR)/include/PolyhedralFunction.h \
 	$(SMS++SDR)/include/RowConstraint.h $(SMS++SDR)/include/Variable.h \
 	$(SMS++SDR)/include/Solution.h \
-	$(SMS++SDR)/include/ThinVarDepInterface.h
+	$(SMS++SDR)/include/ThinVarDepInterface.h \
+	$(SMS++SDR)/include/BlockInspection.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/DataMapping.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/DQuadFunction.o: $(SMS++SDR)/src/DQuadFunction.cpp \
@@ -351,7 +376,9 @@ $(SMS++SDR)/obj/LagBFunction.o: $(SMS++SDR)/src/LagBFunction.cpp \
 	$(SMS++SDR)/include/Objective.h $(SMS++SDR)/include/RBlockConfig.h \
 	$(SMS++SDR)/include/RowConstraint.h \
 	$(SMS++SDR)/include/ThinVarDepInterface.h \
-	$(SMS++SDR)/include/Variable.h
+	$(SMS++SDR)/include/Variable.h \
+	$(SMS++SDR)/include/BlockInspection.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/LagBFunction.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/LinearFunction.o: $(SMS++SDR)/src/LinearFunction.cpp \
@@ -426,7 +453,9 @@ $(SMS++SDR)/obj/R3BSolver.o: $(SMS++SDR)/src/R3BSolver.cpp $(intBlockINC) \
 	$(CC) -c $(SMS++SDR)/src/R3BSolver.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/RBlockConfig.o: $(SMS++SDR)/src/RBlockConfig.cpp \
-	$(SMS++SDR)/include/RBlockConfig.h $(intBlockINC)
+	$(SMS++SDR)/include/RBlockConfig.h $(intBlockINC) \
+	$(SMS++SDR)/include/BlockInspection.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/RBlockConfig.cpp -o $@ $(SMS++INC) $(SW)
 
 #$(SMS++SDR)/obj/RowConstraint.o: $(SMS++SDR)/src/RowConstraint.cpp \
@@ -444,7 +473,9 @@ $(SMS++SDR)/obj/RowConstraintSolution.o: \
 	$(SMS++SDR)/include/RowConstraint.h $(SMS++SDR)/include/Solution.h \
 	$(SMS++SDR)/include/ThinComputeInterface.h \
 	$(SMS++SDR)/include/ThinVarDepInterface.h \
-	$(SMS++SDR)/include/Variable.h
+	$(SMS++SDR)/include/Variable.h \
+	$(SMS++SDR)/include/BlockInspection.h \
+	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/RowConstraintSolution.cpp \
 	-o $@ $(SMS++INC) $(SW)
 
@@ -459,6 +490,7 @@ $(SMS++SDR)/obj/Solver.o: $(SMS++SDR)/src/Solver.cpp $(intBlockINC) \
 $(SMS++SDR)/obj/Solution.o: $(SMS++SDR)/src/Solution.cpp $(intBlockINC) \
 	$(SMS++SDR)/include/Solution.h $(SMS++SDR)/include/ColVariable.h \
 	$(SMS++SDR)/include/FRowConstraint.h \
+	$(SMS++SDR)/include/ConeConstraint.h \
 	$(SMS++SDR)/include/OneVarConstraint.h
 	$(CC) -c $(SMS++SDR)/src/Solution.cpp -o $@ $(SMS++INC) $(SW)
 

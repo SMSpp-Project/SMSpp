@@ -86,6 +86,12 @@ smspp_install(Constraint_unit_test)
 add_test(NAME Constraint_unit_test
          COMMAND Constraint_unit_test)
 
+add_executable(ConeConstraint_unit_test tests_ConeConstraint.cpp)
+target_link_libraries(ConeConstraint_unit_test PRIVATE SMS++::SMS++)
+smspp_install(ConeConstraint_unit_test)
+add_test(NAME ConeConstraint_unit_test
+         COMMAND ConeConstraint_unit_test)
+
 add_executable(LinearConstraint_unit_test tests_LinearConstraint.cpp)
 target_link_libraries(LinearConstraint_unit_test PRIVATE SMS++::SMS++)
 smspp_install(LinearConstraint_unit_test)

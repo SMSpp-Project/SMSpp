@@ -595,10 +595,17 @@ class AbstractBlock : public Block
   * copy with no Objective gives no bound) and the caller can see what is
   * missing [see get_mirror_issues()]. Note that a
   * relaxation is not always an acceptable answer, which is why the list is
-  * there rather than silently empty. The weights of the Objective and of
-  * the Variable [see Block::set_objective_weight() and
-  * Block::set_variable_weight()] of \p blck and of its sub-Block are those
-  * of the copy and of its sub-Block.
+  * there rather than silently empty. A group of ConeConstraint, empty or
+  * not, is not copied: an empty group takes its place in the copy, and an
+  * issue records it. An empty group of a class derived from a cone cannot
+  * be told from a group of another Constraint, its type alone not saying
+  * it and there being no element to ask, hence it is copied as an empty
+  * group with no issue, there being nothing to lose; a cone added to it
+  * later makes mirror_forward_Modification() return false (through
+  * mirror_added()), as for any cone added to the mirrored Block. The
+  * weights of the Objective and of the Variable [see
+  * Block::set_objective_weight() and Block::set_variable_weight()] of \p
+  * blck and of its sub-Block are those of the copy and of its sub-Block.
   *
   * The size Variable of \p blck [see Block::get_size_variable() and
   * set_size_variable()], if any, stays what it is in the copy: one that \p
@@ -825,7 +832,10 @@ class AbstractBlock : public Block
   * ColVariable, a Constraint group that is neither of FRowConstraint nor of
   * OneVarConstraint, a FRowConstraint or an Objective whose Function is not
   * a LinearFunction, an Objective that is not a FRealObjective, or two
-  * Objective of opposite sense. */
+  * Objective of opposite sense. A group of ConeConstraint is skipped if it
+  * is empty or all its cones are relaxed, as a relaxed row is; otherwise it
+  * is refused, the message naming the cone of the first one that is not
+  * relaxed. */
 
  Block * get_R3_Block( Configuration * r3bc = nullptr ,
                        Block * base = nullptr ,
@@ -936,7 +946,16 @@ class AbstractBlock : public Block
   * method works by basically calling ColVariable::is_feasible() on all the
   * [Col]Variable and checking the violation (relative or absolute) of each
   * [Row]Constraint of the abstract representation, for there clearly is no
-  * other possible way to do this.
+  * other possible way to do this. Each ConeConstraint that is not relaxed
+  * is checked as well, with ConeConstraint::abs_viol() or rel_viol(); if
+  * the Variable hold a direction [see is_direction()], it is checked as
+  * \f$ F d \in K \f$, the constant g left out, F d being computed from
+  * the nonzeros of F. This holds for the cones of the core and for the
+  * classes derived from them; a group of any other ConeConstraint, and an
+  * empty group of a class derived from a cone of the core (which, having
+  * no element, cannot be told from a group of another Constraint), make
+  * this throw std::logic_error, as a group of a Constraint that is neither
+  * a RowConstraint nor a ConeConstraint does.
   *
   * The parameters for deciding what "approximately feasible" exactly means
   * are a double and an int (representing a boolean) value. The double value
@@ -961,8 +980,8 @@ class AbstractBlock : public Block
   *   SimpleConfiguration< std::pair< double , int > >, then the values of the
   *   parameters are obtained analogously as above;
   *
-  * - Otherwise, the tolerance is 0 and the relative violation is
-  *   considered. */
+  * - Otherwise, the tolerance is Block::DefaultFeasTol and the relative
+  *   violation is considered. */
 
  bool is_feasible( bool useabstract = false ,
                    Configuration * fsbc = nullptr ) override;
@@ -1094,7 +1113,11 @@ class AbstractBlock : public Block
   * order it first meets them, gives them back in the order they have in the
   * Block. The constant term of the Objective, and that of a row, is written
   * after the terms, where read_lp() reads it: in the Objective it stays, in
-  * a row it is moved to the sides. */
+  * a row it is moved to the sides.
+  *
+  * A ConeConstraint has no form in the format: if a group of Constraint
+  * holds one (an empty group of cones does not count), std::invalid_argument
+  * is thrown, naming the cone, and nothing is written. */
 
  void write_lp( std::ostream & output ) const;
 
@@ -1109,8 +1132,8 @@ class AbstractBlock : public Block
   * Objective is written as minus the right-hand side of the objective row,
   * which is how the solvers write it and how read_mps() reads it.
   *
-  * What travels is the model and not the way it is grouped, exactly as with
-  * write_lp(). */
+  * What travels is the model and not the way it is grouped, and a
+  * ConeConstraint is refused, exactly as with write_lp(). */
 
  void write_mps( std::ostream & output ) const;
 
@@ -1133,7 +1156,7 @@ class AbstractBlock : public Block
   * set of rows with that property: the rows named here are unfeasible
   * together, but they need not be irreducibly so. Calling this before a ray
   * has been written in the Block says so rather than writing a wrong
-  * answer. */
+  * answer. A ConeConstraint is refused as by write_lp(). */
 
  void write_is( std::ostream & output , double eps = 0 ) const;
 
@@ -1150,7 +1173,10 @@ class AbstractBlock : public Block
   * derived classes (if any).
   *
   * For the format of the produced netCDF::NcGroup, see
-  * AbstractBlock::deserialize(). */
+  * AbstractBlock::deserialize(). As soon as some part is not reserved,
+  * the model is written as by write_lp(), hence any ConeConstraint of the
+  * AbstractBlock, also in a reserved group, makes this throw
+  * std::invalid_argument, the message naming serialize() and the cone. */
 
  void serialize( netCDF::NcGroup & group ) const override;
 
@@ -1424,10 +1450,22 @@ class AbstractBlock : public Block
   * every FRowConstraint of it, each with the name its group gives it written
   * the way a model file takes it, the indices joined by underscores. Both
   * come in storage order, so that writing the same Block twice gives the
-  * same file. */
+  * same file. It first calls refuse_cones( \p where ), \p where being the
+  * method that writes the file. */
 
  void file_model( std::vector< f_column > & columns ,
-		  std::vector< f_row > & rows ) const;
+		  std::vector< f_row > & rows ,
+		  const std::string & where ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// throws if this Block has a ConeConstraint, which no model file can say
+ /** Throws std::invalid_argument, its message beginning with \p where (the
+  * "AbstractBlock::<method>" that writes the file) and naming the cone, if
+  * a group of Constraint of this Block holds a ConeConstraint: leaving it
+  * out would write another model. An empty group of cones changes nothing
+  * and is let through. */
+
+ void refuse_cones( const std::string & where ) const;
 
 /*--------------------------------------------------------------------------*/
  /// the bounds of each of \p columns, in the same order

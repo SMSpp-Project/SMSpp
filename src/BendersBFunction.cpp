@@ -24,6 +24,7 @@
 #include "AbstractPath.h"
 #include "BendersBFunction.h"
 #include "BlockSolverConfig.h"
+#include "ConeConstraint.h"
 #include "FRowConstraint.h"
 #include "Objective.h"
 #include "Observer.h"
@@ -2984,6 +2985,16 @@ Function::FunctionValue BendersBFunction::compute_linearization_constant() {
    }
   };
 
+ // how the dual of a cone enters the constant of the cut is an open point,
+ // hence a cone that is not relaxed is refused rather than left out
+ auto refuse_cone = []( ConeConstraint & c ) {
+  if( ! c.is_relaxed() )
+   throw( std::invalid_argument( "BendersBFunction::compute_linearization_"
+				 "constant: the sub-Block has a " +
+				 c.cone_name() + " (a ConeConstraint), whose"
+				 " dual is not taken in a Benders cut" ) );
+  };
+
  std::queue< Block * > Q;
  Q.push( v_Block.front() );
  while( ! Q.empty() ) {
@@ -2992,12 +3003,13 @@ Function::FunctionValue BendersBFunction::compute_linearization_constant() {
   for( auto * sub_block : block->get_nested_Blocks() )
    Q.push( sub_block );
 
-  block->for_each_constraint_group( [ & update_alpha ]
+  block->for_each_constraint_group( [ & update_alpha , & refuse_cone ]
 				   ( const BaseGroup & group ) {
     for_each_as_any_of< FRowConstraint , BoxConstraint , ZOConstraint ,
 			LB0Constraint , UB0Constraint , LBConstraint ,
 			UBConstraint , NNConstraint , NPConstraint >(
-						   group , update_alpha ); } );
+						   group , update_alpha ) ||
+     group.for_each_as< ConeConstraint >( refuse_cone ); } );
  }
 
  return( alpha );

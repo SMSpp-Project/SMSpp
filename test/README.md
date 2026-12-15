@@ -40,6 +40,11 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   `FRowConstraintMod` it issues and the registration in the `Variable` of its
   `Function`, and the `OneVarConstraint` family, with the sides each of them
   fixes and the setters it refuses.
+- `ConeConstraint_unit_test` covers `ConeConstraint` and its four cones of
+  vectors: the affine map, the violation and the cut of each cone (also
+  where a direct formula would overflow), the `ConeConstraintMod` each
+  setter issues, the registration in the `Variable`, the dual of
+  `VectorConeConstraint` and the groups of cones of a `Block`.
 - `LinearConstraint_unit_test` covers `LinearConstraint`, whose header no
   file of the library includes, so that the test is also what compiles it.
 - `Function_test` covers the `Function` interface.

@@ -23,6 +23,8 @@
 
 #include "BoxSolver.h"
 
+#include "ConeConstraint.h"
+
 #include "FRealObjective.h"
 
 #include "FRowConstraint.h"
@@ -467,13 +469,16 @@ void BoxSolver::get_dual_solution( Configuration *solc )
  // produce other dual values - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // the Constraint that are not box ones are ignored, i.e., relaxed, hence
- // their dual value is 0
+ // their dual value is 0, all its k values for a cone
  {
   const auto f = []( FRowConstraint & c ) { c.set_dual( 0 ); };
+  const auto fc = []( VectorConeConstraint & c ) {
+   c.set_dual( static_cast< const double * >( nullptr ) ); };
 
   for( auto bk : f_desc )
-   bk->for_each_constraint_group( [ & f ]( const BaseGroup & g ) {
-     g.for_each_as< FRowConstraint >( f ); } );
+   bk->for_each_constraint_group( [ & f , & fc ]( const BaseGroup & g ) {
+     g.for_each_as< FRowConstraint >( f ) ||
+      g.for_each_as< VectorConeConstraint >( fc ); } );
 
   f_sol_comp |= 4;
   } 

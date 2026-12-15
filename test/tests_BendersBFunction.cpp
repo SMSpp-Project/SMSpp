@@ -41,6 +41,7 @@
 #include "BendersBFunction.h"
 #include "BendersBlock.h"
 #include "BoxSolver.h"
+#include "ConeConstraint.h"
 #include "DQuadFunction.h"
 #include "FakeSolver.h"
 #include "FRealObjective.h"
@@ -54,6 +55,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -1023,6 +1025,84 @@ static void test_sparse_round_trip( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a cone of a class that is none of the cones of the core, derived from
+/// VectorConeConstraint directly: the Solvers that refuse a cone must
+/// refuse it as well
+
+class TestCone : public VectorConeConstraint {
+ public:
+ using VectorConeConstraint::VectorConeConstraint;
+ [[nodiscard]] cone_kind get_cone_kind( void ) const override {
+  return( eConeKindLast );
+  }
+ [[nodiscard]] std::string cone_name( void ) const override {
+  return( "test cone" );
+  }
+ [[nodiscard]] bool valid_dimension( Index k ) const override {
+  return( k >= 1 );
+  }
+ protected:
+ [[nodiscard]] ConeValue violation( const ConeValue * ) const override {
+  return( 0 );
+  }
+ bool cut( const ConeValue * , ConeValue * ) const override {
+  return( false );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/* A ConeConstraint in the inner Block: how its dual enters the constant of
+ * the cut is not decided, hence the constant is refused with a message
+ * naming the cone, unless the cone is relaxed; a cone of a class that is
+ * none of the core is refused as well. */
+
+static void test_cone_refused( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ f.attach_BoxSolver();
+ auto z = f.inner->get_static_variable_groups()[ 0 ]->get_as<
+							  ColVariable >( 0 );
+ auto cones = kept( new std::vector< SOConeConstraint >( 1 ) );
+ ( *cones )[ 0 ].set_affine_map( { z } , { { 0 , 0 , 1 } } , 1 , { 100 } ,
+				 eNoMod );
+ f.inner->add_static_constraint( *cones , "cone" );
+ f.set_x( { 1 , 1 } );
+
+ bool named = false;
+ try {
+  f.bbf->compute();
+  f.bbf->get_linearization_constant();
+  }
+ catch( const std::invalid_argument & e ) {
+  named = std::string( e.what() ).find( "second-order cone" ) !=
+          std::string::npos;
+  }
+ assert( named );
+
+ ( *cones )[ 0 ].relax( true , eNoMod );
+ assert( f.bbf->compute() == Solver::kOK );
+ f.bbf->get_linearization_constant();
+
+ // a cone of a class that is none of the core is refused all the same
+ auto mine = kept( new std::vector< TestCone >( 1 ) );
+ ( *mine )[ 0 ].set_affine_map( { z } , { { 0 , 0 , 1 } } , 1 , { 100 } ,
+				eNoMod );
+ f.inner->add_static_constraint( *mine , "mine" );
+ named = false;
+ try {
+  f.bbf->compute();
+  f.bbf->get_linearization_constant();
+  }
+ catch( const std::invalid_argument & e ) {
+  named = std::string( e.what() ).find( "test cone" ) != std::string::npos;
+  }
+ assert( named );
+
+ std::cout << "cone refused: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1036,6 +1116,7 @@ int main( int argc , char ** argv )
  test_dual_solution_fetched_once();
  test_BendersBlock_round_trip();
  test_sparse_round_trip();
+ test_cone_refused();
 
  while( ! given.empty() )
   given.pop_back();

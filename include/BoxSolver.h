@@ -218,7 +218,9 @@ public:
   *
   *        - bit 2: the dual solution of all the other FRowConstraint is
   *          "produced", in the sense that it is set to 0 (to reflect the
-  *          fact that the other constraint have been relaxed)
+  *          fact that the other constraint have been relaxed), and so is
+  *          that of every VectorConeConstraint, its k values set to zero
+  *          [see VectorConeConstraint::set_dual()]
   *
   * Note that there is the usual issue with dual solutions: if one of the
   * "inherent" bounds of a ColVariable has a nonzero dual value but there is

@@ -415,7 +415,10 @@ class Solution
   *
   * @param dropped the values that have been dropped, one per position and in
   *        the order of \p positions, zero for a position beyond what this
-  *        Solution holds */
+  *        Solution holds; for a group of cones [see RowConstraintSolution]
+  *        the k values of each removed position that this Solution holds,
+  *        and none for a position beyond them (the cones are gone, and
+  *        their k is not known) */
 
  virtual bool drop_dynamic_values( const Block * const block ,
 				  const void * cell ,

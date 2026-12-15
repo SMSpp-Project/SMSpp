@@ -169,7 +169,10 @@ Upon this quite classical setting, SMS++ adds a number of twists:
   of Mixed-Integer Linear Problems. Also, the class `OneVarConstraint` and
   some further specializations is separately derived from `RowConstraint`
   to implement the case where the "single real expression" is a single
-  `ColVariable`, i.e., "box constraints". However, all these are just one
+  `ColVariable`, i.e., "box constraints". Besides, `ConeConstraint` says
+  that an affine map of a few `ColVariable` lies in a closed convex cone,
+  the second-order, rotated second-order, exponential and power ones being
+  provided, with a vector of dual values. However, all these are just one
   possible implementation of the corresponding concept, with the
   development of alternatives being possible and encouraged.
 

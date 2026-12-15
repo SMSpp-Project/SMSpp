@@ -103,6 +103,53 @@ bool for_each_named_RowConstraint( const BaseGroup & group , FR frow ,
 	  ZOConstraint >( group , onevar ) );
  }
 
+/*--------------------------------------------------------------------------*/
+/// as for_each_named_as_any_of() on the cones of the core, for any layout
+/** for_each_named_as() finds the cells of a group whose cells are
+ * collections by their exact type, which a class derived from a cone of
+ * the core is not; such a group is walked by for_each_cone(), in storage
+ * order, the sizes of the cells telling the cell and the position of each
+ * cone, hence its name. */
+
+template< class F >
+bool for_each_named_cone( const BaseGroup & group , F f )
+{
+ if( inspection::for_each_named_as_any_of<
+      SOConeConstraint , RotatedSOConeConstraint , ExponentialConeConstraint ,
+      PowerConeConstraint >( group , f ) )
+  return( true );
+
+ BaseGroup::Index c = 0;
+ BaseGroup::Index p = 0;
+ return( inspection::for_each_cone( group , [ & ]( auto & cone ) {
+   while( p >= group.get_cell_size( c ) ) {
+    ++c;
+    p = 0;
+    }
+   f( inspection::name_of_cell( group , c , p++ ) , cone );
+   } ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the message of \p where for a group of Constraint it cannot take
+/** A group of a ConeConstraint that is none of the cones of the core (its
+ * class derives from ConeConstraint or VectorConeConstraint directly) is
+ * said to be one, naming the cone; any other group is said to be of none
+ * of the classes taken. */
+
+std::string unknown_group( const std::string & where ,
+			   const BaseGroup & group )
+{
+ const std::string which = group.is_dynamic() ? "dynamic" : "static";
+ if( group.get_num_elements() && group.elements_are< ConeConstraint >() )
+  return( where + ": some " + which + " ConeConstraint is a " +
+	  static_cast< const ConeConstraint * >(
+				    group.get_Constraint( 0 ) )->cone_name()
+	  + ", which is not one of the cones of the core" );
+ return( where + ": some " + which + " Constraint not FRowConstraint, "
+	 ":OneVarConstraint or ConeConstraint" );
+ }
+
 }  // end( unnamed namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -322,6 +369,38 @@ bool AbstractBlock::is_feasible( bool useabstract , Configuration * fsbc )
                     feas = ( ( rel_viol ? cnst.rel_viol() :
                                cnst.abs_viol() ) <= eps ); };
 
+ // check if a ConeConstraint is satisfied; a direction is checked against
+ // the homogeneous version of the cone, F d in K, since the recession cone
+ // of a closed convex cone is the cone itself
+ auto check_cone = [ & feas , eps , rel_viol , this ]( auto & cnst ) {
+  if( ( ! feas ) || cnst.is_relaxed() )
+   return;
+  using T = std::decay_t< decltype( cnst ) >;
+  if( ! f_is_direction ) {
+   feas = ConeConstraint::is_feasible( cnst , eps , rel_viol );
+   return;
+   }
+  const auto k = cnst.get_dimension();
+  if( ! T::valid( k ) ) {
+   feas = false;
+   return;
+   }
+  // F d from the nonzeros of F, never as ( F d + g ) - g, which would lose
+  // the entries of F d below the ulp of g
+  std::vector< double > y( k , 0 );
+  const auto & vars = cnst.get_variables();
+  for( const auto & t : cnst.get_terms() )
+   y[ t.row ] += t.coeff * vars[ t.var ]->get_value();
+  double viol;
+  if constexpr( std::is_same_v< T , PowerConeConstraint > )
+   viol = T::cone_viol( y.data() , k , cnst.get_alpha() );
+  else
+   viol = T::cone_viol( y.data() , k );
+  if( rel_viol )
+   viol = ConeConstraint::relative_violation( viol , y.data() , k );
+  feas = ( viol <= eps );
+  };
+
  // the static Constraints of the Block - - - - - - - - - - - - - - - - - - -
  // note: AbstractBlock::is_feasible() is now checking *all* the abstract
  //       representation, both the "reserved" part and all the rest. another
@@ -333,9 +412,10 @@ bool AbstractBlock::is_feasible( bool useabstract , Configuration * fsbc )
  for( const auto & group : get_static_constraint_groups() ) {
   if( ! group )
    continue;
-  if( ! for_each_RowConstraint( *group , check_frow , check_feasibility ) )
-   throw( std::logic_error(
-       "some static Constraint not FRowConstraint or :OneVarConstraint" ) );
+  if( ( ! for_each_RowConstraint( *group , check_frow , check_feasibility ) )
+      && ( ! inspection::for_each_cone( *group , check_cone ) ) )
+   throw( std::logic_error( unknown_group( "AbstractBlock::is_feasible" ,
+					   *group ) ) );
   if( ! feas )
    return( false );
   }
@@ -359,9 +439,10 @@ bool AbstractBlock::is_feasible( bool useabstract , Configuration * fsbc )
  for( const auto & group : get_dynamic_constraint_groups() ) {
   if( ! group )
    continue;
-  if( ! for_each_RowConstraint( *group , check_frow , check_feasibility ) )
-   throw( std::logic_error(
-    "some dynamic Constraint not FRowConstraint or :OneVarConstraint" ) );
+  if( ( ! for_each_RowConstraint( *group , check_frow , check_feasibility ) )
+      && ( ! inspection::for_each_cone( *group , check_cone ) ) )
+   throw( std::logic_error( unknown_group( "AbstractBlock::is_feasible" ,
+					   *group ) ) );
   if( ! feas )
    return( false );
   }
@@ -454,11 +535,10 @@ void AbstractBlock::is_correct( void )
 
  // the Constraints of the Block- - - - - - - - - - - - - - - - - - - - - - -
  for_each_constraint_group( [ & check_cnst ]( const BaseGroup & group ) {
-   if( ! for_each_RowConstraint( group , check_cnst , check_cnst ) )
-    throw( std::logic_error( std::string( "some " ) +
-			     ( group.is_dynamic() ? "dynamic" : "static" ) +
-			     " Constraint not FRowConstraint or"
-			     " :OneVarConstraint" ) );
+   if( ( ! for_each_RowConstraint( group , check_cnst , check_cnst ) ) &&
+       ( ! inspection::for_each_cone( group , check_cnst ) ) )
+    throw( std::logic_error( unknown_group( "AbstractBlock::is_correct" ,
+					    group ) ) );
    } );
 
  // the Objective of the Block- - - - - - - - - - - - - - - - - - - - - - - -
@@ -528,9 +608,32 @@ static void put_double( std::ostream & output , double v )
 
 /*--------------------------------------------------------------------------*/
 
-void AbstractBlock::file_model( std::vector< f_column > & columns ,
-				std::vector< f_row > & rows ) const
+void AbstractBlock::refuse_cones( const std::string & where ) const
 {
+ // a cone has no form in an LP or MPS file, and leaving it out would write
+ // another model; an empty group of cones changes nothing
+ auto check = [ & where ]( const Vec_Group & groups ) {
+  for( const auto & group : groups )
+   if( group && group->get_num_elements() &&
+       ( inspection::cone_kind_of( *group ) >= 0 ) )
+    throw( std::invalid_argument( where + ": the " +
+				  static_cast< const ConeConstraint * >(
+				   group->get_Constraint( 0 ) )->cone_name()
+				  + " of a ConeConstraint cannot be "
+				  "written in LP/MPS format" ) );
+  };
+ check( get_static_constraint_groups() );
+ check( get_dynamic_constraint_groups() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void AbstractBlock::file_model( std::vector< f_column > & columns ,
+				std::vector< f_row > & rows ,
+				const std::string & where ) const
+{
+ refuse_cones( where );
+
  /* A model file has no notion of groups: every column and every row is one
   * of a list, and what says which is which is its name. The names are those
   * the groups give [see inspection::name_of()], with the indices joined by
@@ -639,7 +742,7 @@ void AbstractBlock::write_lp( std::ostream & output ) const
 {
  std::vector< f_column > columns;
  std::vector< f_row > rows;
- file_model( columns , rows );
+ file_model( columns , rows , "AbstractBlock::write_lp" );
 
  std::map< const ColVariable * , const std::string * > name;
  for( const auto & [ var , n ] : columns )
@@ -821,7 +924,7 @@ void AbstractBlock::write_mps( std::ostream & output ) const
 {
  std::vector< f_column > columns;
  std::vector< f_row > rows;
- file_model( columns , rows );
+ file_model( columns , rows , "AbstractBlock::write_mps" );
 
  std::vector< f_bound > bnd;
  file_bounds( columns , bnd );
@@ -1055,7 +1158,7 @@ void AbstractBlock::write_is( std::ostream & output , double eps ) const
 
  std::vector< f_column > columns;
  std::vector< f_row > rows;
- file_model( columns , rows );
+ file_model( columns , rows , "AbstractBlock::write_is" );
 
  std::map< const ColVariable * , const std::string * > name;
  for( const auto & [ var , n ] : columns )
@@ -1222,11 +1325,10 @@ void AbstractBlock::print( std::ostream & output , char vlvl ) const
      continue;
     header( *group );
     output << std::endl;
-    if( ! for_each_named_RowConstraint( *group , print_it , print_it ) )
-     throw( std::logic_error( std::string( "some " ) +
-			      ( group->is_dynamic() ? "dynamic" : "static" ) +
-			      " Constraint not FRowConstraint or"
-			      " :OneVarConstraint" ) );
+    if( ( ! for_each_named_RowConstraint( *group , print_it , print_it ) )
+	&& ( ! for_each_named_cone( *group , print_it ) ) )
+     throw( std::logic_error( unknown_group( "AbstractBlock::print" ,
+					     *group ) ) );
     }
    };
 
@@ -1272,7 +1374,7 @@ void AbstractBlock::print( std::ostream & output , char vlvl ) const
 		   get_first_dynamic_Variable() );
 
   // the Objective of the Block - - - - - - - - - - - - - - - - - - - - - - -
-  if( ! is_Objective_reserved() )
+  if( ( ! is_Objective_reserved() ) && get_objective() )
    output << "Objective:" << *get_objective() << std::endl;
 
   // the inner Blocks - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -1309,6 +1411,7 @@ void AbstractBlock::serialize( netCDF::NcGroup & group ) const
      ( sv.size() > get_first_static_Variable() ) ||
      ( dv.size() > get_first_dynamic_Variable() ) ||
      ( get_objective() && ( ! is_Objective_reserved() ) ) ) {
+  refuse_cones( "AbstractBlock::serialize" );  // named as serialize()
   std::ostringstream model;
   write_lp( model );
   const auto str = model.str();
@@ -3334,6 +3437,15 @@ void AbstractBlock::mirror_constraints( Block * src , AbstractBlock * dst )
                            std::to_string( group.get_index() ) + " of " +
                            src->name();
 
+  // a group of cones is not cloned: the copy would hold cones built by the
+  // void constructor, with dimension 0, that it cannot fill
+  if( inspection::cone_kind_of( group ) >= 0 ) {
+   v_issues.push_back( what + " is a group of ConeConstraint, which the "
+                       "mirror cannot copy, it is empty in the copy" );
+   dynamic ? dst->add_dynamic_constraint() : dst->add_static_constraint();
+   return;
+   }
+
   if( ! group.clone_into( dst , std::string( group.get_name() ) ) ) {
    v_issues.push_back( what + " is one the copy cannot make, it is empty "
                        "in the copy" );
@@ -4132,6 +4244,8 @@ bool AbstractBlock::mirror_added( const BlockModAD * mod , ModParam par )
 
  if( mod->is_added() ) {
   for( auto c : cnsts ) {
+   if( memo_cast< ConeConstraint * >( c ) )  // the mirror takes no cone
+    return( false );
    auto rc = memo_cast< RowConstraint * >( c );
    if( ( ! rc ) || f_c_map.count( rc ) )
     continue;
@@ -4423,6 +4537,20 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
    for( const auto & group : groups ) {
     if( ( ! group ) || ( ! group->get_num_elements() ) )
      continue;
+    if( inspection::cone_kind_of( *group ) >= 0 ) {
+     // relaxed cones are skipped, as relaxed rows are; the first enforced
+     // one is refused, naming its cone
+     const ConeConstraint * enforced = nullptr;
+     group->for_each( [ & enforced ]( Constraint & c ) {
+       if( ( ! enforced ) && ( ! c.is_relaxed() ) )
+	enforced = static_cast< const ConeConstraint * >( & c ); } );
+     if( enforced )
+      throw( std::logic_error( _prfx + "a Constraint group of " + b->name()
+			       + " holds a " + enforced->cone_name() +
+			       " (a ConeConstraint) that is not relaxed, "
+			       "which the dual cannot take" ) );
+     continue;
+     }
     if( ! for_each_RowConstraint( *group , frow , onevar ) )
      throw( std::logic_error( _prfx + "a Constraint group of " + b->name() +
 			      " is neither of FRowConstraint nor of "

@@ -23,6 +23,7 @@
 
 #include "BlockInspection.h"
 #include "BoxSolver.h"
+#include "ConeConstraint.h"
 #include "FakeSolver.h"
 #include "FRealObjective.h"
 #include "DQuadFunction.h"
@@ -39,6 +40,7 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -2982,6 +2984,230 @@ static void test_dual_follows_changes( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/*---------------------------- GROUPS OF CONES -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// true if f() throws an E whose message has \p what in it
+
+template< class E , class F >
+static bool throws_naming( F f , const std::string & what )
+{
+ try {
+  f();
+  }
+ catch( const E & e ) {
+  return( std::string( e.what() ).find( what ) != std::string::npos );
+  }
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a cone of a class that is none of the cones of the core, derived from
+/// VectorConeConstraint directly: the Solvers that refuse a cone must
+/// refuse it as well
+
+class TestCone : public VectorConeConstraint {
+ public:
+ using VectorConeConstraint::VectorConeConstraint;
+ [[nodiscard]] cone_kind get_cone_kind( void ) const override {
+  return( eConeKindLast );
+  }
+ [[nodiscard]] std::string cone_name( void ) const override {
+  return( "test cone" );
+  }
+ [[nodiscard]] bool valid_dimension( Index k ) const override {
+  return( k >= 1 );
+  }
+ protected:
+ [[nodiscard]] ConeValue violation( const ConeValue * ) const override {
+  return( 0 );
+  }
+ bool cut( const ConeValue * , ConeValue * ) const override {
+  return( false );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/* An AbstractBlock with a static group of second-order cones and a dynamic
+ * one of rotated cones: print() and is_correct() take them, is_feasible()
+ * checks them on a solution and on a direction (F d in K), what writes the
+ * model in LP/MPS form and the dual R3 Block refuse them naming the cone
+ * (both skip an empty group of cones, and the dual a group of relaxed
+ * ones), mirror() leaves the groups empty in the copy recording why, and a
+ * cone added to the original afterwards is not followed by the copy;
+ * BoxSolver gives the cones a zero dual. */
+
+static void test_cones( void )
+{
+ ToMirror father;
+ auto orig = new AbstractBlock( & father );
+ father.add_nested_Block( orig );
+ orig->anyone_there( true );
+
+ auto x = kept( new std::vector< ColVariable >( 3 ) );
+ orig->add_static_variable( *x , "x" );
+ auto & X = *x;
+
+ // || ( x1 , x2 ) || <= x0 + 1
+ auto socs = kept( new std::vector< SOConeConstraint >( 1 ) );
+ ( *socs )[ 0 ].set_affine_map( { & X[ 0 ] , & X[ 1 ] , & X[ 2 ] } ,
+				{ { 0 , 0 , 1 } , { 1 , 1 , 1 } ,
+				  { 2 , 2 , 1 } } , 3 , { 1 , 0 , 0 } ,
+				eNoMod );
+ orig->add_static_constraint( *socs , "soc" );
+ auto rots = kept( new std::list< RotatedSOConeConstraint > );
+ orig->add_dynamic_constraint( *rots , "rot" );
+
+ auto obj = kept( new FRealObjective( orig , new LinearFunction(
+						{ { & X[ 0 ] , 1 } } ) ) );
+ orig->set_objective( obj , eNoMod );
+
+ std::ostringstream out;
+ orig->print( out , 1 );
+ assert( out.str().find( "second-order cone" ) != std::string::npos );
+ orig->is_correct();
+
+ // feasible: x = ( 0 , 0.6 , 0.8 ); as a direction F d = ( 0 , .6 , .8 ) is
+ // not in K, the constant g not counting
+ X[ 0 ].set_value( 0 ); X[ 1 ].set_value( 0.6 ); X[ 2 ].set_value( 0.8 );
+ assert( orig->is_feasible() );
+ orig->is_direction( true );
+ assert( ! orig->is_feasible() );
+ X[ 0 ].set_value( 1 );
+ assert( orig->is_feasible() );
+ orig->is_direction( false );
+ X[ 0 ].set_value( -2 );
+ assert( ! orig->is_feasible() );
+ X[ 0 ].set_value( 0 );
+
+ // what cannot take a cone says which one
+ assert( throws_naming< std::invalid_argument >( [ & ] {
+   std::ostringstream lp; orig->write_lp( lp ); } , "second-order cone" ) );
+ assert( throws_naming< std::invalid_argument >( [ & ] {
+   std::ostringstream mps; orig->write_mps( mps ); } , "ConeConstraint" ) );
+ assert( throws_naming< std::invalid_argument >( [ & ] {
+   std::ostringstream lp; orig->write_lp( lp ); } ,
+   "AbstractBlock::write_lp: " ) );
+ {
+  const char * const name = "tests_AbstractBlock_cones.nc4";
+  assert( throws_naming< std::invalid_argument >( [ & ] {
+    netCDF::NcFile file( name , netCDF::NcFile::replace );
+    orig->serialize( file ); } , "AbstractBlock::serialize: " ) );
+  std::remove( name );
+  }
+ assert( throws_naming< std::logic_error >( [ & ] {
+   delete dual_of( *orig ); } , "holds a second-order cone" ) );
+
+ // relaxed, the cones are left out of the dual, as relaxed rows are
+ ( *socs )[ 0 ].relax( true , eNoMod );
+ delete dual_of( *orig );
+ ( *socs )[ 0 ].relax( false , eNoMod );
+
+ // a direction is checked as F d in K, F d taken from F and not as
+ // ( F d + g ) - g, which loses the entries of F d below the ulp of g
+ {
+  AbstractBlock e;
+  auto ex = kept( new std::vector< ColVariable >( 2 ) );
+  e.add_static_variable( *ex , "x" );
+  auto ec = kept( new std::vector< SOConeConstraint >( 1 ) );
+  ( *ec )[ 0 ].set_affine_map( { & ( *ex )[ 0 ] , & ( *ex )[ 1 ] } ,
+			       { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 ,
+			       { 1 , 0 } , eNoMod );
+  e.add_static_constraint( *ec , "soc" );
+  e.is_direction( true );
+  SimpleConfiguration< double > exact( 0 );
+  ( *ex )[ 0 ].set_value( -1e-17 ); ( *ex )[ 1 ].set_value( 0 );
+  assert( ! e.is_feasible( false , & exact ) );
+  ( *ex )[ 0 ].set_value( 1e-17 ); ( *ex )[ 1 ].set_value( 5e-18 );
+  assert( e.is_feasible( false , & exact ) );
+  }
+
+ // an empty group of cones changes nothing in an LP file
+ {
+  AbstractBlock e;
+  auto ex = kept( new std::vector< ColVariable >( 1 ) );
+  e.add_static_variable( *ex , "x" );
+  auto ec = kept( new std::list< SOConeConstraint > );
+  e.add_dynamic_constraint( *ec , "soc" );
+  std::ostringstream lp;
+  e.write_lp( lp );
+  assert( ! lp.str().empty() );
+  delete dual_of( e );  // nor in the dual
+  }
+
+ // the mirror: both groups empty in the copy, each with its issue
+ AbstractBlock copy;
+ copy.mirror( orig );
+ father.f_copy = & copy;
+ const auto & issues = copy.get_mirror_issues();
+ assert( issues.size() == 2 );
+ for( const auto & i : issues )
+  assert( i.find( "group of ConeConstraint" ) != std::string::npos );
+ assert( copy.get_static_constraint_groups().size() == 1 );
+ assert( copy.get_dynamic_constraint_groups().size() == 1 );
+ for( const auto & g : copy.get_static_constraint_groups() )
+  assert( ( ! g ) || ( g->get_num_elements() == 0 ) );
+ for( const auto & g : copy.get_dynamic_constraint_groups() )
+  assert( ( ! g ) || ( g->get_num_elements() == 0 ) );
+ assert( copy.mirror_of( & X[ 1 ] ) );
+
+ // a cone added to the original is not followed
+ std::list< RotatedSOConeConstraint > more( 1 );
+ more.front().set_affine_map( { & X[ 0 ] , & X[ 1 ] } ,
+			      { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
+			      eNoMod );
+ assert( father.f_ok );
+ orig->add_dynamic_constraints( *rots , more );
+ assert( ! father.f_ok );
+ father.f_copy = nullptr;
+
+ // BoxSolver writes a zero dual in the cones
+ orig->anyone_there( false );
+ ( *socs )[ 0 ].set_dual( std::vector< double >( { -1 , 0.6 , 0.8 } ) );
+ rots->front().set_dual( std::vector< double >( { 1 , 1 } ) );
+ for( auto & v : X ) {
+  v.set_type( ColVariable::kPosUnitary , eNoMod );
+  }
+ // also in a cone of a class that is none of the core
+ auto mine = kept( new std::vector< TestCone >( 1 ) );
+ ( *mine )[ 0 ].set_affine_map( { & X[ 0 ] } , { { 0 , 0 , 1 } } , 1 , {} ,
+				eNoMod );
+ ( *mine )[ 0 ].set_dual( std::vector< double >( { 3 } ) );
+ orig->add_static_constraint( *mine , "mine" );
+ auto bs = new BoxSolver();
+ orig->register_Solver( bs );
+ assert( bs->compute() == Solver::kOK );
+ bs->get_dual_solution();
+ for( auto d : ( *socs )[ 0 ].get_dual() )
+  assert( d == 0 );
+ for( auto d : rots->front().get_dual() )
+  assert( d == 0 );
+ assert( ( *mine )[ 0 ].get_dual() == std::vector< double >( { 0 } ) );
+
+ // the checks of an AbstractBlock refuse such a cone, naming it
+ {
+  AbstractBlock t;
+  auto tx = kept( new std::vector< ColVariable >( 1 ) );
+  t.add_static_variable( *tx , "x" );
+  auto tc = kept( new std::vector< TestCone >( 1 ) );
+  ( *tc )[ 0 ].set_affine_map( { & ( *tx )[ 0 ] } , { { 0 , 0 , 1 } } , 1 ,
+			       {} , eNoMod );
+  t.add_static_constraint( *tc , "mine" );
+  assert( throws_naming< std::logic_error >( [ & ] { t.is_feasible(); } ,
+	    "is a test cone, which is not one of the cones of the core" ) );
+  assert( throws_naming< std::logic_error >( [ & ] { t.is_correct(); } ,
+					     "is a test cone" ) );
+  assert( throws_naming< std::logic_error >( [ & ] {
+    std::ostringstream o; t.print( o , 1 ); } , "is a test cone" ) );
+  }
+ orig->unregister_Solvers( true );
+
+ father.f_copy = nullptr;
+ std::cout << "groups of cones: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -3023,6 +3249,7 @@ int main( int argc , char ** argv )
  test_dual_refusals();
  test_dual_with_an_outside_Variable();
  test_dual_follows_changes();
+ test_cones();
 
  while( ! given.empty() )
   given.pop_back();
