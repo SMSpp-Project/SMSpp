@@ -196,6 +196,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `smspp_copy_runtime()` makes a program depend on the new target
+  `smspp_plugins`, which builds every plugin that `smspp_plugin()` makes,
+  so that building a program alone (`cmake --build --target`) builds the
+  back-ends it may load too, which before were left out and made it stop
+  with a class not present in the factory
+
 - the `std::logic_error` of `AbstractBlock::is_feasible()`, `is_correct()`
   and `print()` for a Constraint group of no class they take begins with
   the name of the method and lists `ConeConstraint` among the classes
