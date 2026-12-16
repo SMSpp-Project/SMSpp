@@ -347,6 +347,19 @@ class BaseGroup {
  [[nodiscard]] virtual Index get_num_elements( void ) const = 0;
 
 /*--------------------------------------------------------------------------*/
+ /// returns how many elements the c-th cell of the grid holds now
+ /** Returns 1 for a contiguous group, whose cells hold one element each,
+  * and the size of the collection of the cell otherwise. With it, the cell
+  * and the position of each element that for_each() reaches in storage
+  * order are known also when the type of the cells is not, as for a class
+  * derived from the one asked for. */
+
+ [[nodiscard]] virtual Index get_cell_size( [[maybe_unused]] Index c )
+  const {
+  return( 1 );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// returns what a cell of the grid holds
 
  [[nodiscard]] layout_type get_layout( void ) const { return( f_layout ); }
@@ -943,6 +956,12 @@ class CellGroup : public BaseGroup {
   for( Index c = 0 ; c < s.num_cells ; ++c )
    n += cells[ c ].size();
   return( n );
+  }
+
+/*--------------------------------------------------------------------------*/
+
+ [[nodiscard]] Index get_cell_size( Index c ) const override {
+  return( static_cast< C * >( get_storage().first )[ c ].size() );
   }
 
 /*--------------------------------------------------------------------------*/

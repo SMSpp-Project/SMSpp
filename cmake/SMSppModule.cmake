@@ -14,7 +14,8 @@
 #     directory and of those below it link whole the static libraries they    #
 #     link, for the same reason;                                              #
 #   - smspp_copy_runtime(<target>) copies next to <target> the DLLs it needs, #
-#     where there are any;                                                    #
+#     where there are any, and makes a program depend on smspp_plugins, the   #
+#     target that builds all the plugins;                                     #
 #   - smspp_plugin(<target> [EXPORT <set>]) makes the shared library <target> #
 #     a plugin, which a program loads when it asks the factory for one of     #
 #     its classes, and SMSpp_PLUGIN_DIR is where the build tree has them;     #
@@ -171,6 +172,13 @@ endfunction()
 # conda build, whose environment has them), and copies them one target at a
 # time, since two copies of the same DLL into a directory collide.
 function(smspp_copy_runtime target)
+    # a program also needs the plugins, which it does not link but may load,
+    # hence building it alone (cmake --build --target) builds them too
+    get_target_property(_type ${target} TYPE)
+    if (_type STREQUAL "EXECUTABLE")
+        _smspp_plugins_target()
+        add_dependencies(${target} smspp_plugins)
+    endif ()
     if (DEFINED ENV{CONDA_BUILD})
         return()
     endif ()
@@ -232,6 +240,14 @@ endfunction()
 
 # the shared libraries to be loaded before the plugin target, at the end of
 # the configuration, when every target that it links is defined
+# smspp_plugins builds all the plugins of the tree, and every program
+# depends on it [see smspp_copy_runtime()]
+function(_smspp_plugins_target)
+    if (NOT TARGET smspp_plugins)
+        add_custom_target(smspp_plugins)
+    endif ()
+endfunction()
+
 function(_smspp_plugin_preload target)
     set(_seen "")
     set(_libs "")
@@ -283,6 +299,8 @@ function(smspp_plugin target)
     if (NOT _type STREQUAL "SHARED_LIBRARY")
         return()
     endif ()
+    _smspp_plugins_target()
+    add_dependencies(smspp_plugins ${target})
     # the generator expression keeps a generator of several configurations
     # (e.g., Visual Studio) from appending the one built to the directory,
     # where the loader would not look for it

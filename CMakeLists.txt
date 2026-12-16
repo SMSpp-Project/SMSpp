@@ -170,6 +170,7 @@ target_sources(${modName} PRIVATE
         src/ColRowSolution.cpp
         src/ColVariable.cpp
         src/ColVariableSolution.cpp
+        src/ConeConstraint.cpp
         src/Configuration.cpp
         src/Constraint.cpp
         src/DataMapping.cpp

@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ConeConstraint`, the Constraint \( F x + g \in K \) with \( K \) a
+  closed convex cone, and its four cones of vectors: `SOConeConstraint`,
+  `RotatedSOConeConstraint`, `ExponentialConeConstraint` (in the order
+  \( ( t , s , r ) \)) and `PowerConeConstraint`, with the
+  `ConeConstraintMod` and `ConeConstraintModVars*` that their setters issue,
+  the violation of each cone and a cut separating a point out of it [see
+  `ConeConstraint.h`]; `SOConeConstraint::quadratic_form()` and
+  `RotatedSOConeConstraint::quadratic_form()` give the `QuadFunction` of
+  the quadratic row of a cone whose F selects and scales Variable, the
+  squared norm of the constant rows of w going to the rhs; the dual of a cone of vectors is a vector kept in
+  `VectorConeConstraint`, empty for zero. The groups of cones are read and
+  written by `RowConstraintSolution` (k values per cone, and the kind and
+  the offsets of each group, serialized only if some group is of cones),
+  found by the inspection, printed and checked by `AbstractBlock` (whose
+  `is_feasible()` checks a direction \( d \) as \( F d \in K \)), given a
+  zero dual by `BoxSolver`, and left empty by the `mirror()` of
+  `AbstractBlock`, which records the issue; `write_lp()`, `write_mps()`,
+  `write_is()` and `serialize()` of `AbstractBlock` refuse a group of cones
+  that is not empty, and `get_R3_Block()`, `reduced_cost()` and the
+  constant of the cut of `BendersBFunction` a cone that is not relaxed,
+  naming the cone.
+
+- `BaseGroup::get_cell_size()`, the number of elements a cell holds, which
+  tells the cell and the position of each element that `for_each()`
+  reaches also for a class derived from the type of the group; `print()`
+  of `AbstractBlock` uses it to name the cones of a dynamic or jagged group
+  of such a class
+
+- support for affine dependence of the constant terms of a
+  `PolyhedralFunction` on parameter Variable, with explicit updates
+  via `update_from_parameters()`. The dependence is preserved by
+  serialization and R3 copies of `PolyhedralFunctionBlock`. Parallel
+  and redundant rows can be removed treating the parameter Variable
+  as either fixed or free.
+
 - `get_Lipschitz_constants()` of `Function`, a Lipschitz constant for each
   active Variable, i.e., a bound on the absolute value of each component of
   the (sub)gradients, Inf (unknown) by default; `LagBFunction` gives, for
@@ -179,6 +214,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `smspp_copy_runtime()` makes a program depend on the new target
+  `smspp_plugins`, which builds every plugin that `smspp_plugin()` makes,
+  so that building a program alone (`cmake --build --target`) builds the
+  back-ends it may load too, which before were left out and made it stop
+  with a class not present in the factory
+
+- the `std::logic_error` of `AbstractBlock::is_feasible()`, `is_correct()`
+  and `print()` for a Constraint group of no class they take begins with
+  the name of the method and lists `ConeConstraint` among the classes
+  taken; for a group of a `ConeConstraint` that is none of the cones of
+  the core it names the cone
+
+- `RowConstraintSolution::sum()` checks the sizes, the kinds and the
+  offsets of the groups and the number of nested Solutions, on the whole
+  tree of nested Solutions, before it changes any value, so that on a
+  mismatch it throws with this Solution as it was, where it threw part-way
+  through the sum
+
+- the default tolerance of `AbstractBlock::is_feasible()` is documented as
+  `Block::DefaultFeasTol`, the one that the code uses
+
 - `intMaxThread` of `ThinComputeInterface` follows the convention of the
   solvers of MILP and of OpenMP: 1 means that `compute()` only uses the
   calling thread, k > 1 at most k threads, the calling one included, and 0
@@ -282,6 +338,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `AbstractBlock::print()` with a verbosity level dereferenced the null
+  Objective of an `AbstractBlock` that has none
 
 - `BendersBFunction::set_par( intGPMaxSz )`, when it shrinks the global
   pool, reports in its `GlobalPoolRemoved` the names from the new size to

@@ -671,8 +671,10 @@ class ColVariable : public Variable
  * DQuadFunction]; a row with zero dual value adds nothing, whatever its
  * Function. Otherwise std::logic_error is thrown, as it is when the
  * Objective is not an FRealObjective or a row is neither an FRowConstraint
- * nor a OneVarConstraint. The cost is a scan of the active stuff of \p x
- * and of the Function of each of them. */
+ * nor a OneVarConstraint. It is also thrown if \p x is active in a
+ * non-relaxed ConeConstraint of a Block that counts, how the dual of a
+ * cone enters the reduced cost being an open point. The cost is a scan of
+ * the active stuff of \p x and of the Function of each of them. */
 
 double reduced_cost( const ColVariable & x , const Objective * obj = nullptr ,
 		     bool bounds = false , const Block * block = nullptr );

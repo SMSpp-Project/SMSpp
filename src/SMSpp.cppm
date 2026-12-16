@@ -152,6 +152,19 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::Vec_ColVariableSolution;
  using SMSpp_di_unipi_it::c_Vec_ColVariableSolution;
 
+ // ConeConstraint.h
+ using SMSpp_di_unipi_it::ConeConstraint;
+ using SMSpp_di_unipi_it::ConeConstraintMod;
+ using SMSpp_di_unipi_it::ConeConstraintModVars;
+ using SMSpp_di_unipi_it::ConeConstraintModVarsAddd;
+ using SMSpp_di_unipi_it::ConeConstraintModVarsRngd;
+ using SMSpp_di_unipi_it::ConeConstraintModVarsSbst;
+ using SMSpp_di_unipi_it::ExponentialConeConstraint;
+ using SMSpp_di_unipi_it::PowerConeConstraint;
+ using SMSpp_di_unipi_it::RotatedSOConeConstraint;
+ using SMSpp_di_unipi_it::SOConeConstraint;
+ using SMSpp_di_unipi_it::VectorConeConstraint;
+
  // Configuration.h
  using SMSpp_di_unipi_it::Configuration;
  using SMSpp_di_unipi_it::SimpleConfiguration;
@@ -458,10 +471,12 @@ export namespace SMSpp_di_unipi_it {
 
   // BlockInspection.h
   using SMSpp_di_unipi_it::inspection::Index;
+  using SMSpp_di_unipi_it::inspection::cone_kind_of;
   using SMSpp_di_unipi_it::inspection::describe_groups;
   using SMSpp_di_unipi_it::inspection::element_at;
   using SMSpp_di_unipi_it::inspection::fill_ComputeConfig_Constraint;
   using SMSpp_di_unipi_it::inspection::for_each_concrete;
+  using SMSpp_di_unipi_it::inspection::for_each_cone;
   using SMSpp_di_unipi_it::inspection::for_each_named_as;
   using SMSpp_di_unipi_it::inspection::for_each_named_as_any_of;
   using SMSpp_di_unipi_it::inspection::get_Constraint;
