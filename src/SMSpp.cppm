@@ -34,7 +34,6 @@ module;
 #include "C05SumFunction.h"
 #include "ChangeSolver.h"
 #include "ColRowSolution.h"
-#include "ConeConstraint.h"
 #include "DataMapping.h"
 #include "FakeSolver.h"
 #include "LagBFunction.h"
