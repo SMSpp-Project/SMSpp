@@ -114,6 +114,7 @@
 #include "Group.h"
 #include "Observer.h"
 #include "Solver.h"
+#include "ThinParameterInterface.h"
 
 #include <boost/bimap.hpp>
 #include <cmath>
@@ -559,7 +560,8 @@ typedef Vec_Block::iterator Vec_Block_it;
  *   about the acceptable thresholds in Constraint violation.
  */
 
-class Block : public Observer {
+class Block : public Observer , public virtual ThinParameterInterface
+{
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/

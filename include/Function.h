@@ -35,6 +35,7 @@
 #include "Modification.h"
 #include "ThinComputeInterface.h"
 #include "ThinVarDepInterface.h"
+#include "ThinParameterInterface.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
@@ -76,6 +77,15 @@ class Variable;  // forward definition of Variable
  *   ThinVarDepInterface); yet, as that base class, Function makes no
  *   provisions about how this set is stored in order to leave complete
  *   freedom to derived classes to implement as they best see fit.
+ * 
+ * - a Function may also depend on a set of "parameter" Variable, whose
+ *   values are taken as given when evaluating the Function with respect
+ *   to its "active" Variable. Hence, the class also implements the
+ *   ThinParameterInterface paradigm (i.e., derives from
+ *   ThinParameterInterface). The parameter Variable are not part of the
+ *   set of "active" Variable dealt with by ThinVarDepInterface. Which
+ *   data of the Function depend on the parameter Variable, and how,
+ *   is entirely left to the derived classes.
  *
  * - a Function must be computed, and this can be costly (think multiple
  *   integrals or min-max functions requiring the solution of a hard
@@ -133,7 +143,9 @@ class Variable;  // forward definition of Variable
  * copying a Function to a different memory location makes a distinct
  * Function. */
 
-class Function : public ThinComputeInterface , public ThinVarDepInterface
+class Function : public ThinComputeInterface ,
+		 public ThinVarDepInterface ,
+		 public virtual ThinParameterInterface
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
