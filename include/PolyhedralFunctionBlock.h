@@ -313,13 +313,30 @@ class BlockSolverConfig;  // forward declaration
  * PolyhedralFunction::get_b(), possibly already accounting for the
  * contribution of the parameter Variable.
  *
- * Changes in the values of the parameter Variable are handled by
- * means of PolyhedralFunction::update_from_parameters(), whose
- * invocation is the responsibility of the caller. Any resulting
- * change in the effective constant terms is communicated to the
- * PolyhedralFunctionBlock by means of the usual Modification for
- * changes of the constant terms, and is therefore handled in exactly
- * the same way as for a non-parametric PolyhedralFunction.*/
+ * PolyhedralFunctionBlock implements the methods of
+ * ThinParameterInterface by delegating them to the underlying
+ * PolyhedralFunction. Hence, the parameter Variable can be accessed
+ * by means of get_num_parameter_var() and get_parameter_var(),
+ * irrespective of whether the PolyhedralFunctionBlock owns the
+ * PolyhedralFunction.
+ *
+ * If the PolyhedralFunctionBlock owns the PolyhedralFunction, the
+ * parameter Variable can be set by means of set_parameter_variables()
+ * during initialization. Since changes in the values of ColVariable
+ * do not result in any Modification being issued, it is the
+ * responsibility of the caller to invoke update_from_parameters()
+ * whenever the values of the parameter Variable change.
+ *
+ * Any resulting change in the effective constant terms is communicated
+ * to the PolyhedralFunctionBlock by means of the usual Modification
+ * for changes of the constant terms, provided that these are issued
+ * with concerns_Block() equal to true, and is therefore handled in
+ * exactly the same way as for a non-parametric PolyhedralFunction.
+ *
+ * If the PolyhedralFunctionBlock wraps an external PolyhedralFunction,
+ * set_parameter_variables() returns false and update_from_parameters()
+ * does nothing. In this case, the management of the parameter Variable
+ * is left to the owner of the PolyhedralFunction. */
 
 class PolyhedralFunctionBlock : public AbstractBlock
 {
@@ -492,11 +509,15 @@ class PolyhedralFunctionBlock : public AbstractBlock
 /*--------------------------------------------------------------------------*/
 /** @name Other initializations
  *
- * Note that PolyhedralFunctionBlock does not provide any specific method for
- * initializing or changing the PolyhedralFunction, since full access to it
- * is provided by get_PolyhedralFunction(), and one can use its methods to do
- * all required operations. PolyhedralFunctionBlock will "catch" all the
+ * Full access to the PolyhedralFunction is provided by
+ * get_PolyhedralFunction(), so that one can use its methods to
+ * initialize or change it. PolyhedralFunctionBlock will "catch" the
  * corresponding Modification and react accordingly, if needed.
+ *
+ * Furthermore, PolyhedralFunctionBlock implements the methods of
+ * ThinParameterInterface, so that the parameter Variable of the
+ * PolyhedralFunction can also be handled through the interface of
+ * Block, as discussed in the GENERAL NOTES.
  *
  *  @{ */
 
@@ -831,6 +852,51 @@ class PolyhedralFunctionBlock : public AbstractBlock
 
  void set_conjugate_constraint( std::list< FRowConstraint > & constraints );
 
+/*--------------------------------------------------------------------------*/
+ /// sets the parameter Variable of the PolyhedralFunction
+ /** If the PolyhedralFunctionBlock owns its PolyhedralFunction, this
+  * method delegates to PolyhedralFunction::set_parameter_variables(),
+  * to whose documentation we refer for the meaning of \p p, and
+  * returns its result.
+  *
+  * If the PolyhedralFunctionBlock wraps an external PolyhedralFunction,
+  * the method returns false without modifying it.
+  *
+  * Since setting the parameter Variable may change the constant terms
+  * of the PolyhedralFunction without issuing any Modification, this
+  * method can only be called during initialization, before
+  * generate_abstract_variables(). Otherwise, a std::logic_error
+  * exception is thrown.
+  *
+  * Subsequent changes in the values of the parameter Variable are
+  * handled by update_from_parameters(). */
+
+ bool set_parameter_variables( const VarVector & p ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// updates the PolyhedralFunction after changes in the parameter Variable
+ /** If the PolyhedralFunctionBlock owns its PolyhedralFunction, this
+  * method delegates to PolyhedralFunction::update_from_parameters(),
+  * to whose documentation we refer for further details.
+  *
+  * If a linearized representation of the PolyhedralFunctionBlock has
+  * been constructed, the corresponding changes in the constant terms
+  * are reflected in it by means of the usual Modification, provided
+  * that \p issueMod allows them to be issued with concerns_Block()
+  * equal to true.
+  *
+  * If the PolyhedralFunctionBlock wraps an external PolyhedralFunction,
+  * this method does nothing.
+  *
+  * @param issueMod which decides if and how the corresponding
+  *        Modification is issued, as described in Observer::make_par().
+  */
+
+ void update_from_parameters( ModParam issueMod = eModBlck ) override {
+  if( f_polyf_p == &f_own_polyf )
+   PF().update_from_parameters( issueMod );
+  }
+
 /** @} ---------------------------------------------------------------------*/
 /*------- Methods for reading the data of the PolyhedralFunctionBlock ------*/
 /*--------------------------------------------------------------------------*/
@@ -838,6 +904,27 @@ class PolyhedralFunctionBlock : public AbstractBlock
  *  @{ */
 
  PolyhedralFunction & get_PolyhedralFunction( void ) { return( PF() ); }
+
+/*--------------------------------------------------------------------------*/
+ /// returns the number of parameter Variable of the PolyhedralFunction
+ /** This method delegates to PolyhedralFunction::get_num_parameter_var(),
+  * also when the PolyhedralFunctionBlock wraps an external
+  * PolyhedralFunction. */
+
+ [[nodiscard]] Index get_num_parameter_var( void ) const override {
+  return( PF().get_num_parameter_var() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// returns a pointer to the i-th parameter Variable of the PolyhedralFunction
+ /** This method delegates to PolyhedralFunction::get_parameter_var(),
+  * also when the PolyhedralFunctionBlock wraps an external
+  * PolyhedralFunction. The index \p i must be smaller than
+  * get_num_parameter_var(). */
+
+ [[nodiscard]] ColVariable * get_parameter_var( Index i ) const override {
+  return( PF().get_parameter_var( i ) );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// inhibit ( or restore ) the mirroring of the abstract representation

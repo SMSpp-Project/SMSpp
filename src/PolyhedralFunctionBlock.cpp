@@ -535,6 +535,23 @@ void PolyhedralFunctionBlock::set_conjugate_constraint(
  }  // end( set_conjugate_constraint )
 
 /*--------------------------------------------------------------------------*/
+
+bool PolyhedralFunctionBlock::set_parameter_variables( const VarVector & p )
+{
+ if( f_polyf_p != &f_own_polyf )
+  return( false );
+
+ if( f_rep & k_built_var )
+  throw( std::logic_error( "PolyhedralFunctionBlock::set_parameter_variables: "
+			   "abstract Variable already generated" ) );
+
+ return( PF().set_parameter_variables( p ) );
+
+ }  // end( PolyhedralFunctionBlock::set_parameter_variables )
+
+/*--------------------------------------------------------------------------*/
+
+/*--------------------------------------------------------------------------*/
 /*------- Methods for reading the data of the PolyhedralFunctionBlock ------*/
 /*--------------------------------------------------------------------------*/
 

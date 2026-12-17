@@ -235,7 +235,7 @@ void PolyhedralFunction::set_variables( VarVector && x )
 
 /*--------------------------------------------------------------------------*/
 
-void PolyhedralFunction::set_parameter_variables( VarVector && p )
+bool PolyhedralFunction::set_parameter_variables( VarVector && p )
 {
  if( ( ! v_D.empty() ) && ( v_D[ 0 ].size() != p.size() ) )
   throw( std::logic_error(
@@ -281,6 +281,8 @@ void PolyhedralFunction::set_parameter_variables( VarVector && p )
 
  f_next = 0;
  set_f_uncomputed();
+
+ return( true );
 
  }  // end( PolyhedralFunction::set_parameter_variables )
 

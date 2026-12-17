@@ -6,9 +6,9 @@
  * objects in SMS++ whose data may depend on the values of an ordered set
  * of "parameter" Variable.
  *
- * \author Enrico Calandrini
- *         OSIRIS Department, R36 Group \n
- *         EDF R&D \n
+ * \author Enrico Calandrini \n
+ *         EDF R&D, OSIRIS Department, R36 Group \n
+ *         Mines Paris - PSL, Centre de Mathematiques Appliquees (CMA) \n
  * 
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n

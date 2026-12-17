@@ -628,9 +628,14 @@ class PolyhedralFunction : public C05Function {
   * of the caller to invoke update_from_parameters() whenever the
   * values of the parameter Variable change. 
   *
-  * Analogously to set_variables(), this method is only intended to be
-  * called during initialization, when no Observer is attached to the
-  * PolyhedralFunction, whence no "issueMod" parameter.
+  * This method is only intended to be called during initialization,
+  * whence no "issueMod" parameter. Indeed, setting the parameter
+  * Variable may change the effective constant terms of the
+  * PolyhedralFunction without any Modification being issued.
+  *
+  * An Observer may already be attached to the PolyhedralFunction,
+  * provided that it does not yet rely on the current values of the
+  * constant terms.
   *
   * @param p a q-vector of pointers to ColVariable representing the p
   *        parameter vector in the definition of the function. Note that
@@ -643,9 +648,25 @@ class PolyhedralFunction : public C05Function {
   * PolyhedralFunction object, whereas ownership of the ColVariable it
   * points to remains with the caller, who is responsible for ensuring
   * that they remain valid for as long as they are referenced by the
-  * PolyhedralFunction. */
+  * PolyhedralFunction.
+  *
+  * @return true upon successful completion. */
 
- void set_parameter_variables( VarVector && p );
+ bool set_parameter_variables( VarVector && p );
+
+/*--------------------------------------------------------------------------*/
+ /// sets the parameter Variable by copying the vector of pointers
+ /** This method implements ThinParameterInterface::set_parameter_variables().
+  * It is entirely analogous to the version taking an rvalue reference,
+  * to whose documentation we refer for details, except that a copy of
+  * the vector \p p is made. Hence, the caller retains ownership of
+  * both the vector and the ColVariable it points to.
+  *
+  * @return true upon successful completion. */
+
+ bool set_parameter_variables( const VarVector & p ) override {
+  return( set_parameter_variables( VarVector( p ) ) );
+  }
 
 /*--------------------------------------------------------------------------*/
 
@@ -1189,18 +1210,25 @@ class PolyhedralFunction : public C05Function {
   }
 
 /** @} ---------------------------------------------------------------------*/
-/*-- METHODS FOR HANDLING "PARAMETER" variables IN THE PolyhedralFunction --*/
+/*-- METHODS FOR HANDLING "PARAMETER" Variable IN THE PolyhedralFunction ---*/
 /*--------------------------------------------------------------------------*/
-/** @name Methods for handling the set of "parameter" Variables in the
- * PolyhedralFunction; this is the actual concrete implementation exploiting
- * the vector v_p of pointers.
- * @{ */
+/** @name Methods for reading the set of "parameter" Variable
+ *
+ * These methods implement the corresponding methods of
+ * ThinParameterInterface by exploiting the vector v_p of pointers
+ * to the parameter Variable.
+ *  @{ */
 
- Index get_num_parameter_var( void ) const { return( v_p.size() ); }
+ /// returns the number of parameter Variable
+ [[nodiscard]] Index get_num_parameter_var( void ) const override {
+  return( v_p.size() );
+  }
 
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
-
- ColVariable * get_parameter_var( Index i ) const { return( v_p[ i ] ); }
+/*--------------------------------------------------------------------------*/
+ /// returns a pointer to the i-th parameter Variable
+ [[nodiscard]] ColVariable * get_parameter_var( Index i ) const override {
+  return( v_p[ i ] );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*------------ METHODS FOR MODIFYING THE PolyhedralFunction ----------------*/
@@ -1291,18 +1319,11 @@ class PolyhedralFunction : public C05Function {
   *
   * If D is empty, the method does nothing.
   *
-  * Any actual change in the effective constant terms results in the
-  * same kind of Modification as that issued by
-  * modify_effective_constants(), to whose documentation we refer for
-  * further details. However, since the change is entirely due to a
-  * change in the values of the parameter Variable, the corresponding
-  * parameter-independent constant terms are left unchanged.
-  *
   * @param issueMod which decides if and how the corresponding
   *        Modification is issued, as described in Observer::make_par().
   */
 
- void update_from_parameters( ModParam issueMod = eModBlck );
+ void update_from_parameters( ModParam issueMod = eModBlck ) override;
 
 /*--------------------------------------------------------------------------*/
  /// change the "sign" of the PolyhedralFunction
