@@ -380,6 +380,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `NcDeferredPuts` keeps its nesting and its deferred data in
+  `SMSnetCDF.cpp` rather than in inline functions, so that a program
+  linked with the shared libraries of Windows has one copy of them: with
+  one per DLL, the data that a `write_stacked()` within an
+  `NcDeferredPuts` of the caller wrote into a part was written after the
+  part was closed, and `NetCDF_test` ended in `NcBadId`
+
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
   twice, so that an unbounded side of a box now gives an infinite constant
