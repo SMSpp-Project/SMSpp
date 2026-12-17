@@ -208,9 +208,11 @@ class Function : public ThinComputeInterface , public ThinVarDepInterface
    * get_lower_estimate()] on the value have been found, then compute() can
    * stop as soon as
    *
-   *    ub - lb <= dblRelAcc * max( abs( lb ) , 1 )
+   *    \f[ ub - lb \leq \epsilon_r \cdot \max\{ |lb| , 1 \} \f]
    *
-   * The default is 1e-6. */
+   * where \f$ \epsilon_r \f$ is the value of dblRelAcc; this is the same
+   * test as Solver::dblRelAcc, with the estimates of the Function value in
+   * place of the bounds on the optimal value. The default is 1e-6. */
 
   dblAbsAcc ,  ///< absolute accuracy for the value of the Function
                /**< The parameter for setting the *absolute* accuracy
@@ -219,10 +221,11 @@ class Function : public ThinComputeInterface , public ThinVarDepInterface
    * get_lower_estimate()] on the value have been found, then compute() can
    * stop as soon as
    *
-   *    ub - lb <= dblRelAcc
+   *    \f[ ub - lb \leq \epsilon_a \f]
    *
-   * The default is Inf< OFValue >(), which is intended to mean that the only
-   * working accuracy is the relative one. */
+   * where \f$ \epsilon_a \f$ is the value of dblAbsAcc. The default is
+   * Inf< OFValue >(), which is intended to mean that the only working
+   * accuracy is the relative one. */
 
   dblUpCutOff ,  ///< upper cutoff on the value of the function
                  /**< The parameter for setting the "upper cut off" of the
@@ -230,7 +233,9 @@ class Function : public ThinComputeInterface , public ThinVarDepInterface
    * get_lower_estimate()] on the value has been found, then compute() can
    * stop as soon as
    *
-   *   lb >= dblUpCutOff
+   *   \f[ lb \geq \bar{u} \f]
+   *
+   * where \f$ \bar{u} \f$ is the value of dblUpCutOff.
    *
    * This is a *certificate* that the value is at *least* dblUpCutOff. The
    * default is Inf< OFValue >(), i.e., no upper cut off. */
@@ -241,7 +246,9 @@ class Function : public ThinComputeInterface , public ThinVarDepInterface
    * get_upper_estimate()] on the value has been found, then compute() can
    * stop as soon as
    *
-   *   ub <= dblLwCutOff
+   *   \f[ ub \leq \underline{l} \f]
+   *
+   * where \f$ \underline{l} \f$ is the value of dblLwCutOff.
    *
    * This is a *certificate* that the value is at *most* dblLwCutOff. The
    * default is - Inf< OFValue >(), i.e., no lower cut off. */

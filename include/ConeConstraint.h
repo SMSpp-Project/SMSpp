@@ -835,10 +835,11 @@ class VectorConeConstraint : public ConeConstraint
 
 /*--------------------------------------------------------------------------*/
  /// the dual information, k values [see set_dual()], or empty for zero
- /** Empty for a cone that has never got a nonzero dual since it was last
-  * clear()-ed, meaning that the multiplier is zero. A dual written by a
-  * Solver may be read only under the read_lock() of the Block [see
-  * set_dual()]. */
+ /** Empty for a cone whose set_dual() has never been given values (a
+  * nullptr or an empty vector only zero the values already there) since it
+  * was last clear()-ed, meaning that the multiplier is zero. A dual
+  * written by a Solver may be read only under the read_lock() of the Block
+  * [see set_dual()]. */
 
  [[nodiscard]] const v_value_type & get_dual( void ) const {
   return( v_dual );

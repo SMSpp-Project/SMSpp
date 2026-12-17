@@ -730,9 +730,10 @@ class AbstractBlock : public Block
   * Variable changes nothing, and nullptr takes the Variable away, the copy
   * becoming the plain copy of the mirrored Block again.
   *
-  * It returns false, changing nothing, if this AbstractBlock is not a
-  * mirror, if it already has another size Variable, given or kept from the
-  * mirrored Block [see mirror()], or owns one, if mirror() has left
+  * It returns false, changing nothing, if \p size_var is not a ColVariable,
+  * if this AbstractBlock is not a mirror, if it already has another size
+  * Variable, given or kept from the mirrored Block [see mirror()], or owns
+  * one, if mirror() has left
   * issues, or if the mirrored Block has something that cannot be scaled:
   * a row or an Objective whose Function is not a LinearFunction, or an
   * integer ColVariable. An AbstractBlock that is not a
@@ -910,14 +911,15 @@ class AbstractBlock : public Block
   *   dual Variable); the sides of a relaxed RowConstraint, which is not in
   *   (P), need no mapping;
   *
-  * - a physical Modification, which the abstract representation is not
-  *   concerned with, and a GroupModification whose sub-Modification are all
-  *   mapped.
+  * - a physical Modification other than a NBModification, which the
+  *   abstract representation is not concerned with, and a
+  *   GroupModification whose sub-Modification are all mapped.
   *
   * Any other change, i.e., of the coefficients of a row, of the type, the
   * bounds or the fixing of a ColVariable, of the sense or the Function of
-  * an Objective, of the weights, of the relaxing of a Constraint, or the
-  * Variable and Constraint that come and go, is not mapped and false is
+  * an Objective, of the weights, of the relaxing of a Constraint, the
+  * Variable and Constraint that come and go, or a NBModification, which
+  * says that everything has changed, is not mapped and false is
   * returned: the dual is then out of date, and it has to be made again. The
   * sides are read from this AbstractBlock when \p mod is mapped, hence
   * \p mod is to be mapped as soon as it is issued, as R3BSolver and

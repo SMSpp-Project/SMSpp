@@ -1283,7 +1283,7 @@ class ThinComputeInterface
   *
   *     auto f = MyThinComputeInterface.compute_async( ... );
   *     f.wait();
-  *     int res = f.get;
+  *     int res = f.get();
   *
   * This is not really a significant contribution (it is not even virtual),
   * and by no means the only way to make an asynchronous call to compute();
@@ -2981,11 +2981,12 @@ class State {
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically the .cpp file of the
-  *   :ThinComputeInterface the State of which is represented. If the name
-  *   of the class contains any parentheses, then one must enclose the name
-  *   of the class in parentheses and instead add the line
+  *   :ThinComputeInterface the State of which is represented. If the class is
+  *   an instantiation of a template, then one must instead add the line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyState< int > one could
@@ -3153,7 +3154,7 @@ class State {
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :State will be added to the factory. Actually, since
   * State::private_name() is pure virtual, this ensures that it is not
@@ -3312,7 +3313,7 @@ class State {
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :State class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of

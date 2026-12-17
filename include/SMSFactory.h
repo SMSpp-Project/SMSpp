@@ -150,13 +150,12 @@ namespace SMSpp_di_unipi_it
 
 namespace SMSpp_type_traits
 {
-/* The name of template classes may have commas, which prevent them to be
- * directly passed as arguments to the SMSpp_insert_in_factory_cpp_*_t
- * macros, as the comma is then interpreted by the tokenizer as separating
- * different arguments of the macro. To allow passing such names as
- * arguments to these macros, some extra template shenanigans are needed.
+/* The name of template classes may have commas, which the preprocessor
+ * takes as separating different arguments of a macro; this is why the
+ * SMSpp_insert_in_factory_cpp_* macros take the name as a variable number
+ * of arguments, which __VA_ARGS__ puts back together, commas included.
  *
- * The get_type struct is used within those macros to obtain the type U of a
+ * The struct t is used within those macros to obtain the type U of a
  * (template) class whose name may have been enclosed in parentheses. The
  * type T is not relevant, as it is used only to obtain a well-formed type
  * name which contains parentheses. To obtain the right type of any class
@@ -170,15 +169,10 @@ namespace SMSpp_type_traits
  *
  * can be inserted in the factory as:
  *
- *     SMSpp_insert_in_factory_cpp_0_t( ( SimpleConfiguration<
- *                                        std::pair< int , int > > ) );
+ *     SMSpp_insert_in_factory_cpp_0_t( SimpleConfiguration<
+ *                                      std::pair< int , int > > );
  *
- * There, ClassName would be
- *
- *     ( SimpleConfiguration< std::pair< int , int > > )
- *
- * Note that *not* using the "(" and ")" would result in the macro
- * invocation to fail. */
+ * as src/Configuration.cpp does [see IMPORTANT NOTE 2 below]. */
 
 template< typename T >
 struct t;
@@ -338,20 +332,10 @@ std::shared_mutex & SMSpp_factory_mutex( void );
  *   in the derived one)
  *
  * The \p ClassName parameter of the macros must be the type of a class
- * satisfying the above constraints, possibly enclosed in any number of
- * parentheses "( ... )"; that is, for ClassName == MyBlock, the following
- *
- *     SMSpp_insert_in_factory_cpp_0( MyBlock )
- *
- *     SMSpp_insert_in_factory_cpp_0( ( MyBlock ) )
- *
- *     SMSpp_insert_in_factory_cpp_0( ( ( MyBlock ) ) )
- *
- * are equivalent, save that
- *
- *     IN SOME CASES ONE PAIR OF PARENTHESES IS STRICTLY REQUIRED
- *
- * as detailed in the following.
+ * satisfying the above constraints. In the non-template macros it cannot be
+ * enclosed in parentheses, since it is pasted into the name of the function
+ * SMSpp_force_load_< ClassName >, of which a parenthesis cannot be a part;
+ * in the "_t" ones it can (see IMPORTANT NOTE 2).
  *
  *     IMPORTANT NOTE 1: THE STRING RETURNED BY [_]private_name(), WHICH IS
  *     THE ONE THAT IS USED TO INDEX THE FACTORY, IS STRIPPED OF ANY
@@ -374,33 +358,28 @@ std::shared_mutex & SMSpp_factory_mutex( void );
  *     my_Block() preprocessing its input, the string in the factory is
  *     the first one.
  *
- *     IMPORTANT NOTE 2: IF THE CLASS NAME CONTAINS ANY COMMAS, THE CLASS
- *     CLASS PASSED TO THE MACRO *MUST* BE ENCLOSED IN PARENTHESES. That
- *     is, class names whose "natural" form contain a comma (typically,
- *     some but not all of the template ones) will necessarily have to be
- *     enclosed in parentheses. For instance, the template class
+ *     IMPORTANT NOTE 2: the "_t" macros take the class name as a variable
+ *     number of arguments, hence a name containing commas (typically, some
+ *     but not all of the template ones) is passed as it is, the commas
+ *     being put back by __VA_ARGS__; for instance, the template class
  *
  *     MyBlock< std::pair< int , int > >
  *
- * must be registered in the factory by
+ * is registered in the factory by
  *
- *   SMSpp_insert_in_factory_cpp_1_t( ( MyBlock< std::pair< int , int > > ) );
+ *   SMSpp_insert_in_factory_cpp_1_t( MyBlock< std::pair< int , int > > );
  *
- * i.e., with at least one (possibly more, but there is no use in that) pair
- * of extra parentheses around the name of the class. For classes that do not
- * have commas in their names, the use of parentheses is optional. For
- * instance, the classes MyBlock and MyTBlock< int > could be registered in the
- * factory by
+ * as src/Configuration.cpp does for SimpleConfiguration< std::pair< int ,
+ * int > >. One or more pairs of extra parentheses around the name are also
+ * accepted, and stripped from the name in the factory, hence
  *
- *    SMSpp_insert_in_factory_cpp_1_t( MyBlock );
+ *    SMSpp_insert_in_factory_cpp_1_t( ( MyBlock< std::pair< int , int > > ) );
  *
- *    SMSpp_insert_in_factory_cpp_1_t( MyTBlock< int > );
+ *    SMSpp_insert_in_factory_cpp_1_t( ( MyTBlock< int > ) );
  *
- * or, equivalently,
- *
- *     SMSpp_insert_in_factory_cpp_1_t( ( MyBlock ) );
- *
- *     SMSpp_insert_in_factory_cpp_1_t( ( MyTBlock< int > ) );
+ * are equivalent to the forms without them. The non-template macros, which
+ * also define the force-load function of the class [see
+ * SMSpp_define_force_load], take a name without commas.
  *
  * Note the use of the "stringification" operator "#" when converting the
  * macro parameter ClassName to its string representation.

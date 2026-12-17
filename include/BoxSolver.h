@@ -131,6 +131,9 @@ public:
 
  enum int_par_type_BoxS {
   intPDSol = intLastParCDAS ,   ///< what is computed besides the bound
+  /**< Bit-wise: bit 0 writes the primal solution, bit 1 the dual values of
+   * the OneVarConstraint, bit 2 zero dual values for all the other
+   * Constraint, during compute(); default 0 [see set_sol()]. */
 
   intLastParBoxS    ///< first allowed parameter value for derived classes
                     /**< convenience value for easily allow derived classes

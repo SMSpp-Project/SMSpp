@@ -178,10 +178,10 @@ namespace SMSpp_di_unipi_it
  *   has) if any of the modified rows is in the global pool, NothingChanged
  *   otherwise, and PFtype() == ModifyCnst. As for with shift(), it may be
  *   == NANshift, but also to +-INFshift if the elements of b have changed
- *   "monotonically". When the PolyhedralFunction depends on parameter Variable, 
- *   both the parameter-independent and the effective constant terms can
- *   be modified, depending on the value of the optional parameter
- *   update, see ConstantUpdate. In either case, the values of the
+ *   "monotonically". When the PolyhedralFunction depends on parameter
+ *   Variable, both the parameter-independent and the effective constant
+ *   terms can be modified, depending on the value of the optional
+ *   parameter update, see ConstantUpdate. In either case, the values of the
  *   parameter Variable are assumed to remain unchanged, and the same
  *   kind of Modification is issued.
 
@@ -1290,13 +1290,6 @@ class PolyhedralFunction : public C05Function {
   * parameter-independent constant terms are left unchanged.
   *
   * If D is empty, the method does nothing.
-  *
-  * Any actual change in the effective constant terms results in the
-  * same kind of Modification as that issued by
-  * modify_effective_constants(), to whose documentation we refer for
-  * further details. However, since the change is entirely due to a
-  * change in the values of the parameter Variable, the corresponding
-  * parameter-independent constant terms are left unchanged.
   *
   * @param issueMod which decides if and how the corresponding
   *        Modification is issued, as described in Observer::make_par().

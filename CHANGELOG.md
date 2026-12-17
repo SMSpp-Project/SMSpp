@@ -196,6 +196,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Doxygen of the accuracy parameters gives their tests in LaTeX: those
+  of `Function` (`dblRelAcc`, `dblAbsAcc`, `dblUpCutOff`, `dblLwCutOff`),
+  the tolerance `dblAAccMlt` of `C05Function` on the multipliers, the test
+  of `dblCostTol` of `LagBFunction` on a change of a Lagrangian cost, and
+  the constant \( w \beta - g^\top \bar{x} \) of bit 0 of `intLinComp` of
+  `BendersBFunction`, the optimality cut of Benders' decomposition; the
+  \( \epsilon \)-subgradient of `dblRAccLin` cites Hiriart-Urruty and
+  Lemaréchal (1993), chapter XI.
+- The Doxygen of the representation of `PolyhedralFunctionBlock` gives
+  the row scaling \( 1 / \sqrt{ M_i } \), \( M_i = \max\{ 1 ,
+  \| A_i \|_\infty , | b_i | \} \), with the reason for the square root,
+  and the band \( [ 10^{-2} , 10^2 ] \) that triggers a new global scale.
+- The Doxygen of `MasterProblemBlock` gives `set_C()`, `set_v2_form()` and
+  `set_xref_tol()` in LaTeX, with the identity that makes the master the
+  same for any tolerance of the latter, and cites Lemaréchal, Nemirovskii
+  and Nesterov (1995) for `kLevel` and Fischetti and Lodi (2003) for the
+  local branching constraint.
+- The enum entries of `intInnrSlvr`, `intNoSol`, `intChkState`,
+  `intPushCostToOwner` and `intPoolExtMem` of `LagBFunction`, of
+  `intLinComp` and `intSolverIndex` of `BendersBFunction`, of `intPDSol`
+  of `BoxSolver` and of `strLogFileName` of `Solver` say what the
+  parameter does and its default; that of `intPoolExtMem` states the
+  Jensen gap \( \sum_k \theta_k c( x^k ) \geq c( \bar{x} ) \) that it
+  is about.
+
 - `smspp_copy_runtime()` makes a program depend on the new target
   `smspp_plugins`, which builds every plugin that `smspp_plugin()` makes,
   so that building a program alone (`cmake --build --target`) builds the
@@ -320,6 +345,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- the documentation of the `_t` macros of `SMSFactory.h` no longer says
+  that a class name containing commas must be enclosed in parentheses: the
+  macros take the name as a variable number of arguments, as the
+  registration of `SimpleConfiguration< std::pair< int , int > >` in
+  `Configuration.cpp` shows, and extra parentheses are only accepted;
+  the non-template macros do not accept them, since they paste the name
+  into that of `SMSpp_force_load_<ClassName>`, and the documentation of
+  `new_Block()`, `new_Solver()`, `new_Configuration()`, `new_Solution()`,
+  `new_Change()` and `new_State()`, which told to register a name with
+  parentheses by `_cpp_0` or `_cpp_1`, now points to the `_t` macros
+
+- The Doxygen of `Function::dblAbsAcc` gave the test with `dblRelAcc`,
+  that of `C05Function::dblAAccLin` called it an error on a reported
+  solution, and that of the double parameters of `LagBFunction` said
+  there were none while `dblCostTol` is one; that of
+  `LagBFunction::set_par( double )` said that `dblAbsAcc`, `dblUpCutOff`
+  and `dblLwCutOff` reach the `Solver` of the inner `Block` as they are,
+  while they are divided by the weight of its `Objective`.
+
+- The Doxygen of `RelaxationSolver::branch()` said that the returned
+  vector is never empty, while an empty one is allowed (and used by
+  `BranchAndXSolver` as a leaf) after a `compute()` that has solved the
+  node; it also states the covering that the children have to satisfy.
 
 - `AbstractBlock::print()` with a verbosity level dereferenced the null
   Objective of an `AbstractBlock` that has none
