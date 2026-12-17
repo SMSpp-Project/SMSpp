@@ -436,6 +436,9 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::State;
  using SMSpp_di_unipi_it::ThinComputeInterface;
 
+ // ThinParameterInterface.h
+ using SMSpp_di_unipi_it::ThinParameterInterface;
+
  // ThinVarDepInterface.h
  using SMSpp_di_unipi_it::ThinVarDepInterface;
 
