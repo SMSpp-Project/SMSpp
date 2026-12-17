@@ -346,6 +346,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the Doxygen of `Block` says that the mirror of `AbstractBlock` is a
+  general R3 Block of any `Block`
+
 - the documentation of the `_t` macros of `SMSFactory.h` no longer says
   that a class name containing commas must be enclosed in parentheses: the
   macros take the name as a variable number of arguments, as the

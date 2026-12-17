@@ -82,7 +82,9 @@
  * provides support from the fact that an original Block can map back solution
  * information produced by one of its R3 Blocks. This operation is, again,
  * specific for each Block and R3 Block of its, and the base class provides
- * no general mechanism for it (besides the interface).
+ * no general mechanism for it besides the interface, save for the copy of
+ * the abstract representation that an AbstractBlock makes of any Block
+ * [see AbstractBlock::mirror()].
  *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
@@ -521,25 +523,26 @@ typedef Vec_Block::iterator Vec_Block_it;
  *   and those of the original problem is also usually available, and these
  *   solutions are most often feasible for the original problem.
  *
- * These are called "R3 Blocks" of the original Block. The set of R3 Blocks
- * of a given derived class from Block is defined by the derived class itself;
- * the base class provides no general R3 Block. However, due to the basic
- * design decision about "names" of Variable (and Constraint), it is not
- * in general possible to "copy Variable". Therefore, the Block class
- * provides support from the fact that an original Block can map back solution
- * information produced by one of its R3 Block, and, vice-versa, map the
- * solution information currently stored in the Block to one of its R3 Block.
- * These operations are, again, specific for each derived class from Block
- * and its R3 Blocks of its; the base class provides no general mechanism for
- * this (besides the interface). Also, since the mapping between the original
- * Block and one of its R3 Block can be arbitrarily complex, any Modification
+ * These are called "R3 Blocks" of the original Block. The set of R3 Blocks of
+ * a given derived class from Block is defined by the derived class itself; the
+ * base class provides no general R3 Block. However, due to the basic design
+ * decision about "names" of Variable (and Constraint), it is not in general
+ * possible to "copy Variable". Therefore, the Block class provides support
+ * from the fact that an original Block can map back solution information
+ * produced by one of its R3 Block, and, vice-versa, map the solution
+ * information currently stored in the Block to one of its R3 Block. These
+ * operations are, again, specific for each derived class from Block and its R3
+ * Blocks of its; the base class provides no general mechanism for this besides
+ * the interface, save for the mirror of the abstract representation [see
+ * AbstractBlock::mirror()]. Also, since the mapping between the original Block
+ * and one of its R3 Block can be arbitrarily complex, any Modification
  * occurring to the original Block may require a rather complex set of
- * different Modification to achieve the same "logical" effect on the R3
- * Block, and vice-versa. Therefore, the Block class defines a general
- * interface for a Block to "apply the equivalent to a given Modification of
- * its to a R3 Block", or "map a Modification occurring in a R3 Block to a
- * set of Modification for the original Block". The overall R3 mechanism
- * should be able to support a very large class of reformulation techniques.
+ * different Modification to achieve the same "logical" effect on the R3 Block,
+ * and vice-versa. Therefore, the Block class defines a general interface for a
+ * Block to "apply the equivalent to a given Modification of its to a R3
+ * Block", or "map a Modification occurring in a R3 Block to a set of
+ * Modification for the original Block". The overall R3 mechanism should be
+ * able to support a very large class of reformulation techniques.
  *
  * Finally, the base Block class also supports a number of minor but still
  * relevant needs:
@@ -5122,8 +5125,9 @@ class Block : public Observer {
   * vice-versa. This is something that specific derived classes, having
   * implemented the R3 transformation, can efficiently do, and therefore it
   * is demanded to them [see map_back_solution() and map_forward_solution()];
-  * the base class provides no general mechanism for this, besides the
-  * interface.
+  * the base class provides no general mechanism for this besides the
+  * interface, save for the AbstractBlock that has mirrored this Block [see
+  * AbstractBlock::mirror()].
   *
   * Each derived class can produce, in principle, any number of different R3
   * Blocks; the parameter \p r3bc is a pointer to an arbitrarily complex
