@@ -257,14 +257,12 @@ SMSppSOplgcmd = $$(CC) $$(call SMSppSOSW,lib$(2).$(SMSppSOEXT)) \
 	$(call SMSppSOplgname,$(1),$(2)) $$@ &&
 
 # those of all the plugins of the module in directory $(1), none if it has
-# none; their objects; the tool, an order-only prerequisite of the library,
-# which a newer tool does not make again (else each directory built after
-# it would link again the libraries, in its own order of the modules); the
-# rule saying that the library makes them; their files
+# none; their objects; the tool, if any; the rule saying that the library
+# makes them; their files
 SMSppSOplgcmds = $(if $(SMSppSOplg_$(1)),$(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgcmd,$(1),$(p),$(2),$(3))) true)
 SMSppSOplgobjs = $(foreach p,$(SMSppSOplg_$(1)),$(SMSppSOplg_$(p)_OBJ))
-SMSppSOplgtool = $(if $(SMSppSOplg_$(1)),| $(SMSppSOtool))
+SMSppSOplgtool = $(if $(SMSppSOplg_$(1)),$(SMSppSOtool))
 SMSppSOplgrule = $(if $(SMSppSOplg_$(1)),$(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgname,$(1),$(p))): $(call SMSppSOname,$(1)) ;)
 SMSppSOplgfiles = $(foreach p,$(SMSppSOplg_$(1)), \
@@ -289,12 +287,17 @@ SMSppSOstrip = $(if $(strip $(2)),$(call SMSppSOstrip, \
 # $(2) but those of its plugins, linked against $(3) and $(4) but itself
 # (the libraries of $(4) only if it uses them, with the -rpath of their
 # directories), which then makes its plugins out of their objects, with
-# their tables; and the rule of its own table, but for the core
+# their tables; and the rule of its own table, but for the core. The
+# shared libraries of $(3) and the tool are order-only prerequisites, made
+# before it but not making it again when they are newer: else each
+# directory built after them would link the libraries again, in its own
+# order of the modules, in which a library may follow one it depends on
 define SMSppSOrule
 ifndef SMSppSOdone_$(1)
 SMSppSOdone_$(1) = 1
-$(call SMSppSOname,$(1)): $(2) $(filter %.$(SMSppSOEXT) %.a,$(3)) \
-	$(call SMSppSOplgobjs,$(1)) $(call SMSppSOplgtool,$(1))
+$(call SMSppSOname,$(1)): $(2) $(filter %.a,$(3)) \
+	$(call SMSppSOplgobjs,$(1)) | $(filter %.$(SMSppSOEXT),$(3)) \
+	$(call SMSppSOplgtool,$(1))
 	$$(CC) $$(call SMSppSOSW,$$(@F)) -o $$@ \
 	$(call SMSppSOnotin,$(2),$(call SMSppSOplgobjs,$(1))) \
 	$$(call SMSppSOneed,$(3)) \

@@ -693,12 +693,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on Windows the tool that writes the tables of the plugins runs with the
   directories of the DLLs it loads at the head of the `PATH`, there being
   no run-time path
-- the tool that writes the tables of the plugins is an order-only
-  prerequisite of the library of a module with plugins, so that the
-  library is not linked again when the tool is newer: each directory built
-  after it linked again `libMILPSolver` and the libraries above it, in its
-  own order of the modules, and on macOS `libLagrangianDualSolver.dylib`
-  lost `libMILPSolver.dylib`
+- the shared libraries that a library made by the makefiles is linked
+  against, and the tool that writes the tables of the plugins, are
+  order-only prerequisites of it, so that it is not linked again when one
+  of them is newer: each directory built after them linked the libraries
+  again, in its own order of the modules, and on macOS and Windows
+  `libLagrangianDualSolver` lost `libMILPSolver`
 
 ## [0.10.0] - 2026-11-16
 
