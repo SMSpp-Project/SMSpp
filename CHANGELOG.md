@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SMSppSOload` of `lib/makefile-shared`, the counterpart of
+  `smspp_link_modules()` for the makefiles: after `SMSppSOlib`, a program
+  links only the library of the core and those of the modules whose classes
+  it names, the other libraries of the modules, which the makefiles make
+  with their tables `D.smspp` next to `libSMS++` as CMake does, being
+  loaded by the factory when it is asked for one of their classes
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -672,6 +679,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Block; `lib/makefile-c` passes the include directory of FastFlow by
   `-isystem`, and `lib/makefile-mod` gives the module interfaces also the
   include directories passed so
+- the shared library of a module and a plugin made by the makefiles record
+  only the external libraries whose symbols they use, rather than all those
+  of the program that defines them (with which every library of
+  `tools/block_solver` needed Torch, StOpt and MPI), and have the -rpath of
+  the directories -L of those libraries, so that `libSDDPBlock` loads the
+  `libStOpt` it has been linked to rather than the one that the loader finds
+  first (e.g., in `/usr/local/lib`)
+- a library made by the makefiles is linked also against the libraries
+  of its `$(<prefix>LIB)` already defined (e.g., that of the core, which
+  reaches a module built alone through its libraries), which macOS and
+  Windows want: `libUCBlock.dylib` had undefined symbols of the core; and
+  on Windows the tool that writes the tables of the plugins runs with the
+  directories of the DLLs it loads at the head of the `PATH`, there being
+  no run-time path
 
 ## [0.10.0] - 2026-11-16
 
