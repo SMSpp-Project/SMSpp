@@ -386,6 +386,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BendersBFunction` computes the coefficients and the constant of a
+  linearization when it stores it in the global pool and keeps them with
+  it, so that a linearization read by name is the one that was stored;
+  before, when the `Solution` of the inner `Block` held no dual values
+  (e.g., a `ColVariableSolution`), every linearization of the pool was read
+  as the one of the last solve. They are computed again out of the
+  `Solution` only after a change of `A`, of `b` or of the sides
+
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
   twice, so that an unbounded side of a box now gives an infinite constant

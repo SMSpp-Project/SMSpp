@@ -50,6 +50,7 @@
 #include "OneVarConstraint.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <iostream>
@@ -842,22 +843,25 @@ static void test_dual_solution_fetched_once( void )
 	  " , " + std::to_string( g[ 1 ] ) + " ) , " +
 	  std::to_string( alpha ) );
 
-  // another Solution of the global pool written in the inner Block: the
-  // linearization of compute() is still the same, and storing it again
-  // asks the Solver for its dual solution again
+  // a linearization of the global pool read by name: it is the one kept
+  // in the pool, the inner Block is not touched, the linearization of
+  // compute() is still the same and storing it again asks nothing
   f.bbf->store_linearization( name + 1 );
   double gp[ 2 ];
   f.bbf->get_linearization_coefficients( gp , Range( 0 , 2 ) , name );
+  expect( ( gp[ 0 ] == g[ 0 ] ) && ( gp[ 1 ] == g[ 1 ] ) &&
+	  ( f.bbf->get_linearization_constant( name ) == alpha ) ,
+	  where + "the linearization read by name is not the one stored" );
   double g2[ 2 ];
   f.bbf->get_linearization_coefficients( g2 );
   expect( ( g2[ 0 ] == g[ 0 ] ) && ( g2[ 1 ] == g[ 1 ] ) &&
 	  ( f.bbf->get_linearization_constant() == alpha ) ,
-	  where + "the linearization changed after a Solution of the "
-	  "global pool was written in the inner Block" );
+	  where + "the linearization changed after one of the global pool "
+	  "was read" );
   const int stored = cs->f_calls;
   f.bbf->store_linearization( name + 2 );
-  expect( cs->f_calls - stored == 1 , where + "the dual solution not asked "
-	  "again after a Solution of the global pool was written" );
+  expect( cs->f_calls == stored , where + "the dual solution asked again "
+	  "after a linearization of the global pool was read" );
 
   // a changed constant of the mapping: the dual solution is asked again
   f.bbf->modify_constant( 1 , 0.7 );
@@ -872,6 +876,83 @@ static void test_dual_solution_fetched_once( void )
   }
 
  std::cout << "dual solution fetched once: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The inner Block keeps no dual values in its Solution (an AbstractBlock
+ * without a Solution Configuration gives a ColVariableSolution): a
+ * linearization of the global pool read by name after compute() has been
+ * called at another point is still the one that was stored, coefficients
+ * and constant, densely, sparsely and on a Subset, and so is a convex
+ * combination of two of them; a change of A drops what was kept. */
+
+static void test_pool_row_after_evaluation( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } , 2 , eBoxQuad );
+ f.attach_BoxSolver();
+ f.bbf->set_par( BBF::intGPMaxSz , 4 );
+
+ const std::vector< std::vector< double > > xs = { { 1 , 1 } , { 2 , -1 } };
+ std::vector< std::array< double , 2 > > gs;
+ std::vector< double > alphas;
+ for( Index name = 0 ; name < xs.size() ; ++name ) {
+  f.set_x( xs[ name ] );
+  assert( f.bbf->compute() == Solver::kOK );
+  assert( f.bbf->has_linearization( true ) );
+  std::array< double , 2 > g;
+  f.bbf->get_linearization_coefficients( g.data() );
+  gs.push_back( g );
+  alphas.push_back( f.bbf->get_linearization_constant() );
+  f.bbf->store_linearization( name );
+  }
+ expect( ( gs[ 0 ][ 0 ] != gs[ 1 ][ 0 ] ) || ( gs[ 0 ][ 1 ] != gs[ 1 ][ 1 ] ) ,
+	 "pool after evaluation: the two linearizations are the same" );
+
+ for( Index name = 0 ; name < xs.size() ; ++name ) {
+  const std::string where = "pool after evaluation, name " +
+                            std::to_string( name ) + ": ";
+  double g[ 2 ];
+  f.bbf->get_linearization_coefficients( g , Range( 0 , 2 ) , name );
+  expect( equal( g[ 0 ] , gs[ name ][ 0 ] ) &&
+	  equal( g[ 1 ] , gs[ name ][ 1 ] ) ,
+	  where + "wrong coefficients ( " + std::to_string( g[ 0 ] ) + " , " +
+	  std::to_string( g[ 1 ] ) + " )" );
+  expect( equal( f.bbf->get_linearization_constant( name ) ,
+		 alphas[ name ] ) , where + "wrong constant" );
+  BBF::SparseVector sg;
+  f.bbf->get_linearization_coefficients( sg , Range( 0 , 2 ) , name );
+  expect( equal( sg.coeff( 0 ) , gs[ name ][ 0 ] ) &&
+	  equal( sg.coeff( 1 ) , gs[ name ][ 1 ] ) ,
+	  where + "wrong sparse coefficients" );
+  double h;
+  f.bbf->get_linearization_coefficients( & h , Subset( { 1 } ) , true ,
+					 name );
+  expect( equal( h , gs[ name ][ 1 ] ) , where + "wrong coefficient on a "
+	  "Subset" );
+  }
+
+ // a convex combination of the two, stored in place of the first
+ f.bbf->store_combination_of_linearizations( { { 0 , 0.25 } , { 1 , 0.75 } } ,
+					     2 );
+ double gc[ 2 ];
+ f.bbf->get_linearization_coefficients( gc , Range( 0 , 2 ) , 2 );
+ expect( equal( gc[ 0 ] , 0.25 * gs[ 0 ][ 0 ] + 0.75 * gs[ 1 ][ 0 ] ) &&
+	 equal( gc[ 1 ] , 0.25 * gs[ 0 ][ 1 ] + 0.75 * gs[ 1 ][ 1 ] ) &&
+	 equal( f.bbf->get_linearization_constant( 2 ) ,
+		0.25 * alphas[ 0 ] + 0.75 * alphas[ 1 ] ) ,
+	 "pool after evaluation: wrong combination" );
+
+ // a changed row of A: the coefficients are those of the new A, computed
+ // out of the Solution, i.e., not those kept any longer
+ f.bbf->modify_row( 0 , { 3 , 2 } , 1 );
+ double gm[ 2 ];
+ f.bbf->get_linearization_coefficients( gm , Range( 0 , 2 ) , 0 );
+ expect( ! ( equal( gm[ 0 ] , gs[ 0 ][ 0 ] ) &&
+	     equal( gm[ 1 ] , gs[ 0 ][ 1 ] ) ) ,
+	 "pool after evaluation: the coefficients kept after a change of A" );
+
+ std::cout << "pool after evaluation: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1146,6 +1227,7 @@ int main( int argc , char ** argv )
  test_sides_and_value( eBoxLinear );
  test_sides_and_value( eBoxQuad );
  test_dual_solution_fetched_once();
+ test_pool_row_after_evaluation();
  test_BendersBlock_round_trip();
  test_sparse_round_trip();
  test_cone_refused();

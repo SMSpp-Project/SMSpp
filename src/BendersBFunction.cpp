@@ -416,6 +416,7 @@ void BendersBFunction::set_variables( VarVector && x )
  #endif
 
  v_x = std::move( x );
+ global_pool.drop_coefficients();  // the columns change
 
  f_constraints_are_updated = false;
 
@@ -699,12 +700,14 @@ void BendersBFunction::add_variables( VarVector && nx , MultiVector && nA ,
 
  if( ! n ) {    // very easy case: adding to nothing
   v_x = std::move( nx );
+  global_pool.drop_coefficients();  // the columns change
   assert( v_A.empty() );
   if( ! nA.empty() )
    v_A = std::move( nA );
  }
  else {         // not much more difficult: append at the end
   v_x.insert( v_x.end() , nx.begin() , nx.end() );
+  global_pool.drop_coefficients();  // the columns change
   if( ! nA.empty() )
    for( Index i = 0 ; i < v_A.size() ; ++i )
     v_A[ i ].insert( v_A[ i ].end() , nA[ i ].begin() , nA[ i ].end() );
@@ -755,6 +758,7 @@ void BendersBFunction::add_variable( ColVariable * const var ,
    }
 
  v_x.push_back( var );
+ global_pool.drop_coefficients();  // the columns change
 
  f_constraints_are_updated = false;
 
@@ -785,6 +789,7 @@ void BendersBFunction::remove_variable( Index i , ModParam issueMod )
 
  auto var = v_x[ i ];
  v_x.erase( v_x.begin() + i );    // erase it in v_x
+ global_pool.drop_coefficients();  // the columns change
  for( auto & ai : v_A )           // erase the column in A
   ai.erase( ai.begin() + i );
 
@@ -822,6 +827,7 @@ void BendersBFunction::remove_variables( Range range , ModParam issueMod )
   // the Variable are kept for the Modification, if any
   Vec_p_Var vars( v_x.begin() , v_x.end() );
   v_x.clear();            // clear v_x
+  global_pool.drop_coefficients();  // the columns change
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
 
@@ -851,6 +857,7 @@ void BendersBFunction::remove_variables( Range range , ModParam issueMod )
   Vec_p_Var vars( range.second - range.first );
   std::copy( strtit , stopit , vars.begin() );
   v_x.erase( strtit , stopit );
+  global_pool.drop_coefficients();  // the columns change
 
   // now issue the Modification
   // a Benders function is strongly quasi-additive
@@ -859,8 +866,10 @@ void BendersBFunction::remove_variables( Range range , ModParam issueMod )
                                     Observer::par2concern( issueMod ) ) ,
                                 Observer::par2chnl( issueMod ) );
  }
- else  // noone is there: just do it
+ else {  // noone is there: just do it
   v_x.erase( strtit , stopit );
+  global_pool.drop_coefficients();  // the columns change
+ }
 
 }  // end( BendersBFunction::remove_variables( range ) )
 
@@ -900,6 +909,7 @@ void BendersBFunction::remove_variables( Subset && nms , bool ordered ,
   // the Variable are kept for the Modification, if any
   Vec_p_Var vars( v_x.begin() , v_x.end() );
   v_x.clear();            // clear v_x
+  global_pool.drop_coefficients();  // the columns change
   for( auto & ai : v_A )  // erase all v_A
    ai.clear();
 
@@ -987,6 +997,7 @@ void BendersBFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
  // recomputed.
 
  global_pool.reset_linearization_constants();
+ global_pool.drop_coefficients();  // A has changed
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) )
@@ -1044,6 +1055,7 @@ void BendersBFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
  // recomputed.
 
  global_pool.reset_linearization_constants();
+ global_pool.drop_coefficients();  // A has changed
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) )
@@ -1088,6 +1100,7 @@ void BendersBFunction::modify_row( c_Index i , RealVector && Ai ,
  // recomputed.
 
  global_pool.reset_linearization_constants();
+ global_pool.drop_coefficients();  // A has changed
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) )
@@ -1334,6 +1347,7 @@ void BendersBFunction::add_rows( MultiVector && nA , c_RealVector & nb ,
  }
  else {
   global_pool.reset_linearization_constants();
+  global_pool.drop_coefficients();  // A has changed
  }
 
  if( ( ! f_Observer ) ||
@@ -1385,6 +1399,7 @@ void BendersBFunction::add_row( RealVector && Ai , FunctionValue bi ,
  }
  else {
   global_pool.reset_linearization_constants();
+  global_pool.drop_coefficients();  // A has changed
  }
 
  if( ( ! f_Observer ) ||
@@ -1428,6 +1443,7 @@ void BendersBFunction::delete_rows( Range range , ModParam issueMod ) {
  }
  else {
   global_pool.reset_linearization_constants();
+  global_pool.drop_coefficients();  // A has changed
  }
 
  v_A.erase( v_A.begin() + range.first , range.second < v_A.size() ?
@@ -1531,6 +1547,7 @@ void BendersBFunction::delete_rows( Subset && rows , bool ordered ,
 
  if( mod_type == C05FunctionMod::AllLinearizationChanged )
   global_pool.reset_linearization_constants();
+  global_pool.drop_coefficients();  // A has changed
 
  f_constraints_are_updated = false;
 
@@ -1570,6 +1587,7 @@ void BendersBFunction::delete_row( c_Index i , ModParam issueMod ) {
  }
  else {
   global_pool.reset_linearization_constants();
+  global_pool.drop_coefficients();  // A has changed
  }
 
  v_A.erase( v_A.begin() + i );                     // kill i in v_A[]
@@ -2387,6 +2405,23 @@ void BendersBFunction::store_linearization( Index name , ModParam issueMod ) {
                     f_p1_alpha : Inf< FunctionValue >() , solution , name ,
                     f_diagonal_linearization_required );
 
+ // the linearization is kept as it is now, the constant being the one of
+ // get_linearization_constant(), since the Solution need not hold the dual
+ // values [see intGPMaxSz]
+ if( global_pool.get_linearization_constant( name ) == Inf< FunctionValue >() )
+  global_pool.set_linearization_constant(
+   ( f_diagonal_linearization_required &&
+     is_linearization_constant_computed_from_bound() ) ?
+   compute_linearization_constant_from_bound() :
+   inner_weight() * compute_linearization_constant() , name );
+ if( const auto w = inner_weight() ; ( ! v_x.empty() ) && ( w != 0 ) ) {
+  std::vector< FunctionValue > g( v_x.size() );
+  coefficients_from_duals( g.data() , Range( 0 , v_x.size() ) );
+  for( auto & gi : g )
+   gi /= w;
+  global_pool.set_coefficients( name , std::move( g ) );
+  }
+
  // the sub-Block holds what has just been stored under this name
  f_last_solution = name;
 
@@ -2585,10 +2620,18 @@ void BendersBFunction::get_linearization_coefficients
   return;
   }
 
+ if( const auto kg = kept_coefficients( name ) ) {
+  const auto w = inner_weight();
+  for( Index i = range.first ; i < range.second ; ++i )
+   g[ i - range.first ] = w * ( *kg )[ i ];
+  return;
+  }
+
  write_dual_solution( name );
  coefficients_from_duals( g , range );
 
 }  // end( BendersBFunction::get_linearization_coefficients( * , range ) )
+
 
 /*--------------------------------------------------------------------------*/
 
@@ -2657,8 +2700,10 @@ void BendersBFunction::get_linearization_coefficients
  if( range.second <= range.first )
   return;
 
- const bool cached = ( name == Inf< Index >() ) && diagonal_coefficients();
- if( ! cached )
+ const auto kg = kept_coefficients( name );
+ const bool cached = ( ! kg ) && ( name == Inf< Index >() ) &&
+                     diagonal_coefficients();
+ if( ( ! cached ) && ( ! kg ) )
   write_dual_solution( name );
 
  const auto obj_sign =
@@ -2678,6 +2723,13 @@ void BendersBFunction::get_linearization_coefficients
   for( Index i = range.first ; i < range.second ; ++i )
    g.coeffRef( i ) = 0;
  }
+
+ if( kg ) {
+  const auto w = inner_weight();
+  for( Index i = range.first ; i < range.second ; ++i )
+   g.coeffRef( i ) = w * ( *kg )[ i ];
+  return;
+  }
 
  if( cached ) {
   for( Index i = range.first ; i < range.second ; ++i )
@@ -2720,6 +2772,13 @@ void BendersBFunction::get_linearization_coefficients
                                  "coefficients: invalid index: " +
                                  std::to_string( i ) + "." ) );
  }
+
+ if( const auto kg = kept_coefficients( name ) ) {
+  const auto w = inner_weight();
+  for( auto i : subset )
+   *(g++) = w * ( *kg )[ i ];
+  return;
+  }
 
  if( ( name == Inf< Index >() ) && diagonal_coefficients() ) {
   for( auto i : subset )
@@ -2764,8 +2823,10 @@ void BendersBFunction::get_linearization_coefficients
 void BendersBFunction::get_linearization_coefficients
 ( SparseVector & g , c_Subset & subset , const bool ordered , Index name ) {
 
- const bool cached = ( name == Inf< Index >() ) && diagonal_coefficients();
- if( ! cached )
+ const auto kg = kept_coefficients( name );
+ const bool cached = ( ! kg ) && ( name == Inf< Index >() ) &&
+                     diagonal_coefficients();
+ if( ( ! cached ) && ( ! kg ) )
   write_dual_solution( name );
 
  const auto obj_sign =
@@ -2795,6 +2856,13 @@ void BendersBFunction::get_linearization_coefficients
    g.coeffRef( i ) = 0;
   }
  }
+
+ if( kg ) {
+  const auto w = inner_weight();
+  for( auto i : subset )
+   g.coeffRef( i ) = w * ( *kg )[ i ];
+  return;
+  }
 
  if( cached ) {
   for( auto i : subset )
@@ -3280,6 +3348,7 @@ void BendersBFunction::set_zero_threshold( idx_type par , double value )
 
  f_constraints_are_updated = false;
  global_pool.reset_linearization_constants();
+ global_pool.drop_coefficients();  // A has changed
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( eModBlck , Function::eModFValues ) ) )
@@ -3623,6 +3692,7 @@ void BendersBFunction::GlobalPool::resize( Index size ) {
  solutions.resize( size , nullptr );
  linearization_constants.resize( size , NaN );
  is_diagonal.resize( size );
+ v_coeffs.resize( size );
 }  // end( BendersBFunction::GlobalPool::resize )
 
 /*--------------------------------------------------------------------------*/
@@ -3638,6 +3708,7 @@ void BendersBFunction::GlobalPool::store(
  solutions[ name ] = solution;
  linearization_constants[ name ] = linearization_constant;
  is_diagonal[ name ] = diagonal_linearization;
+ v_coeffs[ name ].clear();
 }  // end( BendersBFunction::GlobalPool::store )
 
 /*--------------------------------------------------------------------------*/
@@ -3696,6 +3767,12 @@ void BendersBFunction::GlobalPool::store_combination_of_linearizations(
  auto solution = first_solution->scale( coeff );
  auto constant = coeff * linearization_constants[ linearization_name ];
 
+ // the coefficients kept are combined as well, if all have them
+ std::vector< FunctionValue > g = v_coeffs[ linearization_name ];
+ for( auto & gi : g )
+  gi *= coeff;
+ bool keep_g = ! g.empty();
+
  FunctionValue coeff_sum_diagonal = 0;
  bool diagonal_linearization = is_diagonal[ linearization_name ];
  if( diagonal_linearization )
@@ -3728,6 +3805,13 @@ void BendersBFunction::GlobalPool::store_combination_of_linearizations(
   solution->sum( next_solution , coeff );
   constant += coeff * linearization_constants[ linearization_name ];
 
+  const auto & gn = v_coeffs[ linearization_name ];
+  if( keep_g && ( gn.size() == g.size() ) )
+   for( Index i = 0 ; i < g.size() ; ++i )
+    g[ i ] += coeff * gn[ i ];
+  else
+   keep_g = false;
+
   if( is_diagonal[ linearization_name ] ) {
    coeff_sum_diagonal += coeff;
    diagonal_linearization = true;
@@ -3746,6 +3830,8 @@ void BendersBFunction::GlobalPool::store_combination_of_linearizations(
  }
 
  this->store( constant , solution , name , diagonal_linearization );
+ if( keep_g )
+  v_coeffs[ name ] = std::move( g );
 
 }  // end( BendersBFunction::GlobalPool::store_combination_of_linearizations )
 
@@ -3758,6 +3844,7 @@ void BendersBFunction::GlobalPool::delete_linearization( const Index name ) {
                                 std::to_string( name ) ) );
 
  linearization_constants[ name ] = NaN;
+ v_coeffs[ name ].clear();
  delete solutions[ name ];
  solutions[ name ] = nullptr;
 }  // end( BendersBFunction::GlobalPool::delete_linearization )
@@ -3807,6 +3894,7 @@ void BendersBFunction::GlobalPool::deserialize
  solutions.assign( global_pool_size , nullptr );
  linearization_constants.assign( global_pool_size , NaN );
  is_diagonal.assign( global_pool_size , true );
+ v_coeffs.assign( global_pool_size , {} );
 
  if( global_pool_size ) {
 
@@ -3928,6 +4016,12 @@ void BendersBFunction::GlobalPool::clone( const GlobalPool & global_pool ) {
  std::fill( linearization_constants.begin() + global_pool.size() ,
             linearization_constants.end() , NaN );
 
+ std::copy( global_pool.v_coeffs.cbegin() ,
+            global_pool.v_coeffs.cend() , v_coeffs.begin() );
+ for( auto it = v_coeffs.begin() + global_pool.size() ;
+      it != v_coeffs.end() ; ++it )
+  it->clear();
+
  important_linearization_lin_comb =
   global_pool.important_linearization_lin_comb;
 
@@ -3956,6 +4050,8 @@ void BendersBFunction::GlobalPool::clone( GlobalPool && global_pool ) {
  is_diagonal = std::move( global_pool.is_diagonal );
 
  linearization_constants = std::move( global_pool.linearization_constants );
+
+ v_coeffs = std::move( global_pool.v_coeffs );
 
  important_linearization_lin_comb =
   std::move( global_pool.important_linearization_lin_comb );
