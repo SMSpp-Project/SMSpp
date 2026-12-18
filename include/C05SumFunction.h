@@ -316,6 +316,30 @@ class C05SumFunction : public C05Function , public Observer
  Subset remove_stale_flat_linearizations( const C05Function * member );
 
 /*--------------------------------------------------------------------------*/
+ /// makes a vector of member linearizations the current one of the group
+ /** Makes the current linearization of the group (the one with name
+  * Inf< Index >() in get_linearization_coefficients(),
+  * get_linearization_constant() and store_linearization()) the sum
+  * \f[
+  *   \ell( x ) = \sum_{ h \in G } \ell_{ h , p_h }( x )
+  * \f]
+  * of the diagonal linearization with name \f$p_h\f$ = pick[ h ] in the
+  * global pool of each member h, or of the horizontal one at the global
+  * lower [upper] bound of member h, if convex [concave], when pick[ h ] is
+  * Inf< Index >(). A sum of lower models of the members being a lower model
+  * of their sum, this is a linearization of the group whatever the names,
+  * the "full aggregation" of the pools of the members; storing it under a
+  * name makes each member copy its entry there [see store_linearization()].
+  *
+  * Returns false, and changes nothing, if pick does not have one entry per
+  * member, or if one of them is neither a diagonal linearization the member
+  * holds nor Inf< Index >() with a finite bound. The current linearization
+  * stays this one until the next compute(), has_linearization() or
+  * compute_new_linearization(). */
+
+ bool set_current_combination( const std::vector< Index > & pick );
+
+/*--------------------------------------------------------------------------*/
  /// sets the seed of the generator that draws the vectors of entries
  /** The combinations of linearizations that the group hands out are drawn
   * from a generator of its own, so that a run is repeatable. The seed is set

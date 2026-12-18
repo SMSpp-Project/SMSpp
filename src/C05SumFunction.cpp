@@ -1065,6 +1065,34 @@ bool C05SumFunction::random_combination( void )
 
 /*--------------------------------------------------------------------------*/
 
+bool C05SumFunction::set_current_combination(
+                                          const std::vector< Index > & pick )
+{
+ const auto k = v_members.size();
+ if( ( ! k ) || ( pick.size() != k ) )
+  return( false );
+
+ for( Index h = 0 ; h < k ; ++h )
+  if( pick[ h ] == Inf< Index >() ) {
+   if( std::abs( bound_of( h ) ) == Inf< FunctionValue >() )
+    return( false );
+   }
+  else
+   if( ( ! v_members[ h ]->is_linearization_there( pick[ h ] ) ) ||
+       v_members[ h ]->is_linearization_vertical( pick[ h ] ) )
+    return( false );
+
+ f_solo = Inf< Index >();
+ v_part.assign( k , 1 );
+ for( Index h = 0 ; h < k ; ++h )
+  if( pick[ h ] == Inf< Index >() )
+   v_part[ h ] = 2;
+ v_pick = pick;
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool C05SumFunction::compute_new_linearization( bool diagonal )
 {
  if( diagonal ) {

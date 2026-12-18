@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `C05SumFunction::set_current_combination()`, which makes the current
+  linearization of the group the sum of given diagonal linearizations of
+  the members (or of the horizontal ones at their bounds), whatever their
+  names, so that a solver can build from the pools of the members the
+  largest linearization of the group at a point and store it
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
