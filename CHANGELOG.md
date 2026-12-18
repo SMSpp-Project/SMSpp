@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and sum, rather than shifted by the move, whose roundings add up over the
   moves; 0, the default, always shifts them
 
+- `MasterProblemBlock::get_box_multipliers()`, the multipliers of the
+  sides of the box [ L , U ] at the optimum of the master, normalized as
+  `get_z_vector()`, so that z* plus those of the lower sides minus those of
+  the upper ones is the aggregate of the rows of the model: in the dual form
+  the box slacks, in the primal one (proximal and trust region) the
+  difference between the aggregate of the rows and z*
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -439,6 +446,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CreatePrimalMP()` and `CreateDualMP()` build, #kNone included; that of
   `C05SumFunction::set_member_runner()` gives the thresholds, 10^-3 s
   without the pool and 10^-5 s with it, of the parallel evaluation
+
+- the aggregate z* of `MasterProblemBlock::get_z_vector()` under the trust
+  region in the primal form multiplies the aggregates of the hard
+  components by the mass of their rows, by which they are divided, where it
+  took them divided, so that it is right also when the global lower bound
+  row takes some of the mass
 
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
