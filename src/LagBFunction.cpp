@@ -5568,7 +5568,7 @@ void LagBFunction::compute_Lipschitz_constant( void )
    break;
    }
   auto ivv = std::abs( f_BS->get_opposite_value() );
-  if( vv == Inf< FunctionValue >() ) {
+  if( ivv == Inf< FunctionValue >() ) {
    f_Lc = Inf< FunctionValue >();
    break;
    }

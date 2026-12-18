@@ -357,6 +357,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
+  value of the inner `BoxSolver` is infinite, where it tested the value
+  twice, so that an unbounded side of a box now gives an infinite constant
+
 - the Doxygen of `Block` says that the mirror of `AbstractBlock` is a
   general R3 Block of any `Block`
 
