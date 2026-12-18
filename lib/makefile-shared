@@ -122,6 +122,8 @@ ifeq ($(UNAME_S),Darwin)
     SMSppSOEXT = dylib
     SMSppSOSW = -dynamiclib -Wl,-install_name,@rpath/$(1)
     SMSppSOkeep = $(1)
+    # a library records those of $(1) whose symbols it uses only [see below]
+    SMSppSOneed = -Wl,-dead_strip_dylibs $(1)
 else ifeq ($(UNAME_S),Windows)
     SMSppSOEXT = dll
     SMSppSOSW = -shared -Wl,--export-all-symbols
@@ -198,6 +200,11 @@ SMSppSOpath = PATH="$(subst $(SMSppSOsp),:,$(strip $(call SMSppSOuniq, \
 else
 SMSppSOpath =
 endif
+
+# the libraries in $(2) that are there already, but that of the module in
+# directory $(1) [see SMSppSOrule]
+SMSppSOthere = $(filter-out $(call SMSppSOname,$(1)),$(wildcard $(filter \
+	%.$(SMSppSOEXT),$(2))))
 
 # the libraries in $(2) that are already defined (e.g., that of the core,
 # which comes with the libraries of a module and not with its objects), but
@@ -289,9 +296,11 @@ SMSppSOstrip = $(if $(strip $(2)),$(call SMSppSOstrip, \
 # directories), which then makes its plugins out of their objects, with
 # their tables; and the rule of its own table, but for the core. The
 # shared libraries of $(3) and the tool are order-only prerequisites, made
-# before it but not making it again when they are newer: else each
-# directory built after them would link the libraries again, in its own
-# order of the modules, in which a library may follow one it depends on
+# before it but not making it again when they are newer. It is linked also
+# against $(5), the other libraries of the program that are there already,
+# which are no prerequisites: a library linked again by a program in whose
+# order of the modules it follows one it depends on (e.g., when an archive
+# that follows it is newer) still records that one
 define SMSppSOrule
 ifndef SMSppSOdone_$(1)
 SMSppSOdone_$(1) = 1
@@ -300,11 +309,11 @@ $(call SMSppSOname,$(1)): $(2) $(filter %.a,$(3)) \
 	$(call SMSppSOplgtool,$(1))
 	$$(CC) $$(call SMSppSOSW,$$(@F)) -o $$@ \
 	$(call SMSppSOnotin,$(2),$(call SMSppSOplgobjs,$(1))) \
-	$$(call SMSppSOneed,$(3)) \
-	$$(call SMSppSOrpath,$(3)) \
+	$$(call SMSppSOneed,$(3) $(5)) \
+	$$(call SMSppSOrpath,$(3) $(5)) \
 	$(call SMSppSOext,$(filter-out %.$(SMSppSOEXT),$(4))) \
 	$(call SMSppSOxrpath,$(4)) $$(SW)
-	$(call SMSppSOplgcmds,$(1),$(3),$(4))
+	$(call SMSppSOplgcmds,$(1),$(3) $(5),$(4))
 $(call SMSppSOplgrule,$(1))
 $(if $(SMSppSOplg_$(1))$(call SMSppSOmod,$(1)),$(SMSppSOtoolrule))
 $(if $(call SMSppSOmod,$(1)),$(call SMSppSOtable,$(notdir $(1))): \
@@ -354,7 +363,7 @@ $$(foreach r,$$(call SMSppSOroots,$$($(1)_SO_OBJ)),$$(eval $$(call \
 	$$(call SMSppSOuniq,$$(call SMSppSOafter,$$(call SMSppSOname,$$(r)), \
 	$$(filter-out %.o,$$($(1)_SO_LIBS))) $$(call SMSppSOdefd,$$(r), \
 	$$($(1)LIB))), \
-	$$($(1)LIB))))
+	$$($(1)LIB),$$(call SMSppSOthere,$$(r),$$($(1)_SO_LIBS)))))
 $(1)OBJ := $$($(1)_SO_LIBS)
 $(1)LIB := $$($(1)LIB) \
 	$$(call SMSppSOkeep,$$(filter %.$$(SMSppSOEXT),$$($(1)OBJ))) \

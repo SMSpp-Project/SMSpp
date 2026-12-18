@@ -695,10 +695,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no run-time path
 - the shared libraries that a library made by the makefiles is linked
   against, and the tool that writes the tables of the plugins, are
-  order-only prerequisites of it, so that it is not linked again when one
-  of them is newer: each directory built after them linked the libraries
-  again, in its own order of the modules, and on macOS and Windows
-  `libLagrangianDualSolver` lost `libMILPSolver`
+  order-only prerequisites of it, and the library is linked also against
+  the other libraries of the program that are there already (recording
+  only those it uses, by `-dead_strip_dylibs` on macOS), so that a
+  library linked again by a program in whose order of the modules it
+  follows one it depends on still records it: on macOS and Windows
+  `libLagrangianDualSolver`, linked again by the tests of
+  `CapacitatedFacilityLocationBlock`, lost `libMILPSolver`
 
 ## [0.10.0] - 2026-11-16
 
