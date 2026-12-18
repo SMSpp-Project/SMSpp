@@ -294,8 +294,8 @@ class MasterProblemBlock : public Block {
   *   #kLevel and #kDoublyStabilized are recovered as special cases by
   *   degenerating one of the two centres.
   *
-  * #kProximal, #kLevel, #kDoublyStabilized and #kTrustRegion are wired in
-  * CreatePrimalMP / CreateDualMP. In the primal MP the master of
+  * #kProximal, #kLevel, #kDoublyStabilized, #kTrustRegion and #kNone are
+  * wired in CreatePrimalMP / CreateDualMP. In the primal MP the master of
   * #kTrustRegion has a linear Objective and the box
   * \f$ \| x - \bar{x} \|_\infty \leq t \f$, which \f$ t = \infty \f$
   * removes [see set_t()], hence it is a mixed-integer linear problem when
@@ -1001,15 +1001,16 @@ class MasterProblemBlock : public Block {
  /** Returns true iff there exists a hard component k whose dual simplex
   * row
   *     sum_i theta^k_i + gamma^k = lambda
-  * cannot be made satisfiable by the inner Solver, because:
-  *  - gamma^k is fixed to 0 (no global LB has been installed on
-  *    HardCmps[k], so the gamma^k * LB^k contribution is structurally
-  *    absent), AND
-  *  - the set B^k, hence the theta^k_i, is empty (no cuts pushed via
-  *    add_cut() have survived for this component).
-  * Under these conditions the row collapses to lambda = 0, which
-  * contradicts K * lambda = 1 (always true with Var_r and Var_omega
-  * pinned), so the dual MP is infeasible. The caller can use this hook
+  * forces lambda = 0, because:
+  *  - gamma^k is fixed to 0 (no individual lower bound LB^k has been
+  *    installed on HardCmps[k], so the gamma^k * LB^k contribution is
+  *    structurally absent), AND
+  *  - B^k has no diagonal row (no diagonal cut pushed via add_cut() has
+  *    survived for this component) [see get_diagonal_count()].
+  * With r and omega fixed to 0 this contradicts lambda + r - omega = 1,
+  * so the dual MP is infeasible; with a finite global lower bound, r
+  * being free, lambda = 0 is admissible, but true is returned all the
+  * same. The caller can use this hook
   * to detect such a transient state (typically after a change of the
   * component has invalidated every cut of it) and give new cuts of the
   * affected components [see add_cut()] before the master is asked to
@@ -1175,7 +1176,7 @@ class MasterProblemBlock : public Block {
  [[nodiscard]] int get_diagonal_count( int k ) const;
 
 /*--------------------------------------------------------------------------*/
- /// returns Sigma* = aggregated linearization error of the dual MP
+ /// returns Sigma* = aggregated linearization error of the MP
  /** Computes the "Sigma" of stabilized methods, i.e., the aggregated
   * linearization error at the current stability centre x_bar.
   *
@@ -1184,18 +1185,26 @@ class MasterProblemBlock : public Block {
   *     F_k( x ) >= alpha_raw + g . x      (convex case)
   *     F_k( x ) <= alpha_raw + g . x      (concave case)
   * The per-cut linearization error at x_bar is therefore
-  *     e_i = | F_k( x_bar ) - alpha_raw_i - g_i . x_bar |
-  * (positive by construction). This method assembles
-  *     Sigma_k = sum_i theta^k_i * e_i
-  * on the fly from the cuts B^k, the cached F_k( x_bar ) installed via
-  * set_reference / set_F_at_x_bar, and the cached stability centre f_x_bar.
+  *     e_i = F_k( x_bar ) - alpha_raw_i - g_i . x_bar
+  * in the convex case (the opposite in the concave one), nonnegative for a
+  * valid diagonal cut, and without the F_k( x_bar ) term for a vertical one.
+  * This method assembles
+  *     Sigma_k = sum_i theta^k_i * e_i + gamma^k ( F_k( x_bar ) - LB^k )
+  * from the cuts B^k, the F_k( x_bar ) installed via set_reference() and
+  * the stability centre x_bar; in the primal MP it is read from the
+  * identity < z*[k] , d* > = v*[k] + Sigma_k instead.
   *
-  * \p k == -1 (default) sums over every hard component (the global aggregated
-  * linearization error); \p k in [0, NoHardCmps) restricts the sum to
-  * component k. In pure-level dual form the row masses carry eta, so the
-  * returned Sigma is divided by eta to stay in the normalized units of a
-  * convex combination. Meaningful only after solve_master() and only in the
-  * dual MP form; returns 0 otherwise. */
+  * \p k in [0, NoHardCmps) gives Sigma_k divided by the mass of the rows of
+  * component k [see get_component_mass()], as
+  * get_aggregated_subgradient( k ) is, in both forms. \p k == -1 (default)
+  * gives the total: in the dual MP it adds to the sum over the hard
+  * components the error F( x_bar ) - LB of the global lower bound row with
+  * its multiplier r, the slacks at x_bar of the box and of the linear
+  * constraints with their multipliers and the part of the easy components,
+  * and divides by aggregate_mass(), save under
+  * #kProximal, where it is read from the objective of the master; in the
+  * primal MP it is < z* , d* > - lambda v* - r ( LB - F( x_bar ) ), which is
+  * not divided by any mass. Meaningful only after solve_master(). */
 
  [[nodiscard]] double get_aggregated_alpha( int k = -1 ) const;
 
@@ -1205,17 +1214,21 @@ class MasterProblemBlock : public Block {
   * combination of the native cut constants stored in B^k, without
   * applying the F_k( x_bar ) / g . x_bar translation. Useful for callers
   * that want to perform the translation themselves or just need the raw
-  * aggregate (e.g. diagnostics). \p k == -1 sums over every hard component;
-  * returns 0 outside the dual MP form. */
+  * aggregate (e.g. diagnostics). The sum is over all the rows of B^k, the
+  * vertical ones included, whose multipliers also enter
+  * get_aggregated_subgradient(), and it is not divided by any mass; it is
+  * given in both forms. \p k == -1 sums over every hard component. */
 
  [[nodiscard]] double get_raw_aggregated_alpha( int k = -1 ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns sum_i theta_i alpha_i + gamma LB for the k-th hard component
- /** This is the un-normalized raw constant used when building the aggregate
-  * V2 cut. The theta part is the same raw aggregate returned by
-  * get_raw_aggregated_alpha(k); the gamma contribution is the horizontal
-  * lower-bound cut, if a genuine finite LB^k is installed. */
+ /** This is the raw constant of the aggregate cut of component k, which
+  * divided by get_component_mass( k ) is the constant of the cut whose
+  * subgradient is get_aggregated_subgradient( k ), in both forms. The theta
+  * part is the same raw aggregate returned by get_raw_aggregated_alpha(k);
+  * the gamma contribution is the horizontal lower-bound cut, if a genuine
+  * finite LB^k is installed. */
 
  [[nodiscard]] double get_raw_aggregated_alpha_with_LB( int k ) const;
 
@@ -1225,17 +1238,23 @@ class MasterProblemBlock : public Block {
   * 0) or the sum over every k (\p k == -1). In the dual MP the same quantity
   * is read from the dual optimality identities: proximal uses d* = -t z*,
   * while pure level uses d* = -eta z* because the level row multiplier carries
-  * the aggregate mass. Meaningful only after solve_master(). */
+  * the aggregate mass. \p k is the index of the component among all of them,
+  * the easy ones included [see the is_easy of configure()], which is the
+  * index among the hard ones when there are no easy ones; for an easy
+  * component the value at x_bar + d* is returned, which the master knows
+  * exactly, rather than a predicted decrease. Meaningful only after
+  * solve_master(). */
 
  [[nodiscard]] double get_FiBLambda( int k = -1 ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns the aggregated subgradient z* in a fresh std::vector
- /** Returns the dense, global aggregate. In the dual MP Var_z is returned
-  * directly for proximal/doubly stabilization, but in pure level it is
-  * divided by eta because the dual
-  * stationarity vector stores eta z*. In the primal MP z* is reconstructed
-  * from the solved displacement and the active stabilization. Under
+ /** Returns the dense, global aggregate. In the dual MP it is Var_z divided
+  * by aggregate_mass(), i.e., lambda + r, or the multiplier of the level row
+  * in pure level, so that it is a convex combination. In the primal MP z*
+  * is reconstructed from the solved displacement and the active
+  * stabilization, z* = - d* / t, which is not divided by the mass, and
+  * z* = - d* / eta in pure level. Under
   * #kTrustRegion the master has no term in z, and z* is the part of the
   * multipliers of the box that belongs to the trust region rather than to
   * the box [ L , U ]: on coordinate j it is the aggregate of the cuts if
@@ -1248,11 +1267,12 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// returns Z[k] = sum_i theta^k_i * g^k_i for the k-th hard component
  /** Materialises in a fresh std::vector<double> of length NumVars the
-  * aggregated subgradient of the k-th hard component, i.e. the convex
-  * combination of the rows g^k_i of B^k weighted by their optimal theta^k_i
-  * multipliers. Meaningful only after solve_master() in the dual MP form;
-  * returns an all-zero vector in the primal MP or when the slot is
-  * unavailable. */
+  * aggregated subgradient of the k-th hard component, i.e., the combination
+  * of all the rows g^k_i of B^k, the vertical ones included, weighted by
+  * their optimal multipliers theta^k_i and divided by the mass of the rows
+  * of the component [see get_component_mass()], in both forms. Meaningful
+  * only after solve_master(); returns an all-zero vector when \p k is out
+  * of range. */
 
  [[nodiscard]] std::vector< double > get_aggregated_subgradient( int k ) const;
 
@@ -1368,9 +1388,9 @@ class MasterProblemBlock : public Block {
   * \f$ Lvl_{\bar{x}} = Lvl + C \f$. The shift is stored as a member and
   * applied on top of the value passed to set_global_LB() / set_f_lev() /
   * set_LB() when their coefficients are committed to the dual Objective.
-  * The caller has to call it whenever the stability
-  * centre x_bar moves; default is 0 (= no shift, suitable for kProximal
-  * without explicit global LB / level). */
+  * The default is 0 (= no shift): a caller that gives LB and Lvl already in
+  * the frame of x_bar, i.e., translates them itself at each move of the
+  * stability centre, need not call it. */
 
  void set_C( double C );
 
@@ -1389,11 +1409,14 @@ class MasterProblemBlock : public Block {
   *   coefficient of Var_z is 0, and set_reference() shifts the constants
   *   when the centre moves;
   *
-  * - 1 = raw form: in the primal MP the variable is the point x itself and
-  *   the proximal term is \f$ \| x - \bar{x} \|^2 / ( 2 t ) \f$; in the
-  *   dual MP the dependence on \f$ \bar{x} \f$ is in the linear
-  *   coefficient \f$ sgn \cdot \bar{x} \f$ of Var_z, and the constant of
-  *   a cut is \f$ b = F_k( \bar{x} ) - \alpha \f$.
+  * - 1 = iterate form: in the primal MP the variable is the point x itself,
+  *   the proximal term is \f$ \| x - \bar{x} \|^2 / ( 2 t ) \f$ and the
+  *   constant of a cut is the raw \f$ \alpha \f$; in the dual MP the
+  *   dependence on \f$ \bar{x} \f$ is in the linear coefficient
+  *   \f$ sgn \cdot \bar{x} \f$ of Var_z, and the constant of a cut is
+  *   \f$ b = F_k( \bar{x} ) - \alpha \f$, which set_reference() shifts by
+  *   \f$ F_k( \bar{x}_{new} ) - F_k( \bar{x}_{old} ) \f$ when the centre
+  *   moves.
   *
   * Set before configure(); switching mid-solve is not supported.
   * Out-of-range -> 0. */
@@ -1441,9 +1464,12 @@ class MasterProblemBlock : public Block {
  /** In the dual MP the stability centre x_bar enters as the linear
   * coefficient on every z_j (the term + x_bar * z in the Objective); this API
   * forwards every \p x_bar[j] to the LinearFunction coefficient of Var_z[j].
-  * \p x_bar must have size NumVars. No-op under the primal MP (where the step
-  * direction d is the natural primal variable and x_bar contributes to the
-  * constant gradient b through set_b). */
+  * \p x_bar must have size NumVars. Under the primal MP it moves with x_bar
+  * the box of d (in the displacement form, and with the trust region), the
+  * local branching, the sides of the linear constraints, of the rows
+  * binding the hosted Block and of the absorbed BendersBFunction rows, and
+  * marks the objective to be rebuilt before the next solve in the iterate
+  * form and with a quadratic 0-th component. */
 
  void set_x_bar( const std::vector< double > & x_bar );
 
@@ -1474,7 +1500,14 @@ class MasterProblemBlock : public Block {
   * The two sides may still be poked individually via the lower-level
   * set_x_bar() / set_F_at_x_bar() if a partial refresh is genuinely
   * meaningful (e.g. the very first call when F_k( x_bar ) is not yet known),
-  * but the supported pattern is the atomic one. */
+  * but the supported pattern is the atomic one.
+  *
+  * An entry of \p F_at_x_bar that is not finite (a centre whose value is
+  * not known yet, or a component found unbounded) is no reference: the
+  * stored constants of that component are expressions of F_k( x_bar ) and
+  * would become NaN [inf - inf], hence the component keeps the reference
+  * value it has, which is only the origin the stored constants are measured
+  * from, and gets the geometric shift of the move of x_bar alone. */
 
  void set_reference( const std::vector< double > & x_bar ,
                      const std::vector< double > & F_at_x_bar );
@@ -1737,15 +1770,16 @@ class MasterProblemBlock : public Block {
   * \f$\gamma\f$ are tied to the step direction \f$z\f$ by the coupling
   * equations
   * \f[
-  *    z_j \;=\; b_j \;-\; \sum_{k=1}^K \sum_{i \in B_k}
+  *    z_j \;=\; \lambda b_j \;-\; \sum_{k=1}^K \sum_{i \in B_k}
   *                          \theta^k_i \, A^k_{i,j}
   *    \quad \forall j = 0, \dots, NumVars - 1
   * \f]
-  * (CreateDualMP builds them with rhs zero, and this method installs the
-  * actual rhs \f$b_j\f$ for every \f$j\f$). The \f$b_j\f$ term acts as the
-  * "free" drift of \f$z\f$ that exists irrespective of the cuts in the
-  * \f$B_k\f$: if all \f$\theta^k_i\f$ vanish (no cuts or a degenerate dual
-  * solution) the equation collapses to \f$z = b\f$, so \f$z\f$ inherits the
+  * (CreateDualMP builds them with the coefficient of \f$\lambda\f$ zero,
+  * and this method installs \f$- b_j\f$ as that coefficient for every
+  * \f$j\f$). The \f$\lambda b_j\f$ term acts as the "free" drift of \f$z\f$
+  * that exists irrespective of the cuts in the \f$B_k\f$: if all
+  * \f$\theta^k_i\f$ vanish (no cuts or a degenerate dual solution) the
+  * equation collapses to \f$z = \lambda b\f$, so \f$z\f$ inherits the
   * direction of steepest ascent of the linear component.
   *
   * \p b must have size NumVars. Under the primal MP the linear term is
@@ -2102,9 +2136,26 @@ class MasterProblemBlock : public Block {
  /// returns the physical gamma multiplier of the k-th hard component
  /** The PFB stores gamma in the same locally-scaled units as its internal
   * normalization row. Multiplying it by get_v_scale() maps it back to the
-  * physical mass where sum_i theta_i + gamma = lambda. */
+  * physical mass where sum_i theta_i + gamma = lambda. In the primal MP
+  * it is the rest lambda - sum_i theta_i (the multiplier of the level row
+  * less r in pure level) where v^k is at its bound, and 0 where the bound
+  * is not set or not active, as complementary slackness has it. */
 
  [[nodiscard]] double get_gamma( int k ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// returns the mass of the rows of the k-th hard component
+ /** The sum of the multipliers of the diagonal rows of the k-th hard
+  * component and of gamma^k [see get_gamma()], which is lambda [see
+  * get_lambda()], or the multiplier of the level row less r in pure level,
+  * up to the errors of the multipliers: the aggregate of the component
+  * [see get_aggregated_subgradient() and get_aggregated_alpha()] is divided
+  * by it, as it has to be to be a convex combination of its rows, i.e., a
+  * linearization below the function, also where lambda is small and the
+  * errors are not. 0 if \p k is out of range. Meaningful only after
+  * solve_master(). */
+
+ [[nodiscard]] double get_component_mass( int k ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns the current optimal value of r
@@ -2280,9 +2331,12 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// update the level stabilization parameter f_lev
  /** Sets the level target f_lev used by the #kLevel / #kDoublyStabilized
-  * stabilization schemes. The value enters the dual MP objective as the linear
-  * coefficient of the omega multiplier (+ omega * f_lev). It is a no-op when
-  * #StblType == #kProximal (omega is fixed to 0 in that case).
+  * stabilization schemes. In the dual MP the value enters the objective as
+  * the term - omega ( f_lev + C ) of the omega multiplier [see set_C()],
+  * with the opposite sign when the function is convex, a non-finite f_lev
+  * fixing omega to 0; in the primal MP it is the right-hand side of the
+  * level row. It is a no-op when #StblType == #kProximal (omega is fixed to
+  * 0 in that case).
   *
   * \note choosing f_lev consistently with a level-management strategy is
   *       up to the caller. */

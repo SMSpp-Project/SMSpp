@@ -2679,12 +2679,13 @@ bool MasterProblemBlock::has_pinned_empty_cmp( void ) const
 {
  // detect a hard component whose per-cmp simplex row
  //     sum_i theta^k_i + gamma^k = lambda
- // cannot be satisfied: gamma^k is fixed to 0 (no global LB installed
- // on this PFB) *and* the set of cuts B^k, hence of theta^k_i, is empty.
- // The row then collapses to lambda = 0, contradicting K * lambda = 1
- // (which holds whenever Var_r and Var_omega are pinned). A solve in this
- // state would be reported as kError / kInfeasible by the inner Solver;
- // a caller of the master can use this hook to avoid it instead
+ // forces lambda = 0: gamma^k is fixed to 0 (no individual lower bound
+ // LB^k installed on this PFB) *and* B^k has no diagonal row. With r and
+ // omega fixed to 0 this contradicts lambda + r - omega = 1 and a solve
+ // would be reported as kError / kInfeasible by the inner Solver; with a
+ // finite global lower bound, r being free, lambda = 0 is admissible, but
+ // the component is reported all the same. A caller of the master can use
+ // this hook to give cuts of the component before solving
  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
   if( ! pfb )
@@ -2937,18 +2938,32 @@ double MasterProblemBlock::get_gamma( int k ) const
   return( 0.0 );
 
  if( IsPrimal ) {
-  auto & poly =
-   const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
+  auto * mpfb = const_cast< PolyhedralFunctionBlock * >( pfb );
+  auto & poly = mpfb->get_PolyhedralFunction();
+
+  // gamma is the multiplier of the bound of v^k, hence it is zero where the
+  // bound is not active: there the rest of the masses below is the error of
+  // the dual values, which times F_k( x_bar ) - LB^k would weaken the
+  // constant of the aggregate [see get_raw_aggregated_alpha_with_LB()]
+  if( ! poly.is_bound_set() )
+   return( 0.0 );
+  const double bound = poly.get_global_bound();
+  const double v = mpfb->get_v()->get_value();
+  const double slack = poly.is_convex() ? v - bound : bound - v;
+  if( slack > 1e-6 * std::max( { 1.0 , std::abs( bound ) , std::abs( v ) } ) )
+   return( 0.0 );
+
   double diagonal_mass = 0.0;
   for( PolyhedralFunction::Index i = 0 ; i < poly.get_nrows() ; ++i )
    if( ! poly.is_row_vertical( i ) )
     diagonal_mass += pfb->get_row_multiplier( i );
 
-  double rhs_mass = 1.0;
-  if( StblType == kLevel )
-   rhs_mass = has_initial_level_objective() ? 1.0 : 0.0;
-  if( StblType == kLevel || StblType == kDoublyStabilized )
-   rhs_mass += get_level_multiplier();
+  // the mass of the rows of each component is lambda, i.e., that of the
+  // proximal term and of the level row less the multiplier r of the global
+  // lower bound row, and in pure level that of the level row less r
+  const double rhs_mass =
+   ( ( StblType == kLevel ) && ( ! has_initial_level_objective() ) )
+   ? get_level_multiplier() - get_r() : get_lambda();
 
   const double gamma = rhs_mass - diagonal_mass;
   return( gamma > 0.0 ? gamma : 0.0 );
@@ -2961,6 +2976,28 @@ double MasterProblemBlock::get_gamma( int k ) const
   return( 0.0 );
 
  return( pfb->get_v_scale() * gamma->get_value() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MasterProblemBlock::get_component_mass( int k ) const
+{
+ if( k < 0 || k >= int( HardCmps.size() ) )
+  return( 0.0 );
+
+ const auto * pfb =
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ if( ! pfb )
+  return( 0.0 );
+
+ auto & poly =
+  const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
+ double mass = get_gamma( k );
+ for( PolyhedralFunction::Index i = 0 ; i < poly.get_nrows() ; ++i )
+  if( ! poly.is_row_vertical( i ) )
+   mass += pfb->get_row_multiplier( i );
+
+ return( mass > 0.0 ? mass : 0.0 );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3301,6 +3338,12 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
   return( IsConvex ? - value : value );
   }
 
+ // k is the index among all the components, that of the hard ones is the
+ // position among them [see configure()]
+ if( ( k >= 0 ) && ( k < int( IsEasyCmp.size() ) ) )
+  k = int( std::count( IsEasyCmp.cbegin() , IsEasyCmp.cbegin() + k ,
+                       false ) );
+
  if( IsPrimal ) {
   // primal linearized rep: every hard component k owns its own epigraph
   // variable f_v inside the PolyhedralFunctionBlock; the master-side
@@ -3610,8 +3653,10 @@ MasterProblemBlock::get_aggregated_subgradient( int k ) const
     ->get_PolyhedralFunction().get_A();
  const double row_sign = IsPrimal ? 1.0 : -1.0;
 
- const double level_eta = uses_pure_level_aggregation()
-                          ? get_level_multiplier() : get_lambda();
+ // the combination is convex once divided by the mass of the rows of the
+ // component, which is lambda, or the multiplier of the level row in pure
+ // level, up to the errors of the multipliers [see get_component_mass()]
+ const double level_eta = get_component_mass( k );
  const bool normalize_level_theta = ( level_eta != 1.0 );
  if( normalize_level_theta && level_eta <= 0.0 )
   return( out );
@@ -3620,11 +3665,8 @@ MasterProblemBlock::get_aggregated_subgradient( int k ) const
   double theta =
    pfb->get_row_multiplier( PolyhedralFunctionBlock::Index( i ) );
 
-  if( normalize_level_theta ) {
-   // Pure-level theta values are level-multiplier masses, so divide by eta
-   // before forming the aggregate cut in both primal and dual master forms.
+  if( normalize_level_theta )
    theta /= level_eta;
-   }
 
   if( theta == 0.0 )
    continue;
@@ -3880,18 +3922,16 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   throw( std::domain_error(
     "MasterProblemBlock: no normalized level aggregate" ) );
  if( IsPrimal ) {
-  // The primal master directly provides d* and the model decrease v*. For
-  // every component the aggregate-cut identity is
-  //     v*[k] = < z*[k] , d* > - Sigma*[k].
-  // Using it here automatically includes horizontal lower-bound mass and
-  // vertical/domain multipliers without exposing their abstract dual objects.
-  //
-  // With a level row next to the proximal term the multipliers of the rows
-  // of each component sum to mu = 1 + eta and z* = - d* / t is their raw
-  // combination, so the identity reads < z*[k] , d* > = mu v*[k] + Sigma*[k]
-  // with the same raw Sigma* the dual form sums row by row; reading it with
-  // mu = 1 would give Sigma* - ( mu - 1 ) v*, i.e., a smaller aggregate error
-  // than the true one. In pure level z* is already normalized, and mu = 1.
+  // The primal master directly provides d* and the model decrease v*. The
+  // multipliers of the rows of component k sum to the mass lambda (that of
+  // the lower bound gamma_k included), and by complementary slackness
+  //     sum_i theta_i ( g_i d* - e_i ) - gamma_k ( F_k( x_bar ) - LB_k )
+  //       = lambda v*[k] ,
+  // i.e., < z*[k] , d* > = v*[k] + Sigma*[k] with z*[k] and Sigma*[k] both
+  // divided by lambda, as get_aggregated_subgradient() is [see
+  // aggregate_mass()]; this includes the mass of the lower bound and of the
+  // vertical rows without reading their multipliers. In pure level the mass
+  // is that of the level row, by which get_aggregated_subgradient() divides.
   const auto d = get_d_vector();
   const double mu = get_lambda();
 
@@ -3901,8 +3941,11 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
    double zd = 0.0;
    for( std::size_t j = 0 ; j < n ; ++j )
     zd += zk[ j ] * d[ j ];
-   return( zd - mu * get_FiBLambda( k ) );
+   return( zd - get_FiBLambda( k ) );
    }
+
+  // the total is not divided by the mass: < z* , d* > = mu v* + Sigma* with
+  // z* = - d* / t the combination of the rows with their multipliers
 
   // the global lower bound row, LB <= b*d + sum_k v^k, is the horizontal
   // linearization at LB: no subgradient, the linearization error
@@ -3968,9 +4011,7 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   if( ! normalize )
    return( s );
 
-  if( const double mass = uses_pure_level_aggregation()
-                          ? get_level_multiplier() : get_lambda() ;
-      mass != 1.0 )
+  if( const double mass = get_component_mass( kk ) ; mass != 1.0 )
    // the theta and gamma masses are scaled by the mass of the rows in the
    // dual form, so divide here to leave Sigma the normalized aggregated
    // linearization error
@@ -4828,6 +4869,14 @@ void MasterProblemBlock::set_reference(
  const std::vector< double > old_x_bar = f_x_bar;
  const std::vector< double > old_F     = f_F_at_x_bar;
 
+ // a value that is not finite is no reference: the component keeps the
+ // old one, so that inf - inf never reaches a stored constant
+ std::vector< double > F = F_at_x_bar;
+ for( std::size_t k = 0 ; k < F.size() ; ++k )
+  if( ! std::isfinite( F[ k ] ) )
+   F[ k ] = ( k < old_F.size() ) && std::isfinite( old_F[ k ] )
+            ? old_F[ k ] : 0.0;
+
  auto issue_reference_mod = [ this ]( void ) {
   if( anyone_there_for( Modification::eModPhys ) )
    add_Modification( std::make_shared< MasterProblemMod >(
@@ -4883,7 +4932,7 @@ void MasterProblemBlock::set_reference(
   f_x_ref = f_x_bar;
 
  // commit the new per-component reference values
- f_F_at_x_bar = F_at_x_bar;
+ f_F_at_x_bar = F;
 
  // Shift every cut's stored constant to track the moving reference.
  //  displacement form ( f_v2_form == 0 ): the stored full lin-error
@@ -4915,8 +4964,8 @@ void MasterProblemBlock::set_reference(
 
    if( ! f_v2_form && old_x_bar.size() == f_x_bar.size() ) {
     const double dF = ( k < int( old_F.size() ) )
-                      ? ( F_at_x_bar[ k ] - old_F[ k ] )
-                      : F_at_x_bar[ k ];
+                      ? ( F[ k ] - old_F[ k ] )
+                      : F[ k ];
     const auto & A = poly.get_A();
     const auto b = poly.get_b();
     for( PolyhedralFunction::Index i = 0 ; i < b.size() ; ++i ) {
@@ -4955,8 +5004,8 @@ void MasterProblemBlock::set_reference(
   const auto & b = poly.get_b();
 
   const double dF = ( k < int( old_F.size() ) )
-                    ? ( F_at_x_bar[ k ] - old_F[ k ] )
-                    : F_at_x_bar[ k ];
+                    ? ( F[ k ] - old_F[ k ] )
+                    : F[ k ];
 
   // Walk every row. Diagonals receive dF plus the geometric shift; verticals
   // receive only the geometric shift when their stored x_ref is re-aligned.
@@ -4995,7 +5044,7 @@ void MasterProblemBlock::set_reference(
    const double LB_raw = f_LB_raw[ k ];
    if( std::isfinite( LB_raw ) )
     poly.modify_bound( ( IsConvex ? 1.0 : -1.0 ) *
-                       ( F_at_x_bar[ k ] - LB_raw ) );
+                       ( F[ k ] - LB_raw ) );
    }
   }
 
@@ -5029,14 +5078,7 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
 
  // record the new stability centre: every linearization-error translation
  // (add_cut / modify_cut / modify_alpha incoming_b, the set_reference cut
- // shift, get_aggregated_alpha's z . x_bar reconstruction) reads f_x_bar,
- // so it MUST track the actual centre. Without this assignment f_x_bar
- // stayed pinned at its zero-initialised value and every translation
- // silently assumed x_bar == 0: harmless while the centre never leaves the
- // origin (the unbounded instances), but as soon as a finite optimum makes
- // the centre move the cut shift dropped its geometric A . (x_bar_new -
- // x_bar_old) term, producing negative (invalid) stored linearization
- // errors and a corrupted master
+ // shift, get_aggregated_alpha's z . x_bar reconstruction) reads f_x_bar
  f_x_bar = x_bar;
 
  // refresh the absorbed BendersBFunction RowConstraints (primal MP):
