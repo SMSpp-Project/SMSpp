@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MasterProblemBlock::set_alpha_refresh( r )`: at every r-th move of the
+  reference the constants of the rows are recomputed from the raw constants
+  of the cuts, which the master keeps, with a compensated scalar product
+  and sum, rather than shifted by the move, whose roundings add up over the
+  moves; 0, the default, always shifts them
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -229,6 +235,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defaults say that it cannot, and the driver then solves the node
 
 ### Changed
+
+- `MasterProblemBlock::set_reference()` writes the new constants of the
+  rows of a component by one `PolyhedralFunction::modify_constants()`,
+  instead of one `modify_constant()` per row, and computes no product with
+  the move when the stability centre has not moved; `set_x_bar()`,
+  `set_box()` and `set_t()` write the coefficients of the slacks of the box
+  that change, and `set_x_bar()` the terms of z, by one
+  `DQuadFunction::modify_terms()` instead of one `modify_term()` per
+  coordinate, and the primal box in one channel; the master problem is the
+  same, it reaches the Solver by fewer Modification
 
 - The Doxygen of the accuracy parameters gives their tests in LaTeX: those
   of `Function` (`dblRelAcc`, `dblAbsAcc`, `dblUpCutOff`, `dblLwCutOff`),

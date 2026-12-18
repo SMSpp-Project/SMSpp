@@ -47,6 +47,7 @@
 #include "Solver.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -84,6 +85,33 @@ std::size_t row_hash( const std::vector< double > & row , bool is_vert )
   h ^= std::hash< double >()( x == 0 ? 0.0 : x ) + 0x9e3779b9 + ( h << 6 ) +
        ( h >> 2 );
  return( h );
+ }
+
+// a + b = s + e exactly, s the rounded sum [Knuth, TwoSum]
+
+void two_sum( double a , double b , double & s , double & e )
+{
+ s = a + b;
+ const double z = s - a;
+ e = ( a - ( s - z ) ) + ( b - z );
+ }
+
+// sum_j a_j b_j = hi + lo with the error of the result computed in twice
+// the working precision [Ogita, Rump and Oishi 2005, Dot2]: TwoProd by the
+// fused multiply-add, TwoSum on the partial sums
+
+void dot2( const std::vector< double > & a , const std::vector< double > & b ,
+           double & hi , double & lo )
+{
+ hi = lo = 0.0;
+ const std::size_t n = std::min( a.size() , b.size() );
+ for( std::size_t j = 0 ; j < n ; ++j ) {
+  const double h = a[ j ] * b[ j ];
+  const double r = std::fma( a[ j ] , b[ j ] , - h );
+  double e;
+  two_sum( hi , h , hi , e );
+  lo += e + r;
+  }
  }
 
 }  // end( namespace )
@@ -330,6 +358,7 @@ void MasterProblemBlock::clear()
  Var_mu_minus.clear();
  slot_owner.clear();
  slot_local.clear();
+ f_raw_alpha.clear();
  local_to_slot.clear();
  cut_index_drop();
 
@@ -519,6 +548,7 @@ void MasterProblemBlock::SetDim( int MxBSz , int NVars ,
  // initially empty (encoded as -1), and no rows in any hard component
  slot_owner.assign( MaxBSize , -1 );
  slot_local.assign( MaxBSize , -1 );
+ f_raw_alpha.assign( MaxBSize , std::numeric_limits< double >::quiet_NaN() );
  local_to_slot.assign( NoHardCmps , std::vector< int >() );
  cut_index_drop();
 
@@ -2596,6 +2626,7 @@ int MasterProblemBlock::add_cut( int k , int slot ,
                                         eModBlck , is_vert );
  slot_owner[ slot ] = k;
  slot_local[ slot ] = new_local;
+ f_raw_alpha[ slot ] = alpha;
  auto & lts = local_to_slot[ k ];
  if( int( lts.size() ) <= new_local )
   lts.resize( new_local + 1 , -1 );
@@ -2824,6 +2855,7 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
  poly.modify_row( PolyhedralFunction::Index( loc ),
                  std::move( g ), b_store,
                  eModBlck, is_vert );
+ f_raw_alpha[ slot ] = alpha;
  cut_index_add( k , slot , poly.get_A()[ loc ] , is_vert );
  }
 
@@ -2854,6 +2886,7 @@ void MasterProblemBlock::modify_alpha( int k , int slot , double alpha )
   get_stored_constant( k , physical_g , alpha , is_vert );
 
  poly.modify_constant( PolyhedralFunction::Index( loc ) , b_store );
+ f_raw_alpha[ slot ] = alpha;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3160,6 +3193,60 @@ double MasterProblemBlock::get_stored_constant(
 
  return( stored );
 }
+
+/*--------------------------------------------------------------------------*/
+
+double MasterProblemBlock::refreshed_constant(
+                         int k , const std::vector< double > & Ai ,
+                         double raw , bool is_vert ) const
+{
+ // the same affine expression of get_stored_constant(), with g . x as
+ // hi + lo [see dot2()] and the terms summed by two_sum(); the dual MP
+ // stores - g
+ const double gsgn = IsPrimal ? 1.0 : -1.0;
+ const bool has_F = ( ! is_vert ) && ( k >= 0 ) &&
+                    ( k < int( f_F_at_x_bar.size() ) );
+ const bool has_dot = ( ! f_v2_form ) && ( is_vert || has_F );
+ double hi = 0.0 , lo = 0.0;
+ if( has_dot )
+  dot2( Ai , IsPrimal ? f_x_bar : cut_ref() , hi , lo );
+ hi *= gsgn;
+ lo *= gsgn;
+
+ // the stored constant is c_r raw + c_d ( g . x ) + c_F F_k
+ double c_r = 1.0 , c_d = 0.0 , c_F = 0.0;
+ if( is_vert )
+  c_d = has_dot ? 1.0 : 0.0;
+ else
+  if( IsPrimal ) {
+   if( has_F && ( ! f_v2_form ) ) {
+    c_d = 1.0;
+    c_F = -1.0;
+    }
+   }
+  else
+   if( has_F ) {
+    c_r = -1.0;
+    c_d = f_v2_form ? 0.0 : -1.0;
+    c_F = 1.0;
+    }
+
+ double sum = c_r * raw , err = 0.0 , e;
+ if( c_F != 0.0 ) {
+  two_sum( sum , c_F * f_F_at_x_bar[ k ] , sum , e );
+  err += e;
+  }
+ if( c_d != 0.0 ) {
+  two_sum( sum , c_d * hi , sum , e );
+  err += e + c_d * lo;
+  }
+ sum += err;
+
+ if( is_vert )
+  return( ( ( ! IsPrimal ) && IsConvex ) ? - sum : sum );
+
+ return( ( ( ! IsPrimal ) && ( ! IsConvex ) && has_F ) ? - sum : sum );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -3946,6 +4033,8 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   for( std::size_t i = 0 ; i < b.size() ; ++i ) {
    const double theta =
     pfb->get_row_multiplier( PolyhedralFunction::Index( i ) );
+   if( theta == 0.0 )
+    continue;
    s += theta * ( IsConvex ? b[ i ] : - b[ i ] );
    if( ( iterate || lazy ) && i < A.size() ) {
     const auto & Ai = A[ i ];
@@ -4472,6 +4561,64 @@ void MasterProblemBlock::refresh_box_coordinate( Index j ,
 
 /*--------------------------------------------------------------------------*/
 
+void MasterProblemBlock::refresh_box( Range rng , DQuadFunction * dqf ,
+                                      ModParam issueMod )
+{
+ rng.second = std::min( rng.second , Index( NumVars ) );
+ if( rng.second <= rng.first )
+  return;
+
+ if( IsPrimal ) {
+  for( Index j = rng.first ; j < rng.second ; ++j )
+   refresh_box_coordinate( j , nullptr , issueMod );
+  return;
+  }
+
+ if( ( ! dqf ) || ( s_plus_obj_idx.size() < rng.second ) ||
+     ( s_minus_obj_idx.size() < rng.second ) )
+  return;
+
+ const double sgn = IsConvex ? -1.0 : 1.0;
+ auto set_side = [ issueMod ]( ColVariable * s , bool finite ) {
+  if( s->is_fixed() != finite )
+   return;
+  if( ! finite )
+   s->set_value( 0.0 );
+  s->is_fixed( ! finite , issueMod );
+  };
+
+ // the terms that change, in one Modification of the same family as the
+ // one of refresh_box_coordinate(), the quadratic coefficient being 0
+ std::vector< DQuadFunction::Coefficient > lin , quad;
+ Subset nms;
+ auto set_coeff = [ & ]( int i , double c ) {
+  if( dqf->get_linear_coefficient( DQuadFunction::Index( i ) ) == c )
+   return;
+  lin.push_back( c );
+  quad.push_back( 0.0 );
+  nms.push_back( Index( i ) );
+  };
+
+ for( Index j = rng.first ; j < rng.second ; ++j ) {
+  double lower , upper;
+  primal_box( j , lower , upper );
+
+  const bool has_L = std::isfinite( lower );
+  set_side( Var_s_plus_idx[ j ] , has_L );
+  set_coeff( s_plus_obj_idx[ j ] , has_L ? sgn * lower : 0.0 );
+
+  const bool has_U = std::isfinite( upper );
+  set_side( Var_s_minus_idx[ j ] , has_U );
+  set_coeff( s_minus_obj_idx[ j ] , has_U ? - sgn * upper : 0.0 );
+  }
+
+ if( ! nms.empty() )
+  dqf->modify_terms( quad.cbegin() , lin.cbegin() , std::move( nms ) ,
+                     false , issueMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MasterProblemBlock::set_box( const std::vector< double > & L ,
                                   const std::vector< double > & U )
 {
@@ -4528,8 +4675,8 @@ void MasterProblemBlock::set_box( const std::vector< double > & L ,
 
  if( IsPrimal ) {
   auto chnl = open_channel();
-  for( Index j = 0 ; j < Index( NumVars ) ; ++j )
-   refresh_box_coordinate( j , nullptr , make_par( eModBlck , chnl ) );
+  refresh_box( Range( 0 , Index( NumVars ) ) , nullptr ,
+               make_par( eModBlck , chnl ) );
   close_channel( chnl );
   issue_box_modifications();
   // which coordinates are binary may have changed
@@ -4541,8 +4688,8 @@ void MasterProblemBlock::set_box( const std::vector< double > & L ,
  auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                 : nullptr;
  auto chnl = open_channel();
- for( Index j = 0 ; j < Index( NumVars ) ; ++j )
-  refresh_box_coordinate( j , dqf , make_par( eModBlck , chnl ) );
+ refresh_box( Range( 0 , Index( NumVars ) ) , dqf ,
+              make_par( eModBlck , chnl ) );
  close_channel( chnl );
 
  issue_box_modifications();
@@ -4600,8 +4747,7 @@ void MasterProblemBlock::set_box( std::vector< double > L ,
   }
  // see set_box() above for why the Modification travel in a channel
  auto chnl = open_channel();
- for( Index j = range.first ; j < range.second ; ++j )
-  refresh_box_coordinate( j , dqf , make_par( eModBlck , chnl ) );
+ refresh_box( range , dqf , make_par( eModBlck , chnl ) );
  close_channel( chnl );
 
  if( anyone_there_for( Modification::eModPhys ) ) {
@@ -4899,103 +5045,106 @@ void MasterProblemBlock::set_reference(
  //    per-component delta dF = F_new - F_old with NO per-cut dot product.
  // Vertical rows in iterate form remain raw and receive no shift. Every B^k
  // is walked once, and the update is invisible to the caller.
- /* Every cut of every component has its constant shifted here, i.e., one
-  * Modification per cut at every move of the reference: they travel in one
-  * channel, so that a Solver with a batched form of the change executes the
-  * whole walk in one go rather than one cut at a time. */
- auto chnl = open_channel();
- const auto cpar = make_par( eModBlck , chnl );
-
+ /* The new constants of the rows of a component are written by one
+  * Modification [see PolyhedralFunction::modify_constants()], and the
+  * product with the move is skipped when the reference has not moved, as
+  * after a null step. Every f_alpha_refresh moves they are recomputed from
+  * the raw ones instead [see set_alpha_refresh()]. */
+ const bool had_ref = ( old_x_bar.size() == f_x_bar.size() );
  if( IsPrimal ) {
-  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
-   if( ! pfb )
-    continue;
-   auto & poly = pfb->get_PolyhedralFunction();
-
-   if( ! f_v2_form && old_x_bar.size() == f_x_bar.size() ) {
-    const double dF = ( k < int( old_F.size() ) )
-                      ? ( F_at_x_bar[ k ] - old_F[ k ] )
-                      : F_at_x_bar[ k ];
-    const auto & A = poly.get_A();
-    const auto b = poly.get_b();
-    for( PolyhedralFunction::Index i = 0 ; i < b.size() ; ++i ) {
-     double dot = 0.0;
-     if( i < A.size() ) {
-      const auto & Ai = A[ i ];
-      const std::size_t n = std::min( Ai.size() , f_x_bar.size() );
-      for( std::size_t j = 0 ; j < n ; ++j )
-       dot += Ai[ j ] * ( f_x_bar[ j ] - old_x_bar[ j ] );
-      }
-     const double delta = poly.is_row_vertical( i ) ? dot : dot - dF;
-     if( delta != 0.0 )
-      poly.modify_constant( i , b[ i ] + delta , cpar );
-     }
-    }
-
-   // Refresh finite native lower bounds from their cached physical value.
-   // Absent bounds may be temporary fictitious bounds the caller manages.
-   if( k < int( f_LB_raw.size() ) && std::isfinite( f_LB_raw[ k ] ) )
-    poly.modify_bound( get_stored_constant( k , {} , f_LB_raw[ k ] , false ) );
+  dxbar.clear();
+  if( had_ref && ( ! f_v2_form ) && ( old_x_bar != f_x_bar ) ) {
+   dxbar.resize( f_x_bar.size() );
+   for( std::size_t j = 0 ; j < f_x_bar.size() ; ++j )
+    dxbar[ j ] = f_x_bar[ j ] - old_x_bar[ j ];
    }
-  close_channel( chnl );
-  issue_reference_mod();
-  return;
+  }
+ else
+  if( std::all_of( dxbar.begin() , dxbar.end() ,
+                   []( double v ) { return( v == 0.0 ); } ) )
+   dxbar.clear();
+
+ bool exact = false;
+ if( had_ref && ( f_alpha_refresh > 0 ) &&
+     ( ++f_ref_moves >= f_alpha_refresh ) ) {
+  exact = true;
+  f_ref_moves = 0;
   }
 
- for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-  if( old_x_bar.size() != f_x_bar.size() )
-   break;  // first ever set_reference; old_x_bar empty, nothing to shift
+ // the shift of the stored constant of row i of component k: in the
+ // displacement form A_i . dx plus, unless the row is vertical, - dF in
+ // the primal MP and dF in the dual one, all times the sense of the dual
+ // MP; in the iterate form only the dF of the dual MP
+ const double sense = IsPrimal ? 1.0 : ( IsConvex ? 1.0 : -1.0 );
+ auto new_constants = [ & ]( int k , PolyhedralFunction & poly ,
+                             std::vector< double > & nb ) -> bool {
+  const auto & A = poly.get_A();
+  const auto & b = poly.get_b();
+  nb.assign( b.begin() , b.end() );
+  if( ! had_ref )
+   return( false );
 
+  const double dF = ( k < int( old_F.size() ) )
+                    ? ( F_at_x_bar[ k ] - old_F[ k ] ) : F_at_x_bar[ k ];
+  const bool with_dF = ( ! IsPrimal ) || ( ! f_v2_form );
+  const auto & lts = local_to_slot[ k ];
+  bool changed = false;
+  for( std::size_t i = 0 ; i < nb.size() ; ++i ) {
+   const bool is_vert =
+    poly.is_row_vertical( PolyhedralFunction::Index( i ) );
+   if( exact ) {
+    const int slot = i < lts.size() ? lts[ i ] : -1;
+    if( ( slot >= 0 ) && ( slot < int( f_raw_alpha.size() ) ) &&
+        ( ! std::isnan( f_raw_alpha[ slot ] ) ) ) {
+     nb[ i ] = refreshed_constant( k , A[ i ] , f_raw_alpha[ slot ] ,
+                                   is_vert );
+     changed |= ( nb[ i ] != b[ i ] );
+     continue;
+     }
+    }
+   double dx_dot = 0.0;
+   if( ! dxbar.empty() ) {
+    const auto & Ai = A[ i ];
+    const std::size_t n = std::min( Ai.size() , dxbar.size() );
+    for( std::size_t j = 0 ; j < n ; ++j )
+     dx_dot += Ai[ j ] * dxbar[ j ];
+    }
+   double delta = dx_dot;
+   if( ! is_vert && with_dF )
+    delta += IsPrimal ? - dF : dF;
+   delta *= sense;
+   if( delta == 0.0 )
+    continue;
+   nb[ i ] += delta;
+   changed = true;
+   }
+  return( changed );
+  };
+
+ auto chnl = open_channel();
+ const auto cpar = make_par( eModBlck , chnl );
+ std::vector< double > nb;
+
+ for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
   if( ! pfb )
    continue;
   auto & poly = pfb->get_PolyhedralFunction();
-  const auto & A = poly.get_A();
-  const auto & b = poly.get_b();
 
-  const double dF = ( k < int( old_F.size() ) )
-                    ? ( F_at_x_bar[ k ] - old_F[ k ] )
-                    : F_at_x_bar[ k ];
+  if( new_constants( k , poly , nb ) )
+   poly.modify_constants( nb , Range( 0 , nb.size() ) , cpar );
 
-  // Walk every row. Diagonals receive dF plus the geometric shift; verticals
-  // receive only the geometric shift when their stored x_ref is re-aligned.
-  for( std::size_t i = 0 ; i < b.size() ; ++i ) {
-   const bool is_vert =
-    poly.is_row_vertical( PolyhedralFunction::Index( i ) );
-   double dx_dot = 0.0;
-   if( ! dxbar.empty() ) {  // displacement g-shift ( x_bar - old_x_bar, or
-    const auto & Ai = A[ i ];          // x_bar - x_ref under a lazy reference;
-    const std::size_t n = std::min( Ai.size() , dxbar.size() );  // empty when
-    for( std::size_t j = 0 ; j < n ; ++j )     // deferred or iterate form )
-     dx_dot += Ai[ j ] * dxbar[ j ];
-    }
-   /* The stored constant of a vertical row follows the sense of the master
-    * exactly as a diagonal one does [see get_stored_constant()], so its
-    * geometric shift carries the same sign factor: without it the constant
-    * of every vertical row moves the wrong way at each reference change,
-    * and after one move the row states the opposite half-space. */
-
-   const double delta = ( IsConvex ? 1.0 : -1.0 ) *
-                        ( is_vert
-                          ? ( ( ( ! f_v2_form ) && ( ! dxbar.empty() ) )
-                              ? dx_dot : 0.0 )
-                          : ( dF + dx_dot ) );
-   if( delta == 0.0 )
-    continue;
-   poly.modify_constant( PolyhedralFunction::Index( i ) , b[ i ] + delta ,
-                         cpar );
-   }
-
-  // also refresh the per-cmp gamma * ( F_k(x_bar) - LB ) coefficient: the
-  // raw LB^k is invariant under the reference move, only the ( F - LB )
-  // linearization-error form changes (same frame as set_LB and the diagonal
-  // cuts). Skip when the bound is genuinely absent (raw == -INF)
-  if( k < int( f_LB_raw.size() ) ) {
-   const double LB_raw = f_LB_raw[ k ];
-   if( std::isfinite( LB_raw ) )
-    poly.modify_bound( ( IsConvex ? 1.0 : -1.0 ) *
-                       ( F_at_x_bar[ k ] - LB_raw ) );
+  // the raw LB^k does not move with the reference, its stored form does
+  // (the frame of set_LB() and of the diagonal cuts); an absent bound
+  // (raw == -INF) may be a fictitious one the caller manages
+  if( ( k < int( f_LB_raw.size() ) ) && std::isfinite( f_LB_raw[ k ] ) ) {
+   if( IsPrimal )
+    poly.modify_bound( get_stored_constant( k , {} , f_LB_raw[ k ] ,
+                                            false ) );
+   else
+    if( had_ref )
+     poly.modify_bound( ( IsConvex ? 1.0 : -1.0 ) *
+                        ( F_at_x_bar[ k ] - f_LB_raw[ k ] ) );
    }
   }
 
@@ -5050,15 +5199,15 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
   if( f_v2_form || ( ! f_rho.empty() ) )
    f_primal_objective_dirty = true;
 
-  // the box moves with x_bar in translated form, and with the trust region
+  // the box moves with x_bar in translated form, and with the trust region:
+  // two sides per coordinate, in one channel
   if( ( ( ! f_v2_form ) || ( StblType == kTrustRegion ) ) &&
-      ( int( Bounds_d.size() ) == NumVars ) )
-   for( int j = 0 ; j < NumVars ; ++j ) {
-    double lhs , rhs;
-    primal_box( Index( j ) , lhs , rhs );
-    Bounds_d_idx[ j ]->set_lhs( lhs );
-    Bounds_d_idx[ j ]->set_rhs( rhs );
-    }
+      ( int( Bounds_d.size() ) == NumVars ) ) {
+   auto chnl = open_channel();
+   refresh_box( Range( 0 , Index( NumVars ) ) , nullptr ,
+                make_par( eModBlck , chnl ) );
+   close_channel( chnl );
+   }
 
   // and so do the local branching, the linear constraints and the
   // absorbed BendersBFunction rows
@@ -5117,14 +5266,27 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ( ! iterate ) && ( f_xref_tol > 0.0 ) &&
                    ( int( f_x_ref.size() ) == NumVars );
- for( int j = 0 ; j < NumVars ; ++j ) {
-  double lin_coeff = 0.0;
-  if( iterate )
-   lin_coeff = sgn * f_x_bar[ j ];
-  else if( lazy )
-   lin_coeff = sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
-  dqf->modify_term( DQuadFunction::Index( z_obj_idx[ j ] ) ,
-                    lin_coeff / z_scale() , quad_coeff );
+ // the terms that change, in one Modification
+ {
+  std::vector< DQuadFunction::Coefficient > lin , quad;
+  Subset nms;
+  for( int j = 0 ; j < NumVars ; ++j ) {
+   double lin_coeff = 0.0;
+   if( iterate )
+    lin_coeff = sgn * f_x_bar[ j ];
+   else if( lazy )
+    lin_coeff = sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
+   lin_coeff /= z_scale();
+   const auto i = DQuadFunction::Index( z_obj_idx[ j ] );
+   if( ( dqf->get_linear_coefficient( i ) == lin_coeff ) &&
+       ( dqf->get_quadratic_coefficient( i ) == quad_coeff ) )
+    continue;
+   lin.push_back( lin_coeff );
+   quad.push_back( quad_coeff );
+   nms.push_back( i );
+   }
+  if( ! nms.empty() )
+   dqf->modify_terms( quad.cbegin() , lin.cbegin() , std::move( nms ) );
   }
 
  // refresh the Lambda-box slack coefficients: in the displacement form
@@ -5138,9 +5300,12 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  if( ( int( s_plus_obj_idx.size() ) == NumVars ) &&
      ( int( s_minus_obj_idx.size() ) == NumVars ) &&
      ( ( ! f_L.empty() ) || ( ! f_U.empty() ) ||
-       ( StblType == kTrustRegion ) ) )
-  for( int j = 0 ; j < NumVars ; ++j )
-   refresh_box_coordinate( Index( j ) , dqf , eModBlck );
+       ( StblType == kTrustRegion ) ) ) {
+  auto chnl = open_channel();
+  refresh_box( Range( 0 , Index( NumVars ) ) , dqf ,
+               make_par( eModBlck , chnl ) );
+  close_channel( chnl );
+  }
 
  // and so do the sides of the linear constraints
  refresh_linear_constraint_sides( eModBlck );
@@ -7615,8 +7780,7 @@ void MasterProblemBlock::set_t( double t )
   if( ( int( s_plus_obj_idx.size() ) == NumVars ) &&
       ( int( s_minus_obj_idx.size() ) == NumVars ) ) {
    auto tpar = open_if_needed( eNoBlck , 2 * NumVars );
-   for( int j = 0 ; j < NumVars ; ++j )
-    refresh_box_coordinate( Index( j ) , dqf , tpar );
+   refresh_box( Range( 0 , Index( NumVars ) ) , dqf , tpar );
    close_if_needed( tpar , 2 * NumVars );
    }
   issue_t_mod();
