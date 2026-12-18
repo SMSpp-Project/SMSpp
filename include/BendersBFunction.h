@@ -701,13 +701,20 @@ class BendersBFunction : public C05Function , public Block {
   *   the inner Block, i.e., as the Solution Configuration in its BlockConfig
   *   asks, and a linearization is computed out of the dual values of the
   *   RowConstraint of the inner Block that its Solution writes back there.
-  *   Hence, that Solution Configuration has to ask for (at least) the dual
-  *   values: one that only holds the values of the Variable (as the
+  *   The coefficients and the constant of each linearization are computed
+  *   when it is stored, as get_linearization_coefficients() and
+  *   get_linearization_constant() give them then, and kept: a linearization read by name is the one that was stored,
+  *   whatever the Solution holds. They are computed again out of the
+  *   Solution only after a change of the data of the BendersBFunction (the
+  *   constants after a change of b or of the sides of the inner Block, the
+  *   coefficients after a change of A or of its rows): for this, that
+  *   Solution Configuration has to ask for (at least) the dual values, as
+  *   one that only holds the values of the Variable (as the
   *   ColVariableSolution that an AbstractBlock gives without a
   *   Configuration) leaves in the inner Block the dual values of its last
-  *   solve, and each linearization of the global pool is then computed as
-  *   that one. This is not checked, and it is the responsibility of whoever
-  *   configures the inner Block.
+  *   solve, and the linearizations are then computed as that one. This is
+  *   not checked, and it is the responsibility of whoever configures the
+  *   inner Block.
   *
   * - intLinComp [7]: This parameter, coded bit-wise, determines how
   *                   linearizations are computed. This parameter specifies
@@ -2830,6 +2837,42 @@ void print( std::ostream & output ) override {
 
   void invalidate( void ) {
    linearization_constants.assign( linearization_constants.size() , NaN );
+   drop_coefficients();
+   }
+
+/*--------------------------------------------------------------------------*/
+  /// keeps the coefficients of the linearization with the given name
+  /** Keeps \p g as the coefficients of the linearization with the given
+   * name, divided by the weight of the inner Block [see inner_weight()]:
+   * they are those of the dual values the inner Block held when the
+   * linearization was stored, whatever its Solution keeps. */
+
+  void set_coefficients( Index name , std::vector< FunctionValue > && g ) {
+   if( name >= v_coeffs.size() )
+    throw( std::invalid_argument( "GlobalPool::set_coefficients: "
+                                  "linearization with name " +
+                                  std::to_string( name ) +
+                                  " does not exist." ) );
+   v_coeffs[ name ] = std::move( g );
+   }
+
+/*--------------------------------------------------------------------------*/
+  /// the coefficients kept for the given name, or nullptr if none
+  const std::vector< FunctionValue > * get_coefficients( Index name ) const {
+   if( ( name >= v_coeffs.size() ) || v_coeffs[ name ].empty() ||
+       std::isnan( linearization_constants[ name ] ) )
+    return( nullptr );
+   return( & v_coeffs[ name ] );
+   }
+
+/*--------------------------------------------------------------------------*/
+  /// drops the coefficients kept, when the rows of A change
+  /** The coefficients of each linearization are computed again out of its
+   * Solution, which then has to hold the dual values [see intGPMaxSz]. */
+
+  void drop_coefficients( void ) {
+   for( auto & g : v_coeffs )
+    g.clear();
    }
 
 /*--------------------------------------------------------------------------*/
@@ -2915,6 +2958,9 @@ void print( std::ostream & output ) override {
 
   std::vector< bool > is_diagonal;
   ///< indicates whether a linearization is diagonal
+
+  std::vector< std::vector< FunctionValue > > v_coeffs;
+  ///< coefficients of each linearization per unit weight, empty if none
 
  }; // end( class( GlobalPool ) )
 
@@ -3170,6 +3216,20 @@ void print( std::ostream & output ) override {
   *        pool. */
 
  void write_dual_solution_from_global_pool( Index name );
+
+/*--------------------------------------------------------------------------*/
+ /// the coefficients kept in the global pool for \p name, if any
+ /** Returns the coefficients, per unit weight [see inner_weight()], of the
+  * linearization with the given name as they were when it was stored, or
+  * nullptr if the global pool keeps none for it (or \p name is Inf)
+  * [see GlobalPool::set_coefficients()]. */
+
+ const std::vector< FunctionValue > * kept_coefficients( Index name ) const {
+  if( name == Inf< Index >() )
+   return( nullptr );
+  const auto kg = global_pool.get_coefficients( name );
+  return( ( kg && ( kg->size() == v_x.size() ) ) ? kg : nullptr );
+  }
 
 /*--------------------------------------------------------------------------*/
 

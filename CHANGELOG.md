@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the box slacks, in the primal one (proximal and trust region) the
   difference between the aggregate of the rows and z*
 
+- `C05SumFunction::set_current_combination()`, which makes the current
+  linearization of the group the sum of given diagonal linearizations of
+  the members (or of the horizontal ones at their bounds), whatever their
+  names, so that a solver can build from the pools of the members the
+  largest linearization of the group at a point and store it
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -452,6 +458,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   components by the mass of their rows, by which they are divided, where it
   took them divided, so that it is right also when the global lower bound
   row takes some of the mass
+
+- `BendersBFunction` computes the coefficients and the constant of a
+  linearization when it stores it in the global pool and keeps them with
+  it, so that a linearization read by name is the one that was stored;
+  before, when the `Solution` of the inner `Block` held no dual values
+  (e.g., a `ColVariableSolution`), every linearization of the pool was read
+  as the one of the last solve. They are computed again out of the
+  `Solution` only after a change of `A`, of `b` or of the sides
 
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
