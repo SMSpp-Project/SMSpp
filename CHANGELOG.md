@@ -380,6 +380,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock::get_aggregated_alpha( k )` with k >= 0 in the primal
+  master is < z*[k] , d* > - v*[k], divided by the mass of the rows as
+  `get_aggregated_subgradient( k )` is, where it subtracted lambda v*[k] as
+  if z*[k] were not divided, which with lambda other than 1 gave neither the
+  raw nor the normalized error
+
+- the Doxygen of `MasterProblemBlock` says what the code does:
+  `get_aggregated_alpha()`, `get_raw_aggregated_alpha()`,
+  `get_raw_aggregated_alpha_with_LB()`, `get_z_vector()` and
+  `get_aggregated_subgradient()` on the mass they divide by and the form
+  they work in, `has_pinned_empty_cmp()` on the normalization
+  lambda + r - omega = 1, `set_f_lev()` on the sign of the level term,
+  `set_x_bar()` on what it moves in the primal master, `set_linear_part()`
+  on the term lambda b_j of the coupling rows, `set_C()`, which a caller
+  that translates the bounds itself need not call, `set_v2_form()` on the
+  constants of the iterate form, and the stabilizations that
+  `CreatePrimalMP()` and `CreateDualMP()` build, #kNone included; that of
+  `C05SumFunction::set_member_runner()` gives the thresholds, 10^-3 s
+  without the pool and 10^-5 s with it, of the parallel evaluation
+
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
   twice, so that an unbounded side of a box now gives an infinite constant

@@ -279,11 +279,13 @@ class C05SumFunction : public C05Function , public Observer
  /// gives the group the threads of whoever drives it
  /** Sets what the group uses to evaluate a member on another thread. On its
   * own the group starts a thread for each of them, which costs of the order
-  * of 10^-4 seconds and is therefore worth it only for members that cost
-  * more than that; a solver that keeps a pool of threads alive can hand it
-  * over here, the cost of using one becoming that of a queue and the
-  * threads of the two levels being the same ones, so that they are not
-  * contended. Passing nothing puts the group back to starting its own. */
+  * of 10^-4 seconds, and evaluates the members in parallel only when the
+  * time of a member, averaged over the evaluations so far, is above 10^-3
+  * seconds; a solver that keeps a pool of threads alive can hand it over
+  * here, the cost of using one becoming that of a queue, and the threshold
+  * 10^-5 seconds, the threads of the two levels being the same ones, so
+  * that they are not contended. Passing nothing puts the group back to
+  * starting its own. */
 
  void set_member_runner( MemberRunner run = {} ) {
   f_run_member = std::move( run );
