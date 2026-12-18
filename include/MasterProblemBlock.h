@@ -1246,6 +1246,29 @@ class MasterProblemBlock : public Block {
  [[nodiscard]] std::vector< double > get_z_vector( void ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// returns the multipliers of the sides of the box [ L , U ]
+ /** At the optimum of the master the aggregate z* of get_z_vector() is
+  * \f$ z^* = c - lo + up \f$, where \f$ c \f$ is the combination of the
+  * rows of the model (and of the normals of the linear constraints) and
+  * \f$ lo_j \geq 0 \f$, \f$ up_j \geq 0 \f$ are the multipliers of
+  * \f$ x_j \geq L_j \f$ and \f$ x_j \leq U_j \f$, normalized as z*; those
+  * of the sides of the trust region are not among them, they are part of
+  * z* [see #kTrustRegion]. Hence \f$ c = z^* + lo - up \f$, which is what
+  * a bound by sign over [ L , U ] needs [see BundleSolver]. \p lo and \p up
+  * are resized to NumVars, 0 on the infinite sides.
+  *
+  * In the dual form they are the box slacks \f$ s^+ \f$, \f$ s^- \f$
+  * divided by aggregate_mass(); in the primal form, under #kProximal (not
+  * the pure level form) and #kTrustRegion, they are the difference between
+  * the aggregate of the rows, read from the dual values of the rows, and
+  * z*, on the side of [ L , U ] where d*_j lies. Returns false, with \p lo
+  * and \p up at 0, in the other primal cases. Meaningful only after
+  * solve_master(). */
+
+ bool get_box_multipliers( std::vector< double > & lo ,
+                           std::vector< double > & up ) const;
+
+/*--------------------------------------------------------------------------*/
  /// returns Z[k] = sum_i theta^k_i * g^k_i for the k-th hard component
  /** Materialises in a fresh std::vector<double> of length NumVars the
   * aggregated subgradient of the k-th hard component, i.e. the convex
@@ -3020,6 +3043,9 @@ class MasterProblemBlock : public Block {
                     ///< true if the linear part b is not 0
 
  void primal_box( Index j , double & lhs , double & rhs ) const;
+
+ std::vector< double > primal_rows_aggregate( void ) const;
+                    ///< the aggregate of the rows in the primal MP, raw
 
  /// the global lower bound in the frame of the stability centre
  /** The value of the global lower bound row minus the value of the model at

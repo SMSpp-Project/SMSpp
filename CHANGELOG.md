@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MasterProblemBlock::get_box_multipliers()`, the multipliers of the
+  sides of the box [ L , U ] at the optimum of the master, normalized as
+  `get_z_vector()`, so that z* plus those of the lower sides minus those of
+  the upper ones is the aggregate of the rows of the model: in the dual form
+  the box slacks, in the primal one (proximal and trust region) the
+  difference between the aggregate of the rows and z*
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -379,6 +386,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- the aggregate z* of `MasterProblemBlock::get_z_vector()` under the trust
+  region in the primal form multiplies the aggregates of the hard
+  components by lambda, as it does b, where it took them divided by it, so
+  that it is right also when the global lower bound row takes some of the
+  mass
 
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value

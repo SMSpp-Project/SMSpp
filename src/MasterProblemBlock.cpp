@@ -3447,54 +3447,7 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
   // A quadratic 0-th component adds its gradient rho * ( x_bar + d* ) at
   // the solution [see set_zeroth_quadratic()], with the mass of b.
   out = get_d_vector();
-  std::vector< double > agg( NumVars , 0.0 );
-  if( int( f_linear_part.size() ) == NumVars ) {
-   // b has the mass lambda of the rows, less than one when the global
-   // lower bound row takes some of it
-   const double lambda = get_lambda();
-   for( int j = 0 ; j < NumVars ; ++j )
-    agg[ j ] = lambda * f_linear_part[ j ];
-   }
-  if( ( int( f_rho.size() ) == NumVars ) &&
-      ( int( f_x_bar.size() ) == NumVars ) ) {
-   const double lambda = get_lambda();
-   for( int j = 0 ; j < NumVars ; ++j )
-    agg[ j ] += lambda * f_rho[ j ] * ( f_x_bar[ j ] + out[ j ] );
-   }
-  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-   const auto zk = get_aggregated_subgradient( k );
-   for( int j = 0 ; j < std::min( NumVars , int( zk.size() ) ) ; ++j )
-    agg[ j ] += zk[ j ];
-   }
-  // the dual value is the coefficient of the row in the Lagrangian of a
-  // minimization, hence of the opposite sign in a maximization
-  const double sgn = IsConvex ? 1.0 : -1.0;
-  for( const auto & row : EasyBBFRows ) {
-   const double pi = sgn * row.cns->get_dual();
-   if( pi == 0.0 )
-    continue;
-   for( int j = 0 ; j < std::min( NumVars , int( row.A_row.size() ) ) ; ++j )
-    agg[ j ] += pi * row.A_row[ j ];
-   }
-  // the linear constraints are rows of the feasible set, not of the model:
-  // what is balanced against the box is the aggregate plus their part of
-  // the normal cone, i.e., A_i times their multiplier
-  if( LinCns.size() == f_lc_A.size() ) {
-   Index i = 0;
-   for( const auto & row : LinCns ) {
-    const double pi = sgn * row.get_dual();
-    if( pi != 0.0 )
-     for( const auto & [ j , a ] : f_lc_A[ i ] )
-      agg[ j ] += pi * a;
-    ++i;
-    }
-   }
-  // and so are the rows binding the hosted Block, where d_j has -1
-  if( HostCns.size() == Index( NumVars ) ) {
-   Index j = 0;
-   for( const auto & row : HostCns )
-    agg[ j++ ] -= sgn * row.get_dual();
-   }
+  const auto agg = primal_rows_aggregate();
 
   for( Index j = 0 ; j < Index( NumVars ) ; ++j ) {
    double lhs , rhs;
@@ -3576,6 +3529,138 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
   out.push_back( normalize_level_z ? zj.get_value() / eta
                                     : zj.get_value() / z_scale() );
  return( out );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< double > MasterProblemBlock::primal_rows_aggregate( void ) const
+{
+ // the raw combination of the rows of the primal MP, with the mass of
+ // z* = - d* / t: b and rho with the mass lambda of the rows of each
+ // component (less than one when the global lower bound row takes some of
+ // it), the aggregates of the B^k (which get_aggregated_subgradient()
+ // divides by lambda), the absorbed rows of the BendersBFunction, the
+ // linear constraints and the rows binding the hosted Block
+ const auto d = get_d_vector();
+ std::vector< double > agg( NumVars , 0.0 );
+ const double lambda = get_lambda();
+ if( int( f_linear_part.size() ) == NumVars )
+  for( int j = 0 ; j < NumVars ; ++j )
+   agg[ j ] = lambda * f_linear_part[ j ];
+ if( ( int( f_rho.size() ) == NumVars ) &&
+     ( int( f_x_bar.size() ) == NumVars ) && ( int( d.size() ) == NumVars ) )
+  for( int j = 0 ; j < NumVars ; ++j )
+   agg[ j ] += lambda * f_rho[ j ] * ( f_x_bar[ j ] + d[ j ] );
+ const double zk_mass = ( ( lambda != 1.0 ) && ( lambda > 0.0 ) ) ? lambda
+                                                                   : 1.0;
+ for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
+  const auto zk = get_aggregated_subgradient( k );
+  for( int j = 0 ; j < std::min( NumVars , int( zk.size() ) ) ; ++j )
+   agg[ j ] += zk_mass * zk[ j ];
+  }
+ // the dual value is the coefficient of the row in the Lagrangian of a
+ // minimization, hence of the opposite sign in a maximization
+ const double sgn = IsConvex ? 1.0 : -1.0;
+ for( const auto & row : EasyBBFRows ) {
+  const double pi = sgn * row.cns->get_dual();
+  if( pi == 0.0 )
+   continue;
+  for( int j = 0 ; j < std::min( NumVars , int( row.A_row.size() ) ) ; ++j )
+   agg[ j ] += pi * row.A_row[ j ];
+  }
+ // the linear constraints are rows of the feasible set, not of the model:
+ // what is balanced against the box is the aggregate plus their part of
+ // the normal cone, i.e., A_i times their multiplier
+ if( LinCns.size() == f_lc_A.size() ) {
+  Index i = 0;
+  for( const auto & row : LinCns ) {
+   const double pi = sgn * row.get_dual();
+   if( pi != 0.0 )
+    for( const auto & [ j , a ] : f_lc_A[ i ] )
+     agg[ j ] += pi * a;
+   ++i;
+   }
+  }
+ // and so are the rows binding the hosted Block, where d_j has -1
+ if( HostCns.size() == Index( NumVars ) ) {
+  Index j = 0;
+  for( const auto & row : HostCns )
+   agg[ j++ ] -= sgn * row.get_dual();
+  }
+ return( agg );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MasterProblemBlock::get_box_multipliers( std::vector< double > & lo ,
+                                              std::vector< double > & up )
+ const
+{
+ lo.assign( NumVars , 0.0 );
+ up.assign( NumVars , 0.0 );
+ // the sides of [ L , U ], not those of the trust region
+ const auto has_L = [ this ]( Index j ) {
+  return( ( j < f_L.size() ) && std::isfinite( f_L[ j ] ) &&
+          ( ! trust_region_side( j , true ) ) );
+  };
+ const auto has_U = [ this ]( Index j ) {
+  return( ( j < f_U.size() ) && std::isfinite( f_U[ j ] ) &&
+          ( ! trust_region_side( j , false ) ) );
+  };
+
+ if( ! IsPrimal ) {
+  // z* - lambda b + s^+ - s^- - ... = 0 [see CreateDualMP()]: the rows are
+  // z* + s^+ - s^-, divided by the mass as z* is [see get_z_vector()]
+  const double mass = aggregate_mass();
+  const double scale = ( mass != 1.0 ) ? mass : 1.0;
+  if( ! ( ( scale > 0.0 ) && std::isfinite( scale ) ) )
+   return( false );
+  const auto n = std::min( { Index( NumVars ) ,
+                             Index( Var_s_plus_idx.size() ) ,
+                             Index( Var_s_minus_idx.size() ) } );
+  for( Index j = 0 ; j < n ; ++j ) {
+   if( has_L( j ) )
+    lo[ j ] = std::max( 0.0 , Var_s_plus_idx[ j ]->get_value() ) / scale;
+   if( has_U( j ) )
+    up[ j ] = std::max( 0.0 , Var_s_minus_idx[ j ]->get_value() ) / scale;
+   }
+  return( true );
+  }
+
+ // primal form: z* = - d* / t has the mass lambda + r = 1 under the
+ // proximal stabilization, and so has the aggregate under the trust region;
+ // with a level row it has not, and z* is not normalized
+ if( ! ( ( StblType == kTrustRegion ) ||
+         ( ( StblType == kProximal ) && ( t_stab > 0.0 ) &&
+           std::isfinite( t_stab ) ) ) )
+  return( false );
+
+ const auto d = get_d_vector();
+ const auto z = get_z_vector();
+ if( ( int( d.size() ) != NumVars ) || ( int( z.size() ) != NumVars ) )
+  return( false );
+ const auto agg = primal_rows_aggregate();
+
+ for( Index j = 0 ; j < Index( NumVars ) ; ++j ) {
+  double lhs , rhs;
+  primal_box( j , lhs , rhs );
+  if( f_v2_form ) {  // the box is in the frame of x, d* is not
+   lhs -= f_x_bar[ j ];
+   rhs -= f_x_bar[ j ];
+   }
+  const double tol = 1e-9 * std::max( { 1.0 , std::abs( lhs ) ,
+                                        std::abs( rhs ) } );
+  // by stationarity the rows are z* plus minus the normal of the box
+  const double w = agg[ j ] - z[ j ];
+  if( std::isfinite( lhs ) && ( d[ j ] <= lhs + tol ) ) {
+   if( has_L( j ) )
+    lo[ j ] = std::max( 0.0 , w );
+   }
+  else
+   if( std::isfinite( rhs ) && ( d[ j ] >= rhs - tol ) && has_U( j ) )
+    up[ j ] = std::max( 0.0 , - w );
+  }
+ return( true );
  }
 
 /*--------------------------------------------------------------------------*/
