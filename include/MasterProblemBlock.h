@@ -1195,13 +1195,13 @@ class MasterProblemBlock : public Block {
   * identity < z*[k] , d* > = v*[k] + Sigma_k instead.
   *
   * \p k in [0, NoHardCmps) gives Sigma_k divided by the mass of the rows of
-  * component k, i.e., lambda [see get_lambda()], or the multiplier of the
-  * level row in pure level, as get_aggregated_subgradient( k ) is, in both
-  * forms. \p k == -1 (default) gives the total: in the dual MP it adds to
-  * the sum over the hard components the error F( x_bar ) - LB of the global
-  * lower bound row with its multiplier r, the slacks at x_bar of the box
-  * and of the linear constraints with their multipliers and the part of
-  * the easy components, and divides by aggregate_mass(), save under
+  * component k [see get_component_mass()], as
+  * get_aggregated_subgradient( k ) is, in both forms. \p k == -1 (default)
+  * gives the total: in the dual MP it adds to the sum over the hard
+  * components the error F( x_bar ) - LB of the global lower bound row with
+  * its multiplier r, the slacks at x_bar of the box and of the linear
+  * constraints with their multipliers and the part of the easy components,
+  * and divides by aggregate_mass(), save under
   * #kProximal, where it is read from the objective of the master; in the
   * primal MP it is < z* , d* > - lambda v* - r ( LB - F( x_bar ) ), which is
   * not divided by any mass. Meaningful only after solve_master(). */
@@ -1224,11 +1224,11 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// returns sum_i theta_i alpha_i + gamma LB for the k-th hard component
  /** This is the raw constant of the aggregate cut of component k, which
-  * divided by the mass is the constant of the cut whose subgradient is
-  * get_aggregated_subgradient( k ), in both forms. The theta part is the
-  * same raw aggregate returned by
-  * get_raw_aggregated_alpha(k); the gamma contribution is the horizontal
-  * lower-bound cut, if a genuine finite LB^k is installed. */
+  * divided by get_component_mass( k ) is the constant of the cut whose
+  * subgradient is get_aggregated_subgradient( k ), in both forms. The theta
+  * part is the same raw aggregate returned by get_raw_aggregated_alpha(k);
+  * the gamma contribution is the horizontal lower-bound cut, if a genuine
+  * finite LB^k is installed. */
 
  [[nodiscard]] double get_raw_aggregated_alpha_with_LB( int k ) const;
 
@@ -1238,7 +1238,12 @@ class MasterProblemBlock : public Block {
   * 0) or the sum over every k (\p k == -1). In the dual MP the same quantity
   * is read from the dual optimality identities: proximal uses d* = -t z*,
   * while pure level uses d* = -eta z* because the level row multiplier carries
-  * the aggregate mass. Meaningful only after solve_master(). */
+  * the aggregate mass. \p k is the index of the component among all of them,
+  * the easy ones included [see the is_easy of configure()], which is the
+  * index among the hard ones when there are no easy ones; for an easy
+  * component the value at x_bar + d* is returned, which the master knows
+  * exactly, rather than a predicted decrease. Meaningful only after
+  * solve_master(). */
 
  [[nodiscard]] double get_FiBLambda( int k = -1 ) const;
 
@@ -1264,10 +1269,10 @@ class MasterProblemBlock : public Block {
  /** Materialises in a fresh std::vector<double> of length NumVars the
   * aggregated subgradient of the k-th hard component, i.e., the combination
   * of all the rows g^k_i of B^k, the vertical ones included, weighted by
-  * their optimal multipliers theta^k_i and divided by the mass lambda [see
-  * get_lambda()], or by the multiplier of the level row in pure level, in
-  * both forms. Meaningful only after solve_master(); returns an all-zero
-  * vector when \p k is out of range. */
+  * their optimal multipliers theta^k_i and divided by the mass of the rows
+  * of the component [see get_component_mass()], in both forms. Meaningful
+  * only after solve_master(); returns an all-zero vector when \p k is out
+  * of range. */
 
  [[nodiscard]] std::vector< double > get_aggregated_subgradient( int k ) const;
 
@@ -1495,7 +1500,14 @@ class MasterProblemBlock : public Block {
   * The two sides may still be poked individually via the lower-level
   * set_x_bar() / set_F_at_x_bar() if a partial refresh is genuinely
   * meaningful (e.g. the very first call when F_k( x_bar ) is not yet known),
-  * but the supported pattern is the atomic one. */
+  * but the supported pattern is the atomic one.
+  *
+  * An entry of \p F_at_x_bar that is not finite (a centre whose value is
+  * not known yet, or a component found unbounded) is no reference: the
+  * stored constants of that component are expressions of F_k( x_bar ) and
+  * would become NaN [inf - inf], hence the component keeps the reference
+  * value it has, which is only the origin the stored constants are measured
+  * from, and gets the geometric shift of the move of x_bar alone. */
 
  void set_reference( const std::vector< double > & x_bar ,
                      const std::vector< double > & F_at_x_bar );
@@ -2124,9 +2136,26 @@ class MasterProblemBlock : public Block {
  /// returns the physical gamma multiplier of the k-th hard component
  /** The PFB stores gamma in the same locally-scaled units as its internal
   * normalization row. Multiplying it by get_v_scale() maps it back to the
-  * physical mass where sum_i theta_i + gamma = lambda. */
+  * physical mass where sum_i theta_i + gamma = lambda. In the primal MP
+  * it is the rest lambda - sum_i theta_i (the multiplier of the level row
+  * less r in pure level) where v^k is at its bound, and 0 where the bound
+  * is not set or not active, as complementary slackness has it. */
 
  [[nodiscard]] double get_gamma( int k ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// returns the mass of the rows of the k-th hard component
+ /** The sum of the multipliers of the diagonal rows of the k-th hard
+  * component and of gamma^k [see get_gamma()], which is lambda [see
+  * get_lambda()], or the multiplier of the level row less r in pure level,
+  * up to the errors of the multipliers: the aggregate of the component
+  * [see get_aggregated_subgradient() and get_aggregated_alpha()] is divided
+  * by it, as it has to be to be a convex combination of its rows, i.e., a
+  * linearization below the function, also where lambda is small and the
+  * errors are not. 0 if \p k is out of range. Meaningful only after
+  * solve_master(). */
+
+ [[nodiscard]] double get_component_mass( int k ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns the current optimal value of r

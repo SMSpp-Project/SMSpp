@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MasterProblemBlock::get_component_mass( k )`, the sum of the
+  multipliers of the diagonal rows of the k-th hard component and of its
+  lower bound, by which `get_aggregated_subgradient( k )`,
+  `get_aggregated_alpha( k )` and the aggregate of `BundleSolver` divide,
+  so that the aggregate is a convex combination of the rows also where the
+  errors of the multipliers are not small with respect to lambda
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -379,6 +386,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `MasterProblemBlock::get_FiBLambda( k )` takes k as the index among all
+  the components, as `BundleSolver` gives it, where it took it as the
+  index among the hard ones: with an easy component before a hard one the
+  predicted decrease of the hard one was +INF, or that of another one
+
+- `MasterProblemBlock::set_reference()` keeps the reference value of a
+  component whose new one is not finite (a centre whose value is not known
+  yet, a component found unbounded), where it made the stored constants of
+  its rows NaN
+
+- `MasterProblemBlock::get_gamma( k )` in the primal master is 0 where the
+  bound of v^k is not active, and otherwise lambda less the multipliers of
+  the diagonal rows, also with a global lower bound row (lambda = 1 - r):
+  it was 1 less those multipliers, i.e., r, or the errors of the dual
+  values, which times F_k( x_bar ) - LB^k lowered the constant of the
+  aggregate
 
 - `MasterProblemBlock::get_aggregated_alpha( k )` with k >= 0 in the primal
   master is < z*[k] , d* > - v*[k], divided by the mass of the rows as
