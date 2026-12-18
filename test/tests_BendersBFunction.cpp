@@ -1103,6 +1103,38 @@ static void test_cone_refused( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* intLPMaxSz has to be positive and intGPMaxSz not negative, and the
+ * message of a refused value says so [see BendersBFunction::set_par()]. */
+
+static void test_pool_sizes_refused( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ f.attach_BoxSolver();
+
+ const auto message = [ & f ]( BBF::idx_type par , int value ) {
+  try { f.bbf->set_par( par , value ); }
+  catch( const std::invalid_argument & e ) {
+   return( std::string( e.what() ) );
+   }
+  return( std::string() );
+  };
+
+ for( int v : { 0 , -1 } ) {
+  const auto what = message( BBF::intLPMaxSz , v );
+  expect( what.find( "must be positive" ) != std::string::npos ,
+	  "intLPMaxSz " + std::to_string( v ) + " refused with \"" + what +
+	  "\"" );
+  }
+ const auto what = message( BBF::intGPMaxSz , -1 );
+ expect( what.find( "must be non-negative" ) != std::string::npos ,
+	 "intGPMaxSz -1 refused with \"" + what + "\"" );
+ expect( message( BBF::intGPMaxSz , 0 ).empty() , "intGPMaxSz 0 refused" );
+
+ std::cout << "pool sizes refused: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1117,6 +1149,7 @@ int main( int argc , char ** argv )
  test_BendersBlock_round_trip();
  test_sparse_round_trip();
  test_cone_refused();
+ test_pool_sizes_refused();
 
  while( ! given.empty() )
   given.pop_back();

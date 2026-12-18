@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
+  module declares a class wrapping an optional external library: where the
+  objects of the module go in its shared library, the class goes in a
+  plugin of its own, `D/obj/lib<name>.so`, made by the rule of that library
+  together with its table, which the tool `smspp_plugin_names` (made by the
+  makefiles too) writes in `obj/` of the core, next to `libSMS++`, and its
+  libraries are taken out of those of the module, as with CMake; a program
+  that links the objects of the module as they are (by its `makefile-s`)
+  links the class and its libraries as before. `SMSppSOlib` leaves as they
+  are the objects that are in no `obj/` of a module (e.g., those of a
+  program), so that a program calls it on its own objects, and takes the
+  object of a module reached by two paths once
+
+- `smspp_backend( <module> <name> <var> )` of `SMSppModule.cmake`, which
+  gives the target of a class wrapping an optional external library: with
+  the shared libraries the plugin `<name>`, linked to the library of the
+  module and taking its version, so that neither the module nor whoever
+  links it needs the external library, and with the static ones the
+  library of the module; and `smspp_link_modules( <target> <name> ... )`,
+  which links `<target>` to the library of each module named that is there
+  and is static, those that are shared being loaded as plugins when the
+  factory is asked for one of their classes
+
 - `ConeConstraint`, the Constraint \( F x + g \in K \) with \( K \) a
   closed convex cone, and its four cones of vectors: `SOConeConstraint`,
   `RotatedSOConeConstraint`, `ExponentialConeConstraint` (in the order
@@ -387,6 +410,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vector is never empty, while an empty one is allowed (and used by
   `BranchAndXSolver` as a leaf) after a `compute()` that has solved the
   node; it also states the covering that the children have to satisfy.
+- `Block::read_lock()`, after sleeping on the mutex held by a read-write
+  lock of another thread, kept the mutex while trying again, and locked it
+  a second time from the same thread: it now releases it at once, as
+  `lock()` does when its retry fails
+
+- `Block::map_back_Modification()` by default sought the Block of the
+  `Modification`, which is one of the R3 Block, among the sub-Block of
+  this, hence it never mapped anything; it now seeks it among the sub-Block
+  of the R3 Block and asks the sub-Block of this in the same position
+
+- `Block::is_sol_feasible()` and `Block::is_sol_optimal()` saved the state
+  of the Block with `get_Solution()`, which follows the `BlockConfig` and
+  may hold less than the `Solution` checked, leaving in the Block the part
+  it did not hold; the state is now read by a copy of the checked
+  `Solution`, so that all it writes is put back
+
+- `LagBFunction` gave its inner `Solver` the cutoffs c / W, while its value
+  is W v + y b: with constant terms in the relaxed rows the cutoffs are now
+  ( c - y b ) / W
+
+- `LagBFunction::set_par()` refuses an `intLPMaxSz` that is not positive
+  and a negative `intGPMaxSz`, as `BendersBFunction` does; the message of
+  `BendersBFunction` for `intLPMaxSz` says "must be positive"
+
+- `LagBFunction::get_upper_estimate()` with no inner `Solver` returns + INF,
+  nothing being known of the value, instead of - INF
 
 - `AbstractBlock::print()` with a verbosity level dereferenced the null
   Objective of an `AbstractBlock` that has none

@@ -688,13 +688,14 @@ class BendersBFunction : public C05Function , public Block {
   *   and this inner Block has a CDASolver attached to it. If the inner Block
   *   of this BendersBFunction has not yet been constructed or it has no
   *   CDASolver attached to it, attempting setting this parameter will raise
-  *   an exception. The default value for this parameter is defined by the
-  *   C05Function.
+  *   an exception, as it does if the value is not positive. The default
+  *   value for this parameter is defined by the C05Function.
   *
   * - intGPMaxSz: This parameter specifies the maximum number of Solution from
   *               the Solver of the inner Block that can be stored in the
-  *   global pool, each one of which corresponds to a linearization. The
-  *   default value for this parameter is defined by the C05Function.
+  *   global pool, each one of which corresponds to a linearization;
+  *   std::invalid_argument is thrown if it is negative. The default value
+  *   for this parameter is defined by the C05Function.
   *
   *   The Solution stored in the global pool are those of get_Solution() of
   *   the inner Block, i.e., as the Solution Configuration in its BlockConfig

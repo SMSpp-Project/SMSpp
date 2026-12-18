@@ -694,12 +694,18 @@ void LagBFunction::set_par( idx_type par , int value )
 
  switch( par ) {
   case( intLPMaxSz ):  // intLPMaxSz- - - - - - - - - - - - - - - - - - - - -
+   if( value < 1 )
+    throw( std::invalid_argument( "LagBFunction::set_par: intLPMaxSz "
+                                  "must be positive" ) );
    if( LPMaxSz != value ) {
     LPMaxSz = value;
     add_par( "intMaxSol" , value );
     }
    break;
   case( intGPMaxSz ):  // intGPMaxSz- - - - - - - - - - - - - - - - - - - - -
+   if( value < 0 )
+    throw( std::invalid_argument( "LagBFunction::set_par: intGPMaxSz "
+                                  "must be non-negative" ) );
    if( ( LastSolution< Inf< Index >() ) && ( LastSolution >= g_pool.size() ) )
     // LastSolution is undefined: ensure it remains so even if
     LastSolution = value;         // the global pool grows
@@ -2663,15 +2669,18 @@ int LagBFunction::compute( bool changedvars )
   }
 
  // the cutoffs and the absolute accuracy of the LagBFunction are given to
- // the Solver of the inner Block, which does not see the weight W of its
- // Objective [see v_ObjW]: they are divided by W, so that it sees them as
- // it would with W in the coefficients of the Objective
+ // the Solver of the inner Block, which sees neither the weight W of its
+ // Objective [see v_ObjW] nor the linear term y b: the value being
+ // W v + y b, with v that of the Solver, a cutoff c is ( c - y b ) / W for
+ // it, and the accuracy is divided by W
  {
   // with a weight of 0 the inner Block counts for nothing, and its Solver
   // has no cutoff and no accuracy of the value to be told of
   const double w = inner_weight();
-  const auto to_inner = [ w ]( double c ) {
-   return( ( std::abs( c ) < INF ) ? c / w : c );
+  // f_yb is finite, or - INF for b == 0, since it has been computed above
+  const double yb = f_yb > -INF ? f_yb : 0;
+  const auto to_inner = [ w , yb ]( double c ) {
+   return( ( std::abs( c ) < INF ) ? ( c - yb ) / w : c );
    };
   if( w > 0 ) {
    if( ! std::isnan( f_up_cut ) )

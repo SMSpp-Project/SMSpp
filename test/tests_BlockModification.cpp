@@ -1809,6 +1809,51 @@ static void test_map_Modifications( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* map_back_Modification() of a Block whose own map is the default takes a
+ * Modification of a sub-Block of the R3 Block to the sub-Block of the Block
+ * in the same position, with the sub-Block of the R3 Block as its R3 Block;
+ * one of the R3 Block itself, or of a Block that is not among its
+ * sub-Block, is not mapped [see Block::map_back_Modification()]. */
+
+static void test_map_back_to_a_sub_Block( void )
+{
+ AbstractBlock orig;
+ auto first = new AbstractBlock( & orig );
+ auto mapping = new MappingBlock;
+ orig.add_nested_Block( first );
+ orig.add_nested_Block( mapping );
+
+ AbstractBlock r3b;
+ auto r3first = new AbstractBlock( & r3b );
+ auto r3second = new AbstractBlock( & r3b );
+ r3b.add_nested_Block( r3first );
+ r3b.add_nested_Block( r3second );
+
+ auto mod = std::make_shared< NBModification >( r3second );
+ mapping->mapped = { mod.get() };
+ expect( orig.map_back_Modification( & r3b , mod.get() ) ,
+	 "map_back_Modification() does not map a Modification of a "
+	 "sub-Block of the R3 Block" );
+ expect( ( mapping->asked.size() == 1 ) &&
+	 ( mapping->asked[ 0 ] == mod.get() ) ,
+	 "map_back_Modification() does not ask the sub-Block in the same "
+	 "position" );
+
+ auto own = std::make_shared< NBModification >( & r3b );
+ AbstractBlock other;
+ auto stray = std::make_shared< NBModification >( & other );
+ expect( ( ! orig.map_back_Modification( & r3b , own.get() ) ) &&
+	 ( ! orig.map_back_Modification( & r3b , stray.get() ) ) ,
+	 "map_back_Modification() maps a Modification of the R3 Block "
+	 "itself, or of a Block not in it" );
+ expect( mapping->asked.size() == 1 , "map_back_Modification() asks a "
+	 "sub-Block for a Modification that is not of its counterpart" );
+
+ std::cout << "map_back_Modification() to a sub-Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* The mirror of a Block kept in sync by an UpdateSolver is changed issuing
  * the Modification that the UpdateSolver asks for, which reach a Solver
  * registered to the mirror [see Block::map_forward_Modification()]. */
@@ -1871,6 +1916,7 @@ int main( void )
  test_sub_Block();
  test_sub_Block_of_set_Block();
  test_map_Modifications();
+ test_map_back_to_a_sub_Block();
  test_Modification_to_a_mirror();
 
  while( ! given.empty() )

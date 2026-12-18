@@ -2229,7 +2229,10 @@ class Block : public Observer {
      return( false );  // the only recourse is to fail
 
     f_mutex.lock();  // go to sleep on the mutex, which should be locked
-    // after the mutex is released, go try again your luck with the lock
+    // once woken up, release the mutex at once: it belongs to whoever gets
+    // the Block next, possibly this very read-lock as the first reader,
+    // which locks it again; then go try again your luck with the lock
+    f_mutex.unlock();
     }
    }  // end infinite loop
   }  // end( read-lock() )
@@ -4792,15 +4795,17 @@ class Block : public Observer {
   * The method is given a default implementation that goes through the
   * Variable of the Block: what they hold is saved, sol is written in, the
   * check is done by is_feasible( true , fsbc ) and what was there is put
-  * back; a sol that holds a direction, however, is declared not feasible
-  * unless the Block knows what a direction of its own is [see
-  * has_directions()], since a Block that does not cannot tell a ray of its
-  * own from one that is not, and what cannot be told is not declared
-  * feasible. This makes the method available for any :Block, at the price of
-  * requiring the "abstract representation" to exist and of touching the
-  * Variable while it runs; is_sol_feasible_physical() is what tells the two
-  * cases apart. A :Block that can read its own :Solution directly is
-  * expected to override this method, and to say so there.
+  * back (the part of the state that sol writes is saved, read by a copy of
+  * sol [see Solution::clone()], so that it is all put back whatever the
+  * Solution of the BlockConfig holds); a sol that holds a direction,
+  * however, is declared not feasible unless the Block knows what a direction
+  * of its own is [see has_directions()], since a Block that does not cannot
+  * tell a ray of its own from one that is not, and what cannot be told is
+  * not declared feasible. This makes the method available for any :Block,
+  * at the price of requiring the "abstract representation" to exist and of
+  * touching the Variable while it runs; is_sol_feasible_physical() is what
+  * tells the two cases apart. A :Block that can read its own :Solution
+  * directly is expected to override this method, and to say so there.
   *
   * The name differs from that of is_feasible( bool , Configuration * ) on
   * purpose: were the two overloads of one name, a :Block overriding the
@@ -5626,10 +5631,10 @@ class Block : public Observer {
   * allows to check that this has happened.
   *
   * The method is given a default implementation returning false if \p mod
-  * refers to this; otherwise it seeks \p mod in the list of inner Block
-  * of this, and if it finds it calls map_back_Modification() of the inner
-  * Block and the corresponding inner Block of R3B (if any, otherwise false
-  * is returned).
+  * refers to \p R3B; otherwise it seeks the Block \p mod refers to in the
+  * list of inner Block of \p R3B, and if it finds it at position i calls
+  * map_back_Modification() of the i-th inner Block of this with the i-th
+  * inner Block of \p R3B (if this has one, otherwise false is returned).
   *
   * If \p *r3bc is a SimpleConfiguration< std::vector< Configuration * >,
   * then the i-th element of the vector is passed as the r3bc parameter
@@ -5640,19 +5645,20 @@ class Block : public Observer {
                                      Configuration * r3bc = nullptr ,
                                      ModParam issuePMod = eNoBlck ,
                                      ModParam issueAMod = eModBlck ) {
-  if( mod->get_Block() == this )
+  // mod is a Modification of R3B, or of one of its inner Block
+  if( mod->get_Block() == R3B )
    return( false );
 
-  auto i = get_nested_Block_index( mod->get_Block() );
-  if( ( i >= get_number_nested_Blocks() ) ||
-      ( i >= R3B->get_number_nested_Blocks() ) )
+  auto i = R3B->get_nested_Block_index( mod->get_Block() );
+  if( ( i >= R3B->get_number_nested_Blocks() ) ||
+      ( i >= get_number_nested_Blocks() ) )
    return( false );
 
   auto cv =
    dynamic_cast< SimpleConfiguration< std::vector< Configuration * > > *
     >( r3bc );
 
-  return( mod->get_Block()->map_back_Modification(
+  return( get_nested_Block( i )->map_back_Modification(
                                       R3B->get_nested_Block( i ) , mod ,
                                       ( cv && ( cv->f_value.size() > i ) ) ?
 				                cv->f_value[ i ] : nullptr ,

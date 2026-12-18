@@ -991,7 +991,8 @@ class LagBFunction : public C05Function , public Block
   *
   * - intGPMaxSz: controls the maximum number of stored Solution from
   *               the Solver, each one of which (again) corresponds to a
-  *               linearization
+  *               linearization; std::invalid_argument is thrown if it is
+  *               negative
   *
   * - intPushCostToOwner [default 1]: if nonzero, it sets that the Lagrangian
   *                                   term corresponding to any ColVariable
@@ -1028,7 +1029,8 @@ class LagBFunction : public C05Function , public Block
   * - intLPMaxSz: the value of intLPMaxSz is passed to the inner Solver as
   *               the Solver::intMaxSol parameter, since each different
   *   Variable Solution produced by the Solver immediately translates into
-  *   a linearization of the LagBFunction
+  *   a linearization of the LagBFunction; std::invalid_argument is thrown
+  *   if it is not positive
   *
   * Finally, each parameter with index >= intLastLagBFPar belongs to the last
   * group. */
@@ -1059,13 +1061,18 @@ class LagBFunction : public C05Function , public Block
   * - dblRelAcc: the value of dblRelAcc is passed to the inner Solver as
   *              the Solver::dblRelAcc parameter
   *
-  * - dblAbsAcc, dblUpCutOff, dblLwCutOff: the value is passed to the inner
-  *              Solver as the Solver parameter of the same name, divided
-  *   by the weight with which the Objective of the inner Block enters the
-  *   value of the LagBFunction (that of the Objective of the inner Block
-  *   times that of the LagBFunction), which the inner Solver does not see,
-  *   when compute() is called; with a weight that is not positive they are
-  *   not passed [see v_ObjW and inner_weight()]
+  * - dblAbsAcc: the value of dblAbsAcc divided by the weight W of the
+  *              Objective of the inner Block [see v_ObjW] is passed to the
+  *   inner Solver as the Solver::dblAbsAcc parameter
+  *
+  * - dblUpCutOff: the value c of dblUpCutOff is passed to the inner Solver
+  *                as the Solver::dblUpCutOff parameter ( c - y b ) / W, the
+  *   value of the LagBFunction being W v + y b with v that of the inner
+  *   Solver; it is given anew by each compute(), y b changing with y
+  *
+  * - dblLwCutOff: as dblUpCutOff, for the Solver::dblLwCutOff parameter
+  *
+  * With W not positive none of the three is passed [see inner_weight()].
   *
   * - dblRAccLin: the value of dblRAccLin is passed to the inner Solver as
   *               the Solver::dblRAccSol parameter, since the relative error
@@ -2061,6 +2068,10 @@ class LagBFunction : public C05Function , public Block
   }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns a lower estimate of the value of the Function
+ /** The lower bound of the inner Solver times the weight W of the Objective
+  * of the inner Block [see v_ObjW], plus y b; - INF with no inner Solver,
+  * nothing being known of the value. */
 
  FunctionValue get_lower_estimate( void ) override {
   if( auto is = inner_Solver() ) {
@@ -2079,6 +2090,9 @@ class LagBFunction : public C05Function , public Block
   }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns an upper estimate of the value of the Function
+ /** As get_lower_estimate(), with the upper bound of the inner Solver; + INF
+  * with no inner Solver. */
 
  FunctionValue get_upper_estimate( void ) override {
   if( auto is = inner_Solver() ) {
@@ -2092,8 +2106,8 @@ class LagBFunction : public C05Function , public Block
     return( f_yb > - Inf< FunctionValue >() ? ub + f_yb : ub );
     }
    }
-  else
-   return( - Inf< FunctionValue >() );
+  else  // with no inner Solver nothing is known of the value
+   return( Inf< FunctionValue >() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -3285,9 +3299,10 @@ class LagBFunction : public C05Function , public Block
  double f_cost_tol;     ///< rel. cost-change tolerance (dblCostTol)
 
  /// the dblUpCutOff, dblLwCutOff and dblAbsAcc of the LagBFunction, NaN if
- /// not set: the Solver of the inner Block, which does not see the weight W
- /// of its Objective, has them divided by W, which is what compute() gives
- /// it [see v_ObjW]
+ /// not set: the Solver of the inner Block, which sees neither the weight W
+ /// of its Objective [see v_ObjW] nor y b, has the cutoffs c as
+ /// ( c - y b ) / W and the accuracy divided by W, which is what compute()
+ /// gives it
  double f_up_cut = std::numeric_limits< double >::quiet_NaN();
  double f_lw_cut = std::numeric_limits< double >::quiet_NaN();
  double f_abs_acc = std::numeric_limits< double >::quiet_NaN();

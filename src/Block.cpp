@@ -614,7 +614,11 @@ void Block::set_objective( Objective * newOF , c_ModParam issueMod )
 
 // a Solution can only be checked against the Constraint through the Variable
 // they are written on: the values have to be put there, and what was there
-// has to be put back, so that the state of the Block is left as it was
+// has to be put back, so that the state of the Block is left as it was; what
+// is saved is the part of the state that sol writes, read by a copy of sol,
+// which has its configuration: the Solution of the BlockConfig [see
+// get_Solution()] may hold less than sol, which would then leave in the
+// Block what it does not hold, and an empty clone may hold nothing at all
 
 template< typename Check >
 static bool check_Solution( Block * blck , Solution * sol , Check && check )
@@ -629,11 +633,18 @@ static bool check_Solution( Block * blck , Solution * sol , Check && check )
  if( sol->is_direction() && ( ! blck->has_directions() ) )
   return( false );
 
- auto current = blck->get_Solution( nullptr , false );
+ auto current = sol->clone( false );
  if( ! current )
   throw( std::logic_error( "Block::check_Solution: the state of the Block "
                            "cannot be saved, and writing the Solution in it "
                            "to check it would lose what it holds" ) );
+ try {
+  current->read( blck );
+  }
+ catch( ... ) {
+  delete current;
+  throw;
+  }
 
  // a Solution that holds a direction has to be checked as one; the Block
  // may have been told so already by whoever has the two apart, which is why

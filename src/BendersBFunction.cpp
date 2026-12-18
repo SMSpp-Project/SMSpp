@@ -432,7 +432,7 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
   case( intLPMaxSz ):
    if( value < 1 )
     throw( std::invalid_argument( "BendersBFunction::set_par: intLPMaxSz "
-                                  "must be non-negative" ) );
+                                  "must be positive" ) );
    set_solver_par( CDASolver::intMaxDSol , value );
    break;
 

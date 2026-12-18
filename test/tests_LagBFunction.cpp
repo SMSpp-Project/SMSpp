@@ -73,6 +73,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -1130,6 +1131,103 @@ static void test_weight_change( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a BoxSolver that records the cutoffs it is given
+
+class CutOffBoxSolver : public BoxSolver {
+ public:
+
+ using BoxSolver::set_par;
+
+ void set_par( idx_type par , double value ) override {
+  if( par == dblUpCutOff )
+   up = value;
+  if( par == dblLwCutOff )
+   lw = value;
+  CDASolver::set_par( par , value );
+  }
+
+ double up = std::numeric_limits< double >::quiet_NaN();
+ double lw = std::numeric_limits< double >::quiet_NaN();
+ };
+
+/* The value of the LagBFunction is W v + y b, with v that of the inner
+ * Solver, W the weight of the Objective of the inner Block and y b the
+ * constant terms of the relaxed rows times the multipliers: a cutoff c of
+ * the LagBFunction is ( c - y b ) / W for the inner Solver, and it follows
+ * y b as y changes [see LagBFunction::set_par( idx_type , double )]. */
+
+static void test_cutoffs_with_constant_terms( void )
+{
+ Fixture f;
+ f.inner->unregister_Solvers( true );
+ auto is = new CutOffBoxSolver;
+ f.inner->register_Solver( is );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+ const double w = 2.5;
+ f.inner->set_objective_weight( w );
+
+ const double up = 10;
+ const double lw = -5;
+ f.lbf->set_par( Function::dblUpCutOff , up );
+ f.lbf->set_par( Function::dblLwCutOff , lw );
+
+ for( const std::vector< double > & yv : { std::vector< double >{ -1 , 1 } ,
+				   std::vector< double >{ 2 , 0.5 } } ) {
+  f.set_y( yv );
+  f.lbf->compute();
+  double yb = 0;
+  for( Index k = 0 ; k < yv.size() ; ++k )
+   yb += yv[ k ] * c_b[ k ];
+  expect( equal( is->up , ( up - yb ) / w ) , "the upper cutoff of the "
+	  "inner Solver is " + std::to_string( is->up ) + ", expected " +
+	  std::to_string( ( up - yb ) / w ) );
+  expect( equal( is->lw , ( lw - yb ) / w ) , "the lower cutoff of the "
+	  "inner Solver is " + std::to_string( is->lw ) + ", expected " +
+	  std::to_string( ( lw - yb ) / w ) );
+  }
+
+ std::cout << "cutoffs with constant terms: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The sizes of the pools: intLPMaxSz has to be positive, and intGPMaxSz not
+ * negative, as for any C05Function [see LagBFunction::set_par( idx_type ,
+ * int )]; a refused value changes nothing. Without an inner Solver nothing
+ * is known of the value: the lower estimate is - INF and the upper one
+ * + INF [see LagBFunction::get_upper_estimate()]. */
+
+static void test_pool_sizes_and_no_Solver_estimates( void )
+{
+ Fixture f;
+ f.lbf->set_par( C05Function::intGPMaxSz , 2 );
+ f.lbf->set_par( C05Function::intLPMaxSz , 3 );
+ for( int v : { 0 , -1 } ) {
+  bool thrown = false;
+  try { f.lbf->set_par( C05Function::intLPMaxSz , v ); }
+  catch( const std::invalid_argument & ) { thrown = true; }
+  expect( thrown && ( f.lbf->get_int_par( C05Function::intLPMaxSz ) == 3 ) ,
+	  "intLPMaxSz " + std::to_string( v ) + " is not refused" );
+  }
+ bool thrown = false;
+ try { f.lbf->set_par( C05Function::intGPMaxSz , -1 ); }
+ catch( const std::invalid_argument & ) { thrown = true; }
+ expect( thrown && ( f.lbf->get_int_par( C05Function::intGPMaxSz ) == 2 ) ,
+	 "intGPMaxSz -1 is not refused" );
+ f.lbf->set_par( C05Function::intGPMaxSz , 0 );
+ expect( f.lbf->get_int_par( C05Function::intGPMaxSz ) == 0 ,
+	 "intGPMaxSz 0 is not taken" );
+
+ f.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+ expect( f.lbf->get_lower_estimate() == - Inf< double >() ,
+	 "without an inner Solver the lower estimate is not - INF" );
+ expect( f.lbf->get_upper_estimate() == Inf< double >() ,
+	 "without an inner Solver the upper estimate is not + INF" );
+
+ std::cout << "pool sizes and estimates without a Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The Modification of the inner Block handled after the inner Block has
  * changed further, as a Solver does that gives the inner Block back to its
  * father while it does not need it: a change of a cost, then a Variable
@@ -1417,6 +1515,8 @@ int main( int argc , char ** argv )
  test_columns_remove_some();
  test_columns_edge_cases();
  test_weight_change();
+ test_cutoffs_with_constant_terms();
+ test_pool_sizes_and_no_Solver_estimates();
  test_fixed_after_cost_change();
  test_unfixing_told();
  for( int extmem : { 0 , 1 } )
