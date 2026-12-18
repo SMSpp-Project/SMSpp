@@ -257,17 +257,18 @@ SMSppSOplgcmd = $$(CC) $$(call SMSppSOSW,lib$(2).$(SMSppSOEXT)) \
 	$(call SMSppSOplgname,$(1),$(2)) $$@ &&
 
 # those of all the plugins of the module in directory $(1), none if it has
-# none; their objects and the tool; the rule saying that the library makes
-# them; their files
+# none; their objects; the tool, an order-only prerequisite of the library,
+# which a newer tool does not make again (else each directory built after
+# it would link again the libraries, in its own order of the modules); the
+# rule saying that the library makes them; their files
 SMSppSOplgcmds = $(if $(SMSppSOplg_$(1)),$(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgcmd,$(1),$(p),$(2),$(3))) true)
-SMSppSOplgobjs = $(foreach p,$(SMSppSOplg_$(1)),$(SMSppSOplg_$(p)_OBJ)) \
-	$(if $(SMSppSOplg_$(1)),$(SMSppSOtool))
+SMSppSOplgobjs = $(foreach p,$(SMSppSOplg_$(1)),$(SMSppSOplg_$(p)_OBJ))
+SMSppSOplgtool = $(if $(SMSppSOplg_$(1)),| $(SMSppSOtool))
 SMSppSOplgrule = $(if $(SMSppSOplg_$(1)),$(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgname,$(1),$(p))): $(call SMSppSOname,$(1)) ;)
 SMSppSOplgfiles = $(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgname,$(1),$(p)) $(call SMSppSOtable,$(p)))
-SMSppSOplgobjsof = $(foreach p,$(SMSppSOplg_$(1)),$(SMSppSOplg_$(p)_OBJ))
 
 # the module in directory $(1) if it is not the core, whose library is then
 # a plugin too, as _smspp_module_plugin() makes it [see SMSppModule.cmake]:
@@ -293,9 +294,9 @@ define SMSppSOrule
 ifndef SMSppSOdone_$(1)
 SMSppSOdone_$(1) = 1
 $(call SMSppSOname,$(1)): $(2) $(filter %.$(SMSppSOEXT) %.a,$(3)) \
-	$(call SMSppSOplgobjs,$(1))
+	$(call SMSppSOplgobjs,$(1)) $(call SMSppSOplgtool,$(1))
 	$$(CC) $$(call SMSppSOSW,$$(@F)) -o $$@ \
-	$(call SMSppSOnotin,$(2),$(call SMSppSOplgobjsof,$(1))) \
+	$(call SMSppSOnotin,$(2),$(call SMSppSOplgobjs,$(1))) \
 	$$(call SMSppSOneed,$(3)) \
 	$$(call SMSppSOrpath,$(3)) \
 	$(call SMSppSOext,$(filter-out %.$(SMSppSOEXT),$(4))) \
