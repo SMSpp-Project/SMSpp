@@ -1557,6 +1557,34 @@ class MasterProblemBlock : public Block {
   }
 
 /*--------------------------------------------------------------------------*/
+ /// set every how many moves of the reference the constants are recomputed
+ /** At each move of the reference [see set_reference()] the stored constant
+  * of every cut is shifted by the change of the reference, e.g., in the
+  * displacement form the linearization error of row i of component k by
+  * \f[
+  *   \alpha_i' = \alpha_i + ( F_k' - F_k ) - g_i^\top ( \bar{x}' - \bar{x} )
+  *   \;,
+  * \f]
+  * which accumulates the rounding of each move in the stored constant. With
+  * r > 0, at every r-th move the constants are instead recomputed from the
+  * raw ones \f$ a_i \f$ given to add_cut(), modify_cut() and
+  * modify_alpha(), e.g.,
+  * \f[
+  *   \alpha_i = F_k( \bar{x} ) - a_i - g_i^\top \bar{x} \;,
+  * \f]
+  * with a compensated scalar product and a compensated sum [see Ogita, Rump
+  * and Oishi, Accurate sum and dot product, SIAM J. Sci. Comput. 26(6),
+  * 2005], so that the error is of a few units in the last place of the
+  * result whatever the number of moves and the size of
+  * \f$ g_i^\top \bar{x} \f$. In exact arithmetic the two are the same;
+  * the recomputation costs about three times the shift. r == 0, the
+  * default, never recomputes. */
+
+ void set_alpha_refresh( int r ) noexcept {
+  f_alpha_refresh = std::max( r , 0 );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// read back the cached reference value F_k( x_bar )
  /** Returns the last value passed to set_F_at_x_bar / set_reference for \p k ;
   * 0 if never set or if \p k is out of range. */
@@ -3107,6 +3135,26 @@ class MasterProblemBlock : public Block {
                      * coordinates can have them all travel in one channel
                      * and reach a Solver as one group. */
 
+ void refresh_box( Range rng , DQuadFunction * dqf ,
+                   ModParam issueMod = eModBlck );
+                    ///< refresh_box_coordinate() for the coordinates in
+                    ///< rng, with the coefficients of the box slacks that
+                    ///< change written by one Modification
+                    /**< In the dual MP the coefficients of the slacks of
+                     * the box that change are written by one
+                     * DQuadFunction::modify_terms(), and only
+                     * the fixings of the slacks, which change only when a
+                     * side turns finite or infinite, one at a time; in the
+                     * primal MP the sides of the rows of the box are set one
+                     * at a time. All is issued with the given parameter. */
+
+ double refreshed_constant( int k , const std::vector< double > & Ai ,
+                            double raw , bool is_vert ) const;
+                    ///< get_stored_constant() of the row Ai as it is
+                    ///< stored (with the sign of the dual MP), computed
+                    ///< with a compensated scalar product and sum
+                    ///< [see set_alpha_refresh()]
+
  static PolyhedralFunctionBlock *
  pfb_at( const std::vector< Block * > & HardCmps , int k , const char * fn );
 
@@ -3154,6 +3202,20 @@ class MasterProblemBlock : public Block {
   * the shift so that the slot, the persistent name of a cut, stays intact
   * across remove_cut() calls. */
  std::vector< int > slot_local;
+
+ /// raw constant of the cut occupying each slot
+ /** f_raw_alpha[ s ] is the constant last given to add_cut(), modify_cut()
+  * or modify_alpha() for the cut occupying slot s, NaN if there is none; it
+  * is what the stored constant is recomputed from [see
+  * set_alpha_refresh()]. */
+ std::vector< double > f_raw_alpha;
+
+ int f_alpha_refresh = 0;
+                    ///< every how many moves of the reference the stored
+                    ///< constants are recomputed [see set_alpha_refresh()]
+
+ int f_ref_moves = 0;
+                    ///< moves of the reference since the last recomputation
 
  /// slot of each row of the PolyhedralFunction of HardCmps[ k ]
  /** local_to_slot[ k ][ i ] is the slot of the cut stored in row i of the
