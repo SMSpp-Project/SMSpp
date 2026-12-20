@@ -610,16 +610,48 @@ class AbstractBlock : public Block
   * The size Variable of \p blck [see Block::get_size_variable() and
   * set_size_variable()], if any, stays what it is in the copy: one that \p
   * blck owns has its copy here, which becomes the one this AbstractBlock
-  * owns, and one that an AbstractBlock \p blck has been given lives outside
-  * of the mirrored subtree, hence it is used as it is, the copy having the
-  * rows of \p blck already sized by it; in both cases the copy takes no
-  * other size Variable. A copy of a Block that has none can be given one
-  * afterwards, which is then the copy's own and need not be the one of any
-  * other copy of the same Block.
+  * owns, and one that \p blck has been given [see
+  * Block::get_given_size_variable()] lives outside of the mirrored subtree,
+  * hence it is used as it is, the copy having the rows of \p blck already
+  * sized by it; in both cases the copy takes no other size Variable. A copy
+  * of a Block that has none can be given one afterwards, which is then the
+  * copy's own and need not be the one of any other copy of the same Block.
+  *
+  * The inner Block of \p blck whose indices are in \p flat are not copied
+  * into inner AbstractBlock but into this one itself, together with all
+  * their own inner Block: their groups come after those of \p blck, in the
+  * order of \p flat and of the tree, and their Objective is summed into the
+  * one of the copy, each multiplied by the product of the weights of the
+  * Objective along the path to \p blck [see
+  * Block::get_objective_weight()]. This is what a Solver that reads a
+  * Block as its root and one component per inner Block needs when some of
+  * the inner Block are part of the root instead, as the BundleSolver does
+  * [see BundleSolver::set_excluded_blocks()]. The copy of one of them is
+  * this AbstractBlock [see mirror_of_Block()], the other inner Block of the
+  * copy being in the order of those of \p blck that are not in \p flat. An
+  * Objective that is not a FRealObjective over a LinearFunction, or whose
+  * sense is not that of the Objective of the copy, cannot be summed, and a
+  * Variable weight [see Block::get_variable_weight()] other than 1 along
+  * the path cannot be carried by the copy, as the coefficients of the
+  * Variable in the rows outside of their Block would have to be scaled:
+  * both are issues. Since the Objective of the copy is then the sum of
+  * several ones, a change of any of them is not followed [see
+  * mirror_forward_Modification()], nor can a size Variable be given [see
+  * set_size_variable()].
   *
   * The AbstractBlock must be empty, and it is an error to mirror twice. */
 
- void mirror( Block * blck );
+ void mirror( Block * blck , const std::vector< Index > & flat = {} );
+
+/*--------------------------------------------------------------------------*/
+ /// the copy of the Block \p src of the mirrored tree, nullptr if none
+ /** For an inner Block that mirror() was told to copy into an ancestor [see
+  * mirror()], the copy of that ancestor. */
+
+ [[nodiscard]] AbstractBlock * mirror_of_Block( const Block * src ) const {
+  auto it = f_b_map.find( src );
+  return( it == f_b_map.end() ? nullptr : it->second );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// the Block this AbstractBlock is a copy of, nullptr if it is a copy of none
@@ -750,7 +782,7 @@ class AbstractBlock : public Block
  /** The one given by set_size_variable(), or the one the mirrored Block had
   * been given and the copy keeps [see mirror()]. */
 
- [[nodiscard]] ColVariable * get_given_size_variable( void ) const {
+ [[nodiscard]] ColVariable * get_given_size_variable( void ) const override {
   return( f_size_var ? f_size_var : f_size_kept );
   }
 
@@ -1221,12 +1253,28 @@ class AbstractBlock : public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the first pass of mirror(): the Variable of the subtree of \p src
 
- void mirror_variables( Block * src , AbstractBlock * dst );
+ /** With \p flat, \p src is an inner Block copied into the copy \p dst of
+  * one of its ancestors [see mirror()], as are all its inner Block. */
+
+ void mirror_variables( Block * src , AbstractBlock * dst ,
+                        bool flat = false );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the second pass of mirror(): the Constraint and the Objective
 
- void mirror_constraints( Block * src , AbstractBlock * dst );
+ /** With \p flat as for mirror_variables(), \p w being the weight of the
+  * Objective of \p src in that of \p dst. */
+
+ void mirror_constraints( Block * src , AbstractBlock * dst ,
+                          bool flat = false , double w = 1 );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// sums w times the Objective \p obj of \p src into that of \p dst
+ /** The Objective of dst is made, with the sense of \p obj, if there is
+  * none; what cannot be summed is an issue [see mirror()]. */
+
+ void flat_objective( const Block * src , Objective * obj ,
+                      AbstractBlock * dst , double w );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// clears and deletes the Objective this Block made, if any
@@ -1295,14 +1343,6 @@ class AbstractBlock : public Block
  /// the terms of \p lf written on the Variable of the copy
 
  LinearFunction::v_coeff_pair mirror_terms( const LinearFunction * lf );
-
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// the copy of the Block \p src of the mirrored tree, nullptr if none
-
- AbstractBlock * mirror_of_Block( const Block * src ) const {
-  auto it = f_b_map.find( src );
-  return( it == f_b_map.end() ? nullptr : it->second );
-  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes in the copy a Constraint or Variable added to the mirrored Block
@@ -1376,6 +1416,12 @@ class AbstractBlock : public Block
 
  /// the copy of each Block of the mirrored tree, the root included
  std::map< const Block * , AbstractBlock * > f_b_map;
+
+ /// the inner Block of the mirrored tree copied into an ancestor
+ std::set< const Block * > f_flat;
+
+ /// the indices of the inner Block of the mirrored one given to mirror()
+ std::vector< Index > v_flat;
 
  ColVariable * f_size_var = nullptr;  ///< the size Variable, if any
 

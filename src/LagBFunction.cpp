@@ -298,7 +298,7 @@ LagBFunction::LagBFunction( Block * innerblock , Observer * observer )
    f_max_glob( 0 ) ,
    LastSolution( 0 ) , VarSol( true ) , f_yb( -INF ) ,
    f_play_dumb( false ) , f_dirty_Lc( false ) , f_c_changed( false ) ,
-   f_Lc( -1 ) , LPMaxSz( 0 ) , f_BSC( nullptr ) , f_lBSC( nullptr ) ,
+   f_Lc( -1 ) , LPMaxSz( 1 ) , f_BSC( nullptr ) , f_lBSC( nullptr ) ,
    f_lBSC_on( false ) , f_CC( nullptr ) ,
    f_CC_changed( false ) , f_BS( nullptr ) , f_id( this )
 {

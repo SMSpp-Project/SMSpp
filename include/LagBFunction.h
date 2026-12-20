@@ -3495,7 +3495,9 @@ class LagBFunction : public C05Function , public Block
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
- int LPMaxSz;         ///< maximum size of the "local pool"
+ /// maximum size of the "local pool" (intLPMaxSz), 1 as the default of
+ /// C05Function until set_par() changes it
+ int LPMaxSz;
 
  BlockSolverConfig * f_BSC;  ///< a BlockSolverConfig for the inner Block
 

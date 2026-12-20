@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -970,6 +971,24 @@ void SMSpp_di_unipi_it::read_stacked(
  throw( std::logic_error( "read_stacked: a netCDF-C earlier than 4.6.2 has "
 			  "no in-memory files" ) );
 #endif
+ }
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- METHODS of NcDeferredPuts ------------------------*/
+/*--------------------------------------------------------------------------*/
+
+int & NcDeferredPuts::depth( void )
+{
+ thread_local int d = 0;
+ return( d );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::function< void( void ) > > & NcDeferredPuts::queue( void )
+{
+ thread_local std::vector< std::function< void( void ) > > q;
+ return( q );
  }
 
 /*--------------------------------------------------------------------------*/

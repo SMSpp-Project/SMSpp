@@ -32,6 +32,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and is static, those that are shared being loaded as plugins when the
   factory is asked for one of their classes
 
+- `SMSppSOload` of `lib/makefile-shared`, the counterpart of
+  `smspp_link_modules()` for the makefiles: after `SMSppSOlib`, a program
+  links only the library of the core and those of the modules whose classes
+  it names, the other libraries of the modules, which the makefiles make
+  with their tables `D.smspp` next to `libSMS++` as CMake does, being
+  loaded by the factory when it is asked for one of their classes
+- the argument `flat` of `AbstractBlock::mirror()`, the indices of the
+  inner Block of the mirrored one that are copied into the copy itself,
+  with all their inner Block, their Objective summed into the one of the
+  copy with the weight of the path; it is what a Solver reading the root
+  of a Block and one component per inner Block, as `BundleSolver`, needs
+  when some inner Block are part of the root; `mirror_of_Block()` is public
+  and gives the copy of any Block of the mirrored tree
+
+- `BendersBFunction::set_pareto()`, a replica of the inner Block whose
+  active Variable hold a core point, whose diagonal linearization, the
+  Pareto-optimal cut of Papadakos, is given as one more after those of the
+  Solver of the inner Block, the core point moving towards the current
+  point each time; and the argument `first` of
+  `BendersBFunction::set_phase_one()`, by which the cut of the phase one
+  comes before the unbounded dual direction of the Solver
+
 - `ConeConstraint`, the Constraint \( F x + g \in K \) with \( K \) a
   closed convex cone, and its four cones of vectors: `SOConeConstraint`,
   `RotatedSOConeConstraint`, `ExponentialConeConstraint` (in the order
@@ -392,6 +414,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back the original costs also when such an exception stopped their writing
   half-way
 
+- `NcDeferredPuts` keeps its nesting and its deferred data in
+  `SMSnetCDF.cpp` rather than in inline functions, so that a program
+  linked with the shared libraries of Windows has one copy of them: with
+  one per DLL, the data that a `write_stacked()` within an
+  `NcDeferredPuts` of the caller wrote into a part was written after the
+  part was closed, and `NetCDF_test` ended in `NcBadId`
+
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
   twice, so that an unbounded side of a box now gives an infinite constant
@@ -448,6 +477,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `LagBFunction::get_upper_estimate()` with no inner `Solver` returns + INF,
   nothing being known of the value, instead of - INF
+- the vertical linearization that `BendersBFunction` gives out of its phase
+  one had the coefficients of the unbounded dual direction of the Solver,
+  when there was one, with the constant of the phase one:
+  `store_linearization()` and `write_dual_solution()` wrote the direction
+  over the dual solution of the phase one
 
 - `AbstractBlock::print()` with a verbosity level dereferenced the null
   Objective of an `AbstractBlock` that has none
@@ -684,6 +718,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Block; `lib/makefile-c` passes the include directory of FastFlow by
   `-isystem`, and `lib/makefile-mod` gives the module interfaces also the
   include directories passed so
+
+- a new `LagBFunction` has `intLPMaxSz` at 1, the default of
+  `C05Function`, rather than at 0, which `get_int_par()` gave and
+  `set_par()` refuses
+- `AbstractBlock::mirror()` keeps as the size Variable of the copy the one
+  that any `:Block` has been given, which the new virtual
+  `Block::get_given_size_variable()` returns (nullptr in the base class,
+  the multiplier lambda in `PolyhedralFunctionBlock`), rather than only
+  the one of an `AbstractBlock`: the copy of a `PolyhedralFunctionBlock`
+  sized by lambda took another size Variable, and sized its rows twice
+- the shared library of a module and a plugin made by the makefiles record
+  only the external libraries whose symbols they use, rather than all those
+  of the program that defines them (with which every library of
+  `tools/block_solver` needed Torch, StOpt and MPI), and have the -rpath of
+  the directories -L of those libraries, so that `libSDDPBlock` loads the
+  `libStOpt` it has been linked to rather than the one that the loader finds
+  first (e.g., in `/usr/local/lib`)
+- a library made by the makefiles is linked also against the libraries
+  of its `$(<prefix>LIB)` already defined (e.g., that of the core, which
+  reaches a module built alone through its libraries), which macOS and
+  Windows want: `libUCBlock.dylib` had undefined symbols of the core; and
+  on Windows the tool that writes the tables of the plugins runs with the
+  directories of the DLLs it loads at the head of the `PATH`, there being
+  no run-time path
+- the shared libraries that a library made by the makefiles is linked
+  against, and the tool that writes the tables of the plugins, are
+  order-only prerequisites of it, and the library is linked also against
+  the other libraries of the program that are there already (recording
+  only those it uses, by `-dead_strip_dylibs` on macOS), so that a
+  library linked again by a program in whose order of the modules it
+  follows one it depends on still records it: on macOS and Windows
+  `libLagrangianDualSolver`, linked again by the tests of
+  `CapacitatedFacilityLocationBlock`, lost `libMILPSolver`
 
 ## [0.10.0] - 2026-11-16
 

@@ -638,6 +638,31 @@ static void test_stopped_inner_Solver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A new LagBFunction has intLPMaxSz at its default, which set_par() takes
+ * back, as a ComputeConfig read off the LagBFunction would give it. */
+
+static void test_default_LPMaxSz( void )
+{
+ Fixture f;
+ const int v = f.lbf->get_int_par( C05Function::intLPMaxSz );
+ expect( v == f.lbf->get_dflt_int_par( C05Function::intLPMaxSz ) ,
+	 "intLPMaxSz of a new LagBFunction is " + std::to_string( v ) +
+	 ", not its default " +
+	 std::to_string( f.lbf->get_dflt_int_par( C05Function::intLPMaxSz ) ) );
+ bool thrown = false;
+ try {
+  f.lbf->set_par( C05Function::intLPMaxSz , v );
+  }
+ catch( const std::exception & ) {
+  thrown = true;
+  }
+ expect( ! thrown , "intLPMaxSz of a new LagBFunction is refused by "
+	 "set_par()" );
+
+ std::cout << "default of intLPMaxSz: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A LagBFunction told that it has no inner Solver (intInnrSlvr -1) does not
  * use the BoxSolver the inner Block has, and compute() throws; the
  * BlockSolverConfig of a ComputeConfig then registers a second BoxSolver,
@@ -1509,6 +1534,7 @@ int main( int argc , char ** argv )
  test_state_copy();
  test_stopped_inner_Solver();
  test_no_inner_Solver();
+ test_default_LPMaxSz();
  test_columns_set_dual_pairs();
  test_columns_set_dual_pairs_twice();
  test_columns_remove_all();
