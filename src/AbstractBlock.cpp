@@ -3281,9 +3281,20 @@ Function * AbstractBlock::mirror_Function( const Function * fnct )
 
 /*--------------------------------------------------------------------------*/
 
-void AbstractBlock::mirror_variables( Block * src , AbstractBlock * dst )
+void AbstractBlock::mirror_variables( Block * src , AbstractBlock * dst ,
+                                      bool flat )
 {
  f_b_map[ src ] = dst;
+
+ // the copy of an inner Block copied into that of an ancestor has the
+ // Variable of the ancestor, whose coefficients in the rows outside of src
+ // are not scaled [see mirror()]
+ if( flat ) {
+  f_flat.insert( src );
+  if( src->get_variable_weight() != 1 )
+   v_issues.push_back( "the Variable of " + src->name() + " have a weight, "
+                       "which the copy of an ancestor cannot carry" );
+  }
 
  /* The type of a ColVariable carries everything about it but the fixing,
   * which is a state of its own and goes with the value it fixes it at. */
@@ -3306,7 +3317,12 @@ void AbstractBlock::mirror_variables( Block * src , AbstractBlock * dst )
                            std::to_string( group.get_index() ) + " of " +
                            src->name();
 
-  if( ! group.clone_into( dst , std::string( group.get_name() ) ) ) {
+  // in the copy of an ancestor the name says which Block the group is of
+  std::string name( group.get_name() );
+  if( flat && ( ! name.empty() ) && ( ! src->name().empty() ) )
+   name = src->name() + "." + name;
+
+  if( ! group.clone_into( dst , std::move( name ) ) ) {
    v_issues.push_back( what + " is one the copy cannot make, it is empty "
                        "in the copy" );
    dynamic ? dst->add_dynamic_variable() : dst->add_static_variable();
@@ -3334,8 +3350,16 @@ void AbstractBlock::mirror_variables( Block * src , AbstractBlock * dst )
   else
    dst->add_dynamic_variable();
 
- // the inner Block: a Constraint of any of them may use their Variable
+ // the inner Block: a Constraint of any of them may use their Variable;
+ // those copied into an ancestor go into dst, as all the inner Block of one
+ // of them do
  for( Index i = 0 ; i < src->get_number_nested_Blocks() ; ++i ) {
+  if( flat || ( ( src == f_mirrored ) &&
+                ( std::find( v_flat.begin() , v_flat.end() , i ) !=
+                  v_flat.end() ) ) ) {
+   mirror_variables( src->get_nested_Block( i ) , dst , true );
+   continue;
+   }
   auto inner = new AbstractBlock( dst );
   inner->set_name( std::string( src->get_nested_Block( i )->name() ) );
   // the weights of the Objective and of the Variable, those of the
@@ -3352,7 +3376,8 @@ void AbstractBlock::mirror_variables( Block * src , AbstractBlock * dst )
 
 /*--------------------------------------------------------------------------*/
 
-void AbstractBlock::mirror_constraints( Block * src , AbstractBlock * dst )
+void AbstractBlock::mirror_constraints( Block * src , AbstractBlock * dst ,
+                                        bool flat , double w )
 {
  auto var_of = [ this ]( ColVariable * v ) -> ColVariable * {
   auto it = f_v_map.find( v );
@@ -3446,7 +3471,11 @@ void AbstractBlock::mirror_constraints( Block * src , AbstractBlock * dst )
    return;
    }
 
-  if( ! group.clone_into( dst , std::string( group.get_name() ) ) ) {
+  std::string name( group.get_name() );
+  if( flat && ( ! name.empty() ) && ( ! src->name().empty() ) )
+   name = src->name() + "." + name;
+
+  if( ! group.clone_into( dst , std::move( name ) ) ) {
    v_issues.push_back( what + " is one the copy cannot make, it is empty "
                        "in the copy" );
    dynamic ? dst->add_dynamic_constraint() : dst->add_static_constraint();
@@ -3475,8 +3504,14 @@ void AbstractBlock::mirror_constraints( Block * src , AbstractBlock * dst )
   else
    dst->add_dynamic_constraint();
 
- // the Objective, which the copy has only if the original has one
- if( auto obj = src->get_objective() ) {
+ // the Objective, which the copy has only if the original has one; that of
+ // a Block copied into an ancestor is summed into the one of the latter
+ if( flat ) {
+  if( auto obj = src->get_objective() )
+   flat_objective( src , obj , dst , w );
+  }
+ else
+  if( auto obj = src->get_objective() ) {
   auto fobj = memo_cast< FRealObjective * >( obj );
   Function * nf = fobj ? mirror_Function( fobj->get_function() ) : nullptr;
   if( nf ) {
@@ -3490,15 +3525,62 @@ void AbstractBlock::mirror_constraints( Block * src , AbstractBlock * dst )
                        "written on other Variable, the copy has none" );
   }
 
- for( Index i = 0 ; i < src->get_number_nested_Blocks() ; ++i )
-  mirror_constraints( src->get_nested_Block( i ) ,
-                      static_cast< AbstractBlock * >(
-                                              dst->get_nested_Block( i ) ) );
+ for( Index i = 0 ; i < src->get_number_nested_Blocks() ; ++i ) {
+  auto inner = src->get_nested_Block( i );
+  if( f_flat.contains( inner ) )
+   mirror_constraints( inner , dst , true ,
+                       w * inner->get_objective_weight() );
+  else
+   mirror_constraints( inner , mirror_of_Block( inner ) );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
 
-void AbstractBlock::mirror( Block * blck )
+void AbstractBlock::flat_objective( const Block * src , Objective * obj ,
+                                    AbstractBlock * dst , double w )
+{
+ auto fobj = memo_cast< FRealObjective * >( obj );
+ auto slf = fobj ? memo_cast< const LinearFunction * >( fobj->get_function() )
+                 : nullptr;
+ if( ! slf ) {
+  v_issues.push_back( "the Objective of " + src->name() + " is not linear, "
+                      "it cannot be summed into that of the copy of an "
+                      "ancestor" );
+  return;
+  }
+
+ auto dfo = memo_cast< FRealObjective * >( dst->get_objective() );
+ if( ! dst->get_objective() ) {
+  dfo = new FRealObjective( dst , new LinearFunction() );
+  dfo->set_sense( obj->get_sense() , eNoMod );
+  dst->set_objective( dfo , eNoMod );
+  dst->f_own_obj = dfo;
+  }
+ auto dlf = dfo ? memo_cast< LinearFunction * >( dfo->get_function() )
+                : nullptr;
+ if( ! dlf ) {
+  v_issues.push_back( "the Objective of the copy is not linear, that of " +
+                      src->name() + " cannot be summed into it" );
+  return;
+  }
+ if( dfo->get_sense() != obj->get_sense() ) {
+  v_issues.push_back( "the Objective of " + src->name() + " has the "
+                      "opposite sense of that of the copy" );
+  return;
+  }
+
+ auto terms = dlf->get_v_var();
+ for( auto & [ x , a ] : mirror_terms( slf ) )
+  terms.emplace_back( x , w * a );
+ sync_linear( dlf , dfo , terms ,
+              dlf->get_constant_term() + w * slf->get_constant_term() ,
+              eNoMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void AbstractBlock::mirror( Block * blck , const std::vector< Index > & flat )
 {
  static const std::string _prfx = "AbstractBlock::mirror: ";
 
@@ -3514,7 +3596,13 @@ void AbstractBlock::mirror( Block * blck )
      get_number_nested_Blocks() || get_objective() )
   throw( std::logic_error( _prfx + "the AbstractBlock is not empty" ) );
 
+ for( auto i : flat )
+  if( i >= blck->get_number_nested_Blocks() )
+   throw( std::invalid_argument( _prfx + "no inner Block " +
+                                 std::to_string( i ) + " to copy" ) );
+
  f_mirrored = blck;
+ v_flat = flat;
  f_objective_weight = blck->get_objective_weight();
  f_variable_weight = blck->get_variable_weight();
 
@@ -3532,8 +3620,8 @@ void AbstractBlock::mirror( Block * blck )
    set_owned_size_variable( cv );
   }
  else
-  if( auto ab = dynamic_cast< AbstractBlock * >( blck ) )
-   f_size_kept = ab->get_given_size_variable();
+  f_size_kept = memo_cast< ColVariable * >(
+				       blck->get_given_size_variable() );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -4041,6 +4129,10 @@ bool AbstractBlock::size_variable( const ColVariable * src , ModParam par )
 
 bool AbstractBlock::size_objective( const Block * src , ModParam par )
 {
+ // an Objective that is the sum of several ones is not rewritten from one
+ if( ! f_flat.empty() )
+  return( false );
+
  auto dst = mirror_of_Block( src );
  if( ! dst )
   return( false );
@@ -4120,7 +4212,7 @@ bool AbstractBlock::set_size_variable( Variable * size_var ,
  if( v ) {
   // check first that everything can be scaled, so that a refusal changes
   // nothing
-  if( ! v_issues.empty() )
+  if( ( ! v_issues.empty() ) || ( ! f_flat.empty() ) )
    return( false );
   for( auto & el : f_c_map ) {
    if( auto sr = memo_cast< const FRowConstraint * >( el.first ) )

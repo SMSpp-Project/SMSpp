@@ -6927,6 +6927,18 @@ class Block : public Observer {
   return( false );
   }
 
+/*--------------------------------------------------------------------------*/
+ /// the Variable of its size parameter that this Block has been given
+ /** The Variable that set_size_variable() has given this Block and that its
+  * data are written with, nullptr if none; the base class, which takes no
+  * such Variable, returns nullptr. A copy of the abstract representation of
+  * this Block [see AbstractBlock::mirror()] has its rows sized by it
+  * already, and reads it here so as not to size them twice. */
+
+ [[nodiscard]] virtual Variable * get_given_size_variable( void ) const {
+  return( nullptr );
+  }
+
 /** @} ---------------------------------------------------------------------*/
 /*------------ METHODS FOR LOADING, PRINTING & SAVING THE Block ------------*/
 /*--------------------------------------------------------------------------*/

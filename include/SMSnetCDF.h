@@ -167,15 +167,14 @@ class NcDeferredPuts {
 
  std::size_t f_first;  ///< where the data of this object starts in queue()
 
- static int & depth( void ) {
-  thread_local int d = 0;
-  return( d );
-  }
+ // the depth of the nesting and the deferred data of the thread, defined
+ // in SMSnetCDF.cpp rather than here, so that the whole program has one
+ // copy of them even where each shared library would have its own copy of
+ // the static data of an inline function (e.g., the DLLs of Windows)
 
- static std::vector< std::function< void( void ) > > & queue( void ) {
-  thread_local std::vector< std::function< void( void ) > > q;
-  return( q );
-  }
+ static int & depth( void );
+
+ static std::vector< std::function< void( void ) > > & queue( void );
  };
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/

@@ -800,6 +800,13 @@ class PolyhedralFunctionBlock : public AbstractBlock
                          c_ModParam issueAMod = eNoBlck ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// the size Variable given by set_size_variable(), nullptr if none
+
+ [[nodiscard]] ColVariable * get_given_size_variable( void ) const override {
+  return( f_lambda );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// add this block's coupling terms to a list of external constraints
  /** In the dual representation of a PolyhedralFunctionBlock, the
   * "coupling" condition

@@ -41,6 +41,8 @@
 /// namespace for the Structured Modeling System++ (SMS++)
 namespace SMSpp_di_unipi_it
 {
+ class AbstractBlock;      // forward declaration of AbstractBlock
+
  class AbstractPath;       // forward declaration of AbstractPath
 
  class ConstraintMod;      // forward declaration of ConstraintMod
@@ -2118,11 +2120,43 @@ void print( std::ostream & output ) override {
   * kInfeasible, and the value and the vertical linearization are those of
   * an infeasible inner Block.
   *
+  * With \p first, the vertical linearization is that of \p f1 whenever \p
+  * f1 gives one, and the unbounded dual direction of the Solver, or the
+  * Constraint with lhs > rhs, only when it does not: this is the choice of
+  * the costs of the slacks of \p f1 deciding which cut is taken, which the
+  * unbounded dual direction the Solver happens to give does not let one
+  * make.
+  *
   * \p f1 is not owned by this BendersBFunction, its inner Block has to have
   * its Solver and it must outlive this BendersBFunction; nullptr, the
   * default, means no phase one. */
 
- void set_phase_one( BendersBFunction * f1 );
+ void set_phase_one( BendersBFunction * f1 , bool first = false );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// sets the replica that gives the Pareto-optimal cuts
+ /** Sets a BendersBFunction \p fc whose inner Block is a copy of the inner
+  * Block of this one [see AbstractBlock::mirror()], with the same mapping,
+  * and whose active Variable, as many as those of this one and in the same
+  * order, are not those of this one but hold the *core point* \f$ x^\circ
+  * \f$, a point in the relative interior of the set where the value
+  * function is evaluated. Its linearizations are those of the very same
+  * value function at \f$ x^\circ \f$, hence valid everywhere, and the
+  * diagonal one is Pareto-optimal (Papadakos): it is given as one more
+  * diagonal linearization at each point, after those of the Solver of the
+  * inner Block [see compute_new_linearization()], its constant being that
+  * of \p fc scaled by the ratio of the weights of the two inner Block [see
+  * inner_weight()]. Each time it is given the core point is moved towards
+  * the point where this BendersBFunction is,
+  * \f$ x^\circ \leftarrow x^\circ + m ( x - x^\circ ) \f$ with \f$ m
+  * \f$ = \p move, so that it keeps track of where the Solver using this
+  * BendersBFunction goes.
+  *
+  * \p fc is not owned by this BendersBFunction, its inner Block has to have
+  * its Solver and it must outlive this BendersBFunction; nullptr, the
+  * default, means no Pareto-optimal cuts. */
+
+ void set_pareto( BendersBFunction * fc , double move = 0 );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// returns a lower estimate of the BendersBFunction
@@ -2523,6 +2557,10 @@ void print( std::ostream & output ) override {
  BendersBFunction * f_phase_one = nullptr;
  ///< the phase one given by set_phase_one()
 
+ bool f_p1_first = false;
+ ///< whether the phase one comes before the dual direction [see
+ ///< set_phase_one()]
+
  bool f_p1_tried = false;
  ///< the phase one has been asked at the current point
 
@@ -2530,6 +2568,16 @@ void print( std::ostream & output ) override {
  ///< the current vertical linearization is the one of the phase one
 
  bool f_p1_ok = false;
+
+ BendersBFunction * f_pareto = nullptr;
+ ///< the replica giving the Pareto-optimal cuts [see set_pareto()]
+
+ double f_pareto_move = 0;  ///< how the core point moves [see set_pareto()]
+
+ bool f_par_tried = false;  ///< the Pareto-optimal cut asked at this point
+ bool f_par_cut = false;    ///< the last linearization is the Pareto one
+
+ FunctionValue f_par_alpha = 0;  ///< the constant of the Pareto one
  ///< the phase one has given a linearization at the current point
 
  FunctionValue f_p1_alpha = 0;
@@ -3381,6 +3429,32 @@ void print( std::ostream & output ) override {
   * gives a linearization, i.e., if its value is positive. */
 
  bool phase_one_cut( void );
+
+/*--------------------------------------------------------------------------*/
+ /// makes the Pareto-optimal cut the current linearization [see set_pareto()]
+ /** Computes the replica at the core point, writes its dual solution in the
+  * Constraint of the inner Block of which those of the replica are the
+  * copies, and keeps its coefficients and constant as those of the current
+  * diagonal linearization; false, having changed nothing, if it was asked
+  * at this point already or the replica gives none. */
+
+ bool pareto_cut( void );
+
+/*--------------------------------------------------------------------------*/
+ /// forgets the Pareto-optimal cut, if it is the current linearization
+
+ void drop_pareto_cut( void ) {
+  if( ! f_par_cut )
+   return;
+  f_par_cut = false;
+  f_last_solution = Inf< Index >();
+  forget_dual_solution();   // the sub-Block holds those of the replica
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// writes the dual solution of the copy \p rep in the inner Block
+
+ void duals_from_copy( AbstractBlock * rep );
 
  /// effective per-entry dual value used to assemble a vertical cut
  /** Returns the dual value to be used for the j-th BendersBFunction row

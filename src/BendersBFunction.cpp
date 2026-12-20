@@ -2043,14 +2043,18 @@ int BendersBFunction::compute( bool changedvars ) {
    v_Block.front()->unlock( f_id );  // unlock the inner Block
  }
 
- // the phase one is asked anew at the new point [see phase_one_cut()]
+ // the phase one is asked anew at the new point [see phase_one_cut()], and
+ // so is the Pareto-optimal cut [see pareto_cut()]
  f_p1_tried = f_p1_cut = f_p1_ok = false;
+ drop_pareto_cut();
+ f_par_tried = false;
 
  // TODO can we assume that the variables of the sub-Block haven't changed?
  f_solver_status = solver->compute( true );
 
  // an "unbounded" inner Block that the phase one finds infeasible is so
- if( ( f_solver_status == Solver::kUnbounded ) && f_phase_one && phase_one_cut() )
+ if( ( f_solver_status == Solver::kUnbounded ) && f_phase_one &&
+     phase_one_cut() )
   f_solver_status = Solver::kInfeasible;
 
  // the diagonal linearization, if the last one asked was, is asked next:
@@ -2155,6 +2159,7 @@ bool BendersBFunction::has_linearization( const bool diagonal ) {
  if( ! solver )
   return( false );
 
+ drop_pareto_cut();
  if( diagonal ) {
   f_diagonal_linearization_required = true;
   f_p1_cut = false;
@@ -2165,6 +2170,9 @@ bool BendersBFunction::has_linearization( const bool diagonal ) {
  else {
   f_diagonal_linearization_required = false;
   f_p1_cut = false;
+  // the phase one first, if it is asked to be [see set_phase_one()]
+  if( f_p1_first && phase_one_cut() )
+   return( true );
   if( solver->has_dual_direction() )
    return( true );
   // Fallback: when the inner solver detects infeasibility via a row with
@@ -2190,12 +2198,17 @@ bool BendersBFunction::compute_new_linearization( const bool diagonal ) {
  if( ! solver )
   return( false );
  f_p1_cut = false;
+ drop_pareto_cut();
  if( diagonal ) {
-  if( ! solver->new_dual_solution() )
-   return( false );
-  forget_dual_solution();  // the dual solution is a new one
-  return( true );
+  if( solver->new_dual_solution() ) {
+   forget_dual_solution();  // the dual solution is a new one
+   return( true );
+   }
+  // and lacking another one, the Pareto-optimal cut [see set_pareto()]
+  return( pareto_cut() );
   }
+ if( f_p1_first && ( ! f_p1_tried ) && phase_one_cut() )
+  return( true );
  if( solver->new_dual_direction() )
   return( true );
  // Fallback: synthesize a vertical linearization from inverted-bound rows.
@@ -2208,7 +2221,7 @@ bool BendersBFunction::compute_new_linearization( const bool diagonal ) {
 
 /*--------------------------------------------------------------------------*/
 
-void BendersBFunction::set_phase_one( BendersBFunction * f1 )
+void BendersBFunction::set_phase_one( BendersBFunction * f1 , bool first )
 {
  if( f1 ) {
   auto rep = dynamic_cast< AbstractBlock * >( f1->get_inner_block() );
@@ -2225,6 +2238,7 @@ void BendersBFunction::set_phase_one( BendersBFunction * f1 )
   }
 
  f_phase_one = f1;
+ f_p1_first = first;
  f_p1_tried = f_p1_cut = f_p1_ok = false;
 
  }  // end( BendersBFunction::set_phase_one )
@@ -2275,7 +2289,21 @@ bool BendersBFunction::phase_one_cut( void )
   return( false );
  s1->get_dual_solution();
 
- auto rep = static_cast< AbstractBlock * >( f_phase_one->get_inner_block() );
+ duals_from_copy( static_cast< AbstractBlock * >(
+                                         f_phase_one->get_inner_block() ) );
+
+ f_last_solution = Inf< Index >();  // the inner Block holds none of the pool
+ f_dual_fetched = 0;                // nor the dual solution of its Solver
+ f_p1_alpha = alpha * inner_weight() / f_phase_one->inner_weight();
+ f_p1_cut = f_p1_ok = true;
+ return( true );
+
+ }  // end( BendersBFunction::phase_one_cut )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::duals_from_copy( AbstractBlock * rep )
+{
  auto copy = [ rep ]( auto & c ) {
   auto m = rep->mirror_of( static_cast< const RowConstraint * >( & c ) );
   c.set_dual( m ? m->get_dual() : 0 );
@@ -2295,14 +2323,90 @@ bool BendersBFunction::phase_one_cut( void )
                         UBConstraint , NNConstraint , NPConstraint >(
                                                        group , copy ); } );
   }
+ }  // end( BendersBFunction::duals_from_copy )
 
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::set_pareto( BendersBFunction * fc , double move )
+{
+ if( fc ) {
+  auto rep = dynamic_cast< AbstractBlock * >( fc->get_inner_block() );
+  if( ( ! rep ) || ( ! get_inner_block() ) ||
+      ( rep->get_mirrored() != get_inner_block() ) )
+   throw( std::invalid_argument( "BendersBFunction::set_pareto: the inner "
+                                 "Block of the replica is not a copy of the "
+                                 "inner Block" ) );
+
+  if( fc->get_num_active_var() != get_num_active_var() )
+   throw( std::invalid_argument( "BendersBFunction::set_pareto: the replica "
+                                 "has not as many active Variable" ) );
+  }
+
+ drop_pareto_cut();
+ f_pareto = fc;
+ f_pareto_move = move;
+ f_par_tried = false;
+
+ }  // end( BendersBFunction::set_pareto )
+
+/*--------------------------------------------------------------------------*/
+
+bool BendersBFunction::pareto_cut( void )
+{
+ if( f_par_tried || ( ! f_pareto ) || v_Block.empty() )
+  return( false );
+ f_par_tried = true;
+
+ const int st = f_pareto->compute( true );
+ if( ( st != Solver::kOK ) && ( st != Solver::kLowPrecision ) )
+  return( false );
+
+ if( ! ( f_pareto->has_linearization( true ) ||
+         f_pareto->compute_new_linearization( true ) ) )
+  return( false );
+
+ const Index nx = v_x.size();
+ std::vector< FunctionValue > g( nx );
+ f_pareto->get_linearization_coefficients( g.data() , Range( 0 , nx ) );
+ const auto alpha = f_pareto->get_linearization_constant();
+
+ auto s1 = f_pareto->get_solver< CDASolver >();
+ if( ( ! s1 ) || ( ! s1->has_dual_solution() ) )
+  return( false );
+ s1->get_dual_solution();
+
+ /* The dual solution of the replica is written in the Constraint of the
+  * inner Block of which those of the replica are the copies, which is what
+  * the global pool stores of the cut, and the coefficients and the constant
+  * are those of the replica, up to the ratio of the weights. */
+
+ duals_from_copy( static_cast< AbstractBlock * >(
+                                            f_pareto->get_inner_block() ) );
+
+ const double ratio = inner_weight() / f_pareto->inner_weight();
  f_last_solution = Inf< Index >();  // the inner Block holds none of the pool
  f_dual_fetched = 0;                // nor the dual solution of its Solver
- f_p1_alpha = alpha * inner_weight() / f_phase_one->inner_weight();
- f_p1_cut = f_p1_ok = true;
+ v_lin_g.resize( nx );
+ for( Index i = 0 ; i < nx ; ++i )
+  v_lin_g[ i ] = ratio * g[ i ];
+ f_lin_weight = inner_weight();
+ f_lin_cached = true;
+ f_lin_alpha_cached = false;
+ f_par_alpha = ratio * alpha;
+ f_par_cut = true;
+
+ // the core point moves towards the current point
+ if( f_pareto_move > 0 )
+  for( Index i = 0 ; i < nx ; ++i ) {
+   auto c = static_cast< ColVariable * >( f_pareto->get_active_var( i ) );
+   auto x = static_cast< ColVariable * >( get_active_var( i ) );
+   c->set_value( c->get_value() +
+                 f_pareto_move * ( x->get_value() - c->get_value() ) );
+   }
+
  return( true );
 
- }  // end( BendersBFunction::phase_one_cut )
+ }  // end( BendersBFunction::pareto_cut )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2359,13 +2463,18 @@ void BendersBFunction::store_linearization( Index name , ModParam issueMod ) {
  // synthetic side-aware accumulation in compute_linearization_constant() /
  // get_linearization_coefficients() takes care of the inverted-row case.
  // The dual solution is not asked again if the sub-Block holds it already.
+ // the sub-Block holds the dual solution of the replica already, if the
+ // cut is the Pareto-optimal one [see pareto_cut()]
  if( f_diagonal_linearization_required ) {
-  if( ( f_constraints_are_updated && ( f_dual_fetched == 2 ) ) ||
-      solver->has_dual_solution() )
+  if( ( ! f_par_cut ) &&
+      ( ( f_constraints_are_updated && ( f_dual_fetched == 2 ) ) ||
+        solver->has_dual_solution() ) )
    fetch_dual_solution( solver , true );
   }
  else {
-  if( solver->has_dual_direction() ) {
+  // the sub-Block holds the dual solution of the phase one already, if the
+  // cut is its own [see phase_one_cut()]
+  if( ( ! f_p1_cut ) && solver->has_dual_direction() ) {
    solver->get_dual_direction( f_get_dual_direction_config );
    f_dual_fetched = 0;  // the dual values are those of the direction
    }
@@ -2382,9 +2491,17 @@ void BendersBFunction::store_linearization( Index name , ModParam issueMod ) {
  // TODO If the linearization constant has just been computed, use this
  // computed value instead of Inf.
 
- // the constant of the phase one is not that of its dual solution
- global_pool.store( ( ( ! f_diagonal_linearization_required ) && f_p1_cut ) ?
-                    f_p1_alpha : Inf< FunctionValue >() , solution , name ,
+ // the constant of the phase one is not that of its dual solution, nor is
+ // that of the Pareto-optimal cut, the replica being at the core point
+ FunctionValue alpha = Inf< FunctionValue >();
+ if( f_diagonal_linearization_required ) {
+  if( f_par_cut )
+   alpha = f_par_alpha;
+  }
+ else
+  if( f_p1_cut )
+   alpha = f_p1_alpha;
+ global_pool.store( alpha , solution , name ,
                     f_diagonal_linearization_required );
 
  // the sub-Block holds what has just been stored under this name
@@ -2502,12 +2619,13 @@ void BendersBFunction::write_dual_solution( Index name ) {
   // basis), do not call the corresponding getter -- it would throw. The
   // caller falls back to synthesizing the cut from inverted-bound rows.
   if( f_diagonal_linearization_required ) {
-   if( ( f_constraints_are_updated && f_dual_fetched ) ||
-       solver->has_dual_solution() )
+   if( ( ! f_par_cut ) &&
+       ( ( f_constraints_are_updated && f_dual_fetched ) ||
+         solver->has_dual_solution() ) )
     fetch_dual_solution( solver , false );
    }
   else {
-   if( solver->has_dual_direction() ) {
+   if( ( ! f_p1_cut ) && solver->has_dual_direction() ) {
     solver->get_dual_direction( f_get_dual_direction_partial_config );
     f_dual_fetched = 0;  // the dual values are those of the direction
     }
@@ -3057,6 +3175,8 @@ Function::FunctionValue BendersBFunction::get_linearization_constant(
   // linearization is later inserted into the global pool
 
   if( f_diagonal_linearization_required ) {
+   if( f_par_cut )   // the one of the replica [see pareto_cut()]
+    return( f_par_alpha );
    if( is_linearization_constant_computed_from_bound() ) {
     // Compute the linearization constant from the linearization coefficients
     return( compute_linearization_constant_from_bound() );
