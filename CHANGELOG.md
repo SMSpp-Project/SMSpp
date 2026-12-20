@@ -380,6 +380,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `cmake/FastFlow.cmake` fetches FastFlow at a fixed commit, the one that
+  the release tarball and the port of the umbrella carry, rather than at
+  the head of its `master`, so that two builds configured on different
+  days use the same FastFlow.
 - `LagBFunction` gives back the lock of the inner `Block` and stops ignoring
   the `Modification` also when an exception (e.g., a `std::bad_alloc` while
   the new Lagrangian costs are written) crosses `compute()`,
