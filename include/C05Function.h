@@ -450,7 +450,10 @@ class C05Function : public Function {
    * Whenever the linearization error is \f$ \leq \epsilon \f$ the
    * linearization is an \f$ \epsilon \f$-subgradient of f at x, and
    * \f$ \epsilon \f$-optimal solutions of the Lagrangian problem are those
-   * which characterise \f$ \epsilon \f$-subgradient. Such a linearization
+   * which characterise \f$ \epsilon \f$-subgradient (the
+   * \f$ \epsilon \f$-subdifferential is defined in Chapter XI of
+   * [J.-B. Hiriart-Urruty, C. Lemarechal, "Convex Analysis and Minimization
+   * Algorithms II", Springer, 1993]). Such a linearization
    * can be deemed "interesting" if \f$ \epsilon \f$ is "small", but not if
    * \f$ \epsilon \f$ is "large". This
    * parameter instructs the C05Function not to bother reporting (and
@@ -470,7 +473,7 @@ class C05Function : public Function {
    * are
    * allowed". */
 
-  dblAAccLin ,   ///< maximum absolute error in any reported solution
+  dblAAccLin ,   ///< maximum absolute error in any linearization
   /**< Similar to dblRAccLin but for an *absolute* accuracy; that is, a
    * linearization is deemed acceptable if
    *
@@ -498,10 +501,12 @@ class C05Function : public Function {
    * While the specific form of the constraints is :C05Function-dependent, for
    * the standard case of the unitary simplex the meaning should be:
    *
-   * - each multiplier has to be >= - dblAAccMlt
+   * - each multiplier has to be \f$ \theta_i \geq - \epsilon \f$;
    *
-   * - abs( 1 - sum of multipliers ) <= dblAAccMlt * ( number of multipliers )
+   * - \f$ | 1 - \sum_{i=1}^n \theta_i | \leq \epsilon \cdot n \f$,
    *
+   * where \f$ \epsilon \f$ is the value of dblAAccMlt and n is the number
+   * of multipliers \f$ \theta_i \f$;
    * The default is "small but not zero": 1e-10. */
 
   dblLastParC05F  ///< first allowed new double parameter for derived classes
@@ -2225,7 +2230,7 @@ class C05FunctionModSbst : public C05FunctionMod
  *     INVALID, THEN IT MUST ALSO ISSUE A C05FunctionMod WITH type() ==
  *     GlobalPoolRemoved AND which().empty() TO EXPLICITLY INDICATE THIS.
  *     IT CAN BE EXPECTED THAT THE C05FunctionMod BE ISSUED BEFORE THE
- *     C05FunctionModVarsAddd, AS WORKING ON AN "EMPTY" GLOBAL POOL SHOULD
+ *     FunctionModVarsAddd, AS WORKING ON AN "EMPTY" GLOBAL POOL SHOULD
  *     BE CHEAPER.
  *
  * Issuing a C05FunctionModVarsAddd, which indicates a strongly

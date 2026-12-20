@@ -281,7 +281,9 @@ class MasterProblemBlock : public Block {
   *
   * - #kProximal: proximal quadratic term (1/2t) || d ||^2_2;
   *
-  * - #kLevel: level constraint v <= f_lev with dual multiplier omega >= 0;
+  * - #kLevel: level constraint v <= f_lev with dual multiplier omega >= 0
+  *   (C. Lemarechal, A. Nemirovskii, Yu. Nesterov, "New variants of bundle
+  *   methods", Math. Program. 69, 1995);
   *
   * - #kTrustRegion: hard trust region || d ||_inf <= t;
   *
@@ -1363,9 +1365,11 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// set the stability-centre shift C used by the LB / Lvl rows
  /** Updates the additive shift
-  *     C = -f^0( x_bar ) - sum_{k in H} f^{k,H}( x_bar )
-  *  that turns LB into LB_xbar = LB + C and
-  * Lvl into Lvl_xbar = Lvl + C. The shift is depositied as a member and
+  *
+  *   \f[ C = - f^0( \bar{x} ) - \sum_{k \in H} f^{k,H}( \bar{x} ) \f]
+  *
+  * that turns LB into \f$ LB_{\bar{x}} = LB + C \f$ and Lvl into
+  * \f$ Lvl_{\bar{x}} = Lvl + C \f$. The shift is stored as a member and
   * applied on top of the value passed to set_global_LB() / set_f_lev() /
   * set_LB() when their coefficients are committed to the dual Objective.
   * The caller has to call it whenever the stability
@@ -1380,18 +1384,20 @@ class MasterProblemBlock : public Block {
   * The choice is INTERNAL to MasterProblemBlock and invisible to the caller,
   * which always passes / reads raw alpha.
   *
-  * - 0 = displacement form ( default, production ): cuts are stored in the
-  *   linearization-error frame  b = F_k( x_bar ) - alpha + g . x_bar; the
-  *   x_bar dependence is "baked" into the cut constants ( which stay ~ 0 at
-  *   tight cuts, well scaled ), the linear coefficient on Var_z is 0, and
-  *   set_reference() re-shifts the constants as the centre moves. This path
-  *   is left exactly as-is.
+  * - 0 = displacement form (the default): each cut \f$ ( g , \alpha ) \f$
+  *   of component k is stored by its linearization error at the stability
+  *   centre, \f$ b = F_k( \bar{x} ) - \alpha - g^\top \bar{x} \f$
+  *   (sign reversed for a concave function), so that the dependence on
+  *   \f$ \bar{x} \f$ is in the constants (close to 0 for the cuts that
+  *   are tight at \f$ \bar{x} \f$, hence well scaled), the linear
+  *   coefficient of Var_z is 0, and set_reference() shifts the constants
+  *   when the centre moves;
   *
-  * - 1 = raw/iterate form: in the primal MP the optimization variable is the
-  *   absolute point x and the proximal term is ||x-x_bar||^2/(2t). In the
-  *   dual MP the x_bar dependence is carried by the explicit linear
-  *   coefficient sgn * x_bar on Var_z and the cut constant is stored
-  *   function-value-relative as b = -alpha + F_k( x_bar ).
+  * - 1 = raw form: in the primal MP the variable is the point x itself and
+  *   the proximal term is \f$ \| x - \bar{x} \|^2 / ( 2 t ) \f$; in the
+  *   dual MP the dependence on \f$ \bar{x} \f$ is in the linear
+  *   coefficient \f$ sgn \cdot \bar{x} \f$ of Var_z, and the constant of
+  *   a cut is \f$ b = F_k( \bar{x} ) - \alpha \f$.
   *
   * Set before configure(); switching mid-solve is not supported.
   * Out-of-range -> 0. */
@@ -1489,25 +1495,32 @@ class MasterProblemBlock : public Block {
 
 /*--------------------------------------------------------------------------*/
  /// set the "lazy reference" tolerance for the displacement form
- /** The diagonal cuts store the linearization error at a reference x_ref. By
-  * default x_ref tracks the stability centre x_bar at every move of it
-  * ( tol == 0 ), i.e. the plain displacement form that re-bakes the per-cut
-  * g . delta dot product on every move. Setting tol > 0 lets x_ref lag behind
-  * x_bar: the residual g . ( x_bar - x_ref ) is carried by the explicit lin-z
-  * coefficient on Var_z ( O( NumVars ) per move, no per-cut dot product ), and
-  * x_ref is re-aligned to x_bar ( paying the per-cut shift once ) only when
-  * || x_bar - x_ref ||_inf > tol. As Var_z also aggregates the slacks of
-  * the box and of the linear constraints and the easy components, these are
-  * written at x_ref as well, i.e., the master is the displacement one at
-  * x_ref with the linear term sgn ( x_bar - x_ref ) on z, sgn being -1 for a
-  * convex function and 1 for a concave one. The linear part b of the 0-th
-  * component, which enters z with the mass lambda, would have the term
-  * sgn b . ( x_bar - x_ref ) on lambda, which the master has no place for:
-  * while b is not 0, x_ref is re-aligned at every move of x_bar. The master
-  * Problem is UNCHANGED for any tol ( exact identity ); tol only trades the
-  * per-move cost against the per-cut constant magnitude. tol == 0 is a
-  * strict no-op. The dual MP under #kTrustRegion has Var_z fixed to 0, hence
-  * no place for the residual: there tol is always 0. */
+ /** The diagonal cuts store the linearization error at a reference point
+  * \f$ x_{ref} \f$. By default ( tol == 0 ) \f$ x_{ref} \f$ follows the
+  * stability centre \f$ \bar{x} \f$ at each of its moves, i.e., the plain
+  * displacement form, which shifts the constant of every cut at every
+  * move. With tol > 0, \f$ x_{ref} \f$ lags behind \f$ \bar{x} \f$: the
+  * residual \f$ g^\top ( \bar{x} - x_{ref} ) \f$ is carried by the linear
+  * coefficient \f$ sgn ( \bar{x} - x_{ref} ) \f$ of Var_z (with
+  * sgn = -1 for a convex function and 1 for a concave one), which costs
+  * O( NumVars ) per move and no product per cut, and \f$ x_{ref} \f$ is
+  * moved to \f$ \bar{x} \f$, paying the shift of every cut once, only when
+  * \f$ \| \bar{x} - x_{ref} \|_\infty > tol \f$. Since Var_z also
+  * aggregates the slacks of the box, of the linear constraints and of the
+  * easy components, these are written at \f$ x_{ref} \f$ as well. The
+  * linear part b of the 0-th component, which enters z with the mass
+  * \f$ \lambda \f$, would need the term
+  * \f$ sgn \, b^\top ( \bar{x} - x_{ref} ) \f$ on \f$ \lambda \f$, for
+  * which the master has no place: while \f$ b \neq 0 \f$,
+  * \f$ x_{ref} \f$ is moved at every move of \f$ \bar{x} \f$. The
+  * master problem is the same for any tol, since
+  * \f$ g^\top ( x - x_{ref} ) = g^\top ( x - \bar{x} ) +
+  * g^\top ( \bar{x} - x_{ref} ) \f$ is an identity; tol only trades the
+  * cost of a move against the magnitude of the constants of the cuts, and
+  * tol == 0 changes nothing. Only the dual MP in the displacement form
+  * [see set_v2_form()] uses tol, the primal one ignores it; the dual MP
+  * under #kTrustRegion has Var_z fixed to 0, hence no place for the
+  * residual: there tol is always 0. */
 
  void set_xref_tol( double tol ) noexcept {
   f_xref_tol =
@@ -1847,8 +1860,10 @@ class MasterProblemBlock : public Block {
   *   \; ,
   * \f]
   * which limits to \p kappa the number of binary coordinates that differ
-  * from those of \f$ \bar{x} \f$, as in the stabilized Benders' method of
-  * Baena, Castro and Frangioni (Manag. Sci. 66, 2020), and the trust region
+  * from those of \f$ \bar{x} \f$ (the local branching constraint of
+  * M. Fischetti, A. Lodi, "Local branching", Math. Program. 98, 2003), as
+  * in the stabilized Benders' method of Baena, Castro and Frangioni
+  * (Manag. Sci. 66, 2020), and the trust region
   * [see #kTrustRegion] no longer restricts them, so that the trust region
   * acts on the general integer and continuous coordinates and the local
   * branching on the binary ones. The constraint follows the centre, and

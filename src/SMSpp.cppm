@@ -104,6 +104,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::BranchCandidate;
  using SMSpp_di_unipi_it::BranchEstimator;
  using SMSpp_di_unipi_it::BranchingFeatures;
+ using SMSpp_di_unipi_it::BranchingRule;
  using SMSpp_di_unipi_it::LearnedBranching;
  using SMSpp_di_unipi_it::LearnedPseudoCosts;
  using SMSpp_di_unipi_it::PseudoCosts;

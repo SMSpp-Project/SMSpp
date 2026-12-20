@@ -527,12 +527,25 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * The following two bits control optional numerical scaling of either
   * linearized representation:
   *
-  * - bit 2 = 1 : local row scaling is enabled. Each row i receives the
-  *               factor
-  *               1 / sqrt( max( 1 , || A_i ||_inf , | b_i | ) );
+  * - bit 2 = 1 : local row scaling is enabled. Each row i of the
+  *               epigraph, \f$ A_i x + b_i \leq v \f$ (\f$ \geq \f$ for
+  *               a concave function), is multiplied by the factor
   *
-  * - bit 3 = 1 : global epigraph scaling is enabled. One shared factor is
-  *               computed with the same formula, using the median over
+  *     \f[ s_i = 1 / \sqrt{ M_i } \; , \quad
+  *        M_i = \max\{ 1 , \| A_i \|_\infty , | b_i | \} \f]
+  *
+  *               which, being positive, gives an equivalent constraint.
+  *               The square root is our construction: the largest
+  *               coefficient of the scaled row is at most
+  *               \f$ \sqrt{ M_i } \f$ and that of v is
+  *               \f$ 1 / \sqrt{ M_i } \f$, so that both are within a
+  *               factor \f$ \sqrt{ M_i } \f$ of 1, whereas the factor
+  *               \f$ 1 / M_i \f$ would bring the first to 1 and the
+  *               second to \f$ 1 / M_i \f$;
+  *
+  * - bit 3 = 1 : global epigraph scaling is enabled. One shared factor
+  *               \f$ s = 1 / \sqrt{ M } \f$ is computed with the same
+  *               formula, M being the median of the \f$ M_i \f$ over
   *               all rows (not the maximum, so that a single row far out
   *               of scale does not push all the others below the
   *               tolerances of the solver). In the primal representation
@@ -544,12 +557,15 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * The two scaling modes can be enabled independently or together. Local
   * factors are fixed when each row enters the representation. The global
   * factor is monitored in batches: PFB caches each row measure
-  * max( 1 , || A_i ||_inf , | b_i | ), takes their median, and changes the
-  * shared factor to the inverse square root of this measure only when it
-  * drifts by more than two orders of magnitude from the value used for the
-  * previous scaling. When the factor changes, PFB preserves the existing
-  * abstract Variable and Constraint objects and modifies only the affected
-  * coefficients and row sides in place. Small fluctuations require no
+  * \f$ M_i \f$, takes their median M, and changes the shared factor to
+  * \f$ 1 / \sqrt{ M } \f$ only when M drifts by more than two orders of
+  * magnitude from the value used for the previous scaling, i.e., when the
+  * ratio between the two is outside \f$ [ 10^{-2} , 10^2 ] \f$; the band is
+  * a heuristic choice that makes the rescaling, which rewrites every
+  * coefficient that depends on the scale, an occasional batch operation.
+  * When the factor changes, PFB preserves the existing abstract Variable
+  * and Constraint objects and modifies only the affected coefficients and
+  * row sides in place. Small fluctuations require no
   * abstract update at all.
   *
   * - bit 4 = 1 : the PolyhedralFunctionBlock is initialized without any

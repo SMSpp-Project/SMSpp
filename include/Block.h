@@ -82,7 +82,9 @@
  * provides support from the fact that an original Block can map back solution
  * information produced by one of its R3 Blocks. This operation is, again,
  * specific for each Block and R3 Block of its, and the base class provides
- * no general mechanism for it (besides the interface).
+ * no general mechanism for it besides the interface, save for the copy of
+ * the abstract representation that an AbstractBlock makes of any Block
+ * [see AbstractBlock::mirror()].
  *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
@@ -521,25 +523,26 @@ typedef Vec_Block::iterator Vec_Block_it;
  *   and those of the original problem is also usually available, and these
  *   solutions are most often feasible for the original problem.
  *
- * These are called "R3 Blocks" of the original Block. The set of R3 Blocks
- * of a given derived class from Block is defined by the derived class itself;
- * the base class provides no general R3 Block. However, due to the basic
- * design decision about "names" of Variable (and Constraint), it is not
- * in general possible to "copy Variable". Therefore, the Block class
- * provides support from the fact that an original Block can map back solution
- * information produced by one of its R3 Block, and, vice-versa, map the
- * solution information currently stored in the Block to one of its R3 Block.
- * These operations are, again, specific for each derived class from Block
- * and its R3 Blocks of its; the base class provides no general mechanism for
- * this (besides the interface). Also, since the mapping between the original
- * Block and one of its R3 Block can be arbitrarily complex, any Modification
+ * These are called "R3 Blocks" of the original Block. The set of R3 Blocks of
+ * a given derived class from Block is defined by the derived class itself; the
+ * base class provides no general R3 Block. However, due to the basic design
+ * decision about "names" of Variable (and Constraint), it is not in general
+ * possible to "copy Variable". Therefore, the Block class provides support
+ * from the fact that an original Block can map back solution information
+ * produced by one of its R3 Block, and, vice-versa, map the solution
+ * information currently stored in the Block to one of its R3 Block. These
+ * operations are, again, specific for each derived class from Block and its R3
+ * Blocks of its; the base class provides no general mechanism for this besides
+ * the interface, save for the mirror of the abstract representation [see
+ * AbstractBlock::mirror()]. Also, since the mapping between the original Block
+ * and one of its R3 Block can be arbitrarily complex, any Modification
  * occurring to the original Block may require a rather complex set of
- * different Modification to achieve the same "logical" effect on the R3
- * Block, and vice-versa. Therefore, the Block class defines a general
- * interface for a Block to "apply the equivalent to a given Modification of
- * its to a R3 Block", or "map a Modification occurring in a R3 Block to a
- * set of Modification for the original Block". The overall R3 mechanism
- * should be able to support a very large class of reformulation techniques.
+ * different Modification to achieve the same "logical" effect on the R3 Block,
+ * and vice-versa. Therefore, the Block class defines a general interface for a
+ * Block to "apply the equivalent to a given Modification of its to a R3
+ * Block", or "map a Modification occurring in a R3 Block to a set of
+ * Modification for the original Block". The overall R3 mechanism should be
+ * able to support a very large class of reformulation techniques.
  *
  * Finally, the base Block class also supports a number of minor but still
  * relevant needs:
@@ -983,11 +986,12 @@ class Block : public Observer {
   *
   *       SMSpp_insert_in_factory_cpp_1( name_of_the_class );
   *
-  *   to exactly *one* .cpp file, typically that :Block .cpp file. If the name
-  *   of the class contains any parentheses, then one must enclose the name of
-  *   the class in parentheses and instead add the line
+  *   to exactly *one* .cpp file, typically that :Block .cpp file. If the class
+  *   is an instantiation of a template, then one must instead add the line
   *
-  *       SMSpp_insert_in_factory_cpp_1( ( name_of_the_class ) );
+  *       SMSpp_insert_in_factory_cpp_1_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyBlock< int > one could
@@ -2225,7 +2229,10 @@ class Block : public Observer {
      return( false );  // the only recourse is to fail
 
     f_mutex.lock();  // go to sleep on the mutex, which should be locked
-    // after the mutex is released, go try again your luck with the lock
+    // once woken up, release the mutex at once: it belongs to whoever gets
+    // the Block next, possibly this very read-lock as the first reader,
+    // which locks it again; then go try again your luck with the lock
+    f_mutex.unlock();
     }
    }  // end infinite loop
   }  // end( read-lock() )
@@ -2902,7 +2909,7 @@ class Block : public Observer {
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Block will be added to the factory. Actually, since
   * Block::private_name() is pure virtual, this ensures that it is not
@@ -2951,10 +2958,10 @@ class Block : public Observer {
   * the product of the weights of the Variable [see set_variable_weight()]
   * of this Block and of its ancestors up to the closest one that is also
   * \p cblock or an ancestor of it, the latter excluded: it is 1 if this
-  * Block is \p cblock or one of its descendants, as a Constraint of a Block
-  * is not outside of it, and if \p cblock is nullptr the product goes up to
-  * the root, included. std::invalid_argument is thrown if the two Block are
-  * not in the same tree. */
+  * Block is \p cblock or one of its ancestors, as a Constraint of \p cblock
+  * is then inside this Block, and if \p cblock is nullptr the product goes
+  * up to the root, included. std::invalid_argument is thrown if the two
+  * Block are not in the same tree. */
 
  double get_variable_weight( const Block * cblock ) const;
 
@@ -4788,15 +4795,17 @@ class Block : public Observer {
   * The method is given a default implementation that goes through the
   * Variable of the Block: what they hold is saved, sol is written in, the
   * check is done by is_feasible( true , fsbc ) and what was there is put
-  * back; a sol that holds a direction, however, is declared not feasible
-  * unless the Block knows what a direction of its own is [see
-  * has_directions()], since a Block that does not cannot tell a ray of its
-  * own from one that is not, and what cannot be told is not declared
-  * feasible. This makes the method available for any :Block, at the price of
-  * requiring the "abstract representation" to exist and of touching the
-  * Variable while it runs; is_sol_feasible_physical() is what tells the two
-  * cases apart. A :Block that can read its own :Solution directly is
-  * expected to override this method, and to say so there.
+  * back (the part of the state that sol writes is saved, read by a copy of
+  * sol [see Solution::clone()], so that it is all put back whatever the
+  * Solution of the BlockConfig holds); a sol that holds a direction,
+  * however, is declared not feasible unless the Block knows what a direction
+  * of its own is [see has_directions()], since a Block that does not cannot
+  * tell a ray of its own from one that is not, and what cannot be told is
+  * not declared feasible. This makes the method available for any :Block,
+  * at the price of requiring the "abstract representation" to exist and of
+  * touching the Variable while it runs; is_sol_feasible_physical() is what
+  * tells the two cases apart. A :Block that can read its own :Solution
+  * directly is expected to override this method, and to say so there.
   *
   * The name differs from that of is_feasible( bool , Configuration * ) on
   * purpose: were the two overloads of one name, a :Block overriding the
@@ -5121,8 +5130,9 @@ class Block : public Observer {
   * vice-versa. This is something that specific derived classes, having
   * implemented the R3 transformation, can efficiently do, and therefore it
   * is demanded to them [see map_back_solution() and map_forward_solution()];
-  * the base class provides no general mechanism for this, besides the
-  * interface.
+  * the base class provides no general mechanism for this besides the
+  * interface, save for the AbstractBlock that has mirrored this Block [see
+  * AbstractBlock::mirror()].
   *
   * Each derived class can produce, in principle, any number of different R3
   * Blocks; the parameter \p r3bc is a pointer to an arbitrarily complex
@@ -5180,7 +5190,7 @@ class Block : public Observer {
   * to the original Block, but may not be so to the R3 Block. If they are,
   * then the R3 Block may generate Variable/Constraint independently from the
   * original one: these can then "imported back" by the original Block with
-  * appropriate methods [see map_back_modification()]. If they are not,
+  * appropriate methods [see map_back_Modification()]. If they are not,
   * dynamic Variable/Constraint can only be generated by the original Block;
   * they may possibly be added to the R3 Block later on [see
   * map_forward_Modification()], if the original Block supports it.
@@ -5292,7 +5302,7 @@ class Block : public Observer {
   * they exist. However, it should always be possible to ensure that a full
   * map exists by ensuring that the dynamic Variable/Constraint of the R3B and
   * of the original Block are "in sync" *before* calling map_back_solution().
-  * This should always be possible by using map_[back/forward]_modification(),
+  * This should always be possible by using map_[back/forward]_Modification(),
   * of course assuming that the original Block supports the corresponding
   * Modification. Alternatively, the Block may in principle be capable of
   * doing the adding of Variable/Constraint on-the-fly during the call to
@@ -5361,7 +5371,7 @@ class Block : public Observer {
   *   map exists by ensuring that the dynamic Variable/Constraint of the R3B
   *   and of the original Block are "in sync" *before* calling
   *   map_forward_solution(), which should always be possible by using
-  *   map_[back/forward]_modification(). Alternatively, the Block may in
+  *   map_[back/forward]_Modification(). Alternatively, the Block may in
   *   principle be capable of adding to the R3B the Variable/Constraint that
   *   are necessary for the mapping to work on-the-fly during the call to
   *   this method, in which case the appropriate Modification should be
@@ -5621,10 +5631,10 @@ class Block : public Observer {
   * allows to check that this has happened.
   *
   * The method is given a default implementation returning false if \p mod
-  * refers to this; otherwise it seeks \p mod in the list of inner Block
-  * of this, and if it finds it calls map_back_Modification() of the inner
-  * Block and the corresponding inner Block of R3B (if any, otherwise false
-  * is returned).
+  * refers to \p R3B; otherwise it seeks the Block \p mod refers to in the
+  * list of inner Block of \p R3B, and if it finds it at position i calls
+  * map_back_Modification() of the i-th inner Block of this with the i-th
+  * inner Block of \p R3B (if this has one, otherwise false is returned).
   *
   * If \p *r3bc is a SimpleConfiguration< std::vector< Configuration * >,
   * then the i-th element of the vector is passed as the r3bc parameter
@@ -5635,19 +5645,20 @@ class Block : public Observer {
                                      Configuration * r3bc = nullptr ,
                                      ModParam issuePMod = eNoBlck ,
                                      ModParam issueAMod = eModBlck ) {
-  if( mod->get_Block() == this )
+  // mod is a Modification of R3B, or of one of its inner Block
+  if( mod->get_Block() == R3B )
    return( false );
 
-  auto i = get_nested_Block_index( mod->get_Block() );
-  if( ( i >= get_number_nested_Blocks() ) ||
-      ( i >= R3B->get_number_nested_Blocks() ) )
+  auto i = R3B->get_nested_Block_index( mod->get_Block() );
+  if( ( i >= R3B->get_number_nested_Blocks() ) ||
+      ( i >= get_number_nested_Blocks() ) )
    return( false );
 
   auto cv =
    dynamic_cast< SimpleConfiguration< std::vector< Configuration * > > *
     >( r3bc );
 
-  return( mod->get_Block()->map_back_Modification(
+  return( get_nested_Block( i )->map_back_Modification(
                                       R3B->get_nested_Block( i ) , mod ,
                                       ( cv && ( cv->f_value.size() > i ) ) ?
 				                cv->f_value[ i ] : nullptr ,
@@ -8211,7 +8222,7 @@ class Block : public Observer {
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Block class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of

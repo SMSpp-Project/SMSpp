@@ -467,7 +467,7 @@ class LagBFunction : public C05Function , public Block
   * THE VALUE OF A CONVEXIFIED LINEARIZATION. Re-evaluating the objective at
   * the fractional point conv gives f( conv ) -- the DOMAIN value -- whereas
   * the dual sees the EPIGRAPHIC value agg = sum_k mult_k f( x*_k ). These
-  * coincide only when f is affine [ Lemarechal ]; in general
+  * coincide when f is affine; for a convex f, Jensen's inequality gives
   * agg >= f( conv ) (the non-affine "Jensen" gap). gpool_el::value carries
   * the constant so that this gap is handled, in one of two ways chosen by
   * the intPoolExtMem parameter (internally the flag f_lazy_eval; see its
@@ -709,22 +709,44 @@ class LagBFunction : public C05Function , public Block
  enum int_par_type_LagBF {
 
  intInnrSlvr = intLastParC05F ,  ///< index of the inner Solver
+                   /**< Position of the inner Solver in the list of Solver
+		    * registered in the inner Block; default 0, a negative
+		    * value means none [see set_par( int )]. */
 
  intNoSol ,        ///< whether Solution are required from the inner Block
+                   /**< If nonzero, Solution of the inner Block are neither
+		    * stored nor used, and almost every change of the inner
+ * Block issues a C05FunctionMod invalidating all the linearizations;
+ * default 0 [see set_par( int )]. */
 
  intChkState ,     ///< whether to check the Solution in the put_State
+                   /**< If nonzero, put_State() checks that the Solution in
+		    * the State are still feasible for the inner Block;
+		    * default 0, i.e., they are trusted [see set_par( int )].
+		    */
 
  intPushCostToOwner,  ///< whether sub-Block Objective are changed
+                   /**< If nonzero (the default), the Lagrangian cost of each
+		    * ColVariable goes into the Objective of the (sub-)Block
+ * that defines it, else all of them into that of the root inner Block
+ * [see set_par( int )]. */
 
  intPoolExtMem,    ///< how the global-pool linearizations are kept up to date
-                   /**< Selects how the global pool is maintained as the costs
-		    * / multipliers change: 0 = EXTERNAL (default) keeps the
- * epigraphic constant in gpool_el::value and the subgradient point in
- * gpool_el::conv_active, so neither the constant
- * (get_linearization_constant()) nor the subgradient
- * (get_linearization_coefficients()) needs to write the pooled Solution into
- * the inner Block; 1 = re-reads via g_pool[name].sol->write() (no extra
- * memory). Drives the internal flag f_lazy_eval (1 <-> lazy/write). */
+                   /**< Selects how the constant and the subgradient of each
+		    * entry of the global pool are recomputed when the costs
+ * or the multipliers change. An entry combining the points \f$ x^k \f$
+ * with multipliers \f$ \theta_k \f$ has constant
+ * \f$ \sum_k \theta_k c( x^k ) \f$, which for a convex objective c is
+ * \f$ \geq c( \bar{x} ) \f$, \f$ \bar{x} = \sum_k \theta_k x^k \f$, by
+ * Jensen's inequality, with equality if c is affine. 0 (the default)
+ * keeps the constant and \f$ \bar{x} \f$ (restricted to the Variables of
+ * the dual pairs) in the entry, updating the constant by
+ * \f$ \langle \Delta c , \bar{x} \rangle \f$ when the costs change, and
+ * never writes the stored Solution into the inner Block; 1 keeps only
+ * \f$ \delta = \sum_k \theta_k c( x^k ) - c( \bar{x} ) \f$ and
+ * recomputes the constant as \f$ c( \bar{x} ) + \delta \f$ by writing the
+ * Solution into the inner Block, which saves memory but is exact only if
+ * c is affine. Drives the internal flag f_lazy_eval. */
 
  intPoolQuadMem,   ///< what a change of quadratic costs does to the pool
                    /**< Selects what happens to the convexified entries of
@@ -743,18 +765,24 @@ class LagBFunction : public C05Function , public Block
 /*--------------------------------------------------------------------------*/
  /// public enum for the double algorithmic parameters
  /** Public enum describing the different algorithmic parameters of double
-  * type that LagBFunction has in addition to these of C05Function (currently,
-  * none). The value dblLastLagBFPar is provided so that the list can be
-  * easily further extended by derived classes. */
+  * type that LagBFunction has in addition to these of C05Function. The value
+  * dblLastLagBFPar is provided so that the list can be easily further
+  * extended by derived classes. */
 
  enum dbl_par_type_LagBF {
 
   dblCostTol = dblLastParC05F ,  ///< rel. tol. for a Lagrangian-cost change
-  /**< Relative tolerance below which a change in a Lagrangian cost c^y_j is
+  /**< Relative tolerance below which a change in a Lagrangian cost is
    * treated as numerical noise and not re-written into the inner Objective
-   * (see compute()). It is compared against the currently loaded value, so
-   * sub-tolerance changes accumulate and eventually cross it; keep it well
-   * below the oracle relative accuracy. Default 1e-12. */
+   * (see compute()): the new cost \f$ c^{new}_j \f$ of a Variable replaces
+   * the one currently loaded, \f$ c^{old}_j \f$, only if
+   *
+   *  \f[ | c^{new}_j - c^{old}_j | > \tau \max\{ 1 , | c^{new}_j | \} \f]
+   *
+   * where \f$ \tau \f$ is the value of dblCostTol. Since the comparison is
+   * against the loaded value, changes below the tolerance accumulate and
+   * eventually cross it; the value should be well below the relative
+   * accuracy of the oracle. Default 1e-12. */
 
   dblLastLagBFPar
   ///< first allowed new double parameter for derived classes
@@ -963,7 +991,8 @@ class LagBFunction : public C05Function , public Block
   *
   * - intGPMaxSz: controls the maximum number of stored Solution from
   *               the Solver, each one of which (again) corresponds to a
-  *               linearization
+  *               linearization; std::invalid_argument is thrown if it is
+  *               negative
   *
   * - intPushCostToOwner [default 1]: if nonzero, it sets that the Lagrangian
   *                                   term corresponding to any ColVariable
@@ -1000,7 +1029,8 @@ class LagBFunction : public C05Function , public Block
   * - intLPMaxSz: the value of intLPMaxSz is passed to the inner Solver as
   *               the Solver::intMaxSol parameter, since each different
   *   Variable Solution produced by the Solver immediately translates into
-  *   a linearization of the LagBFunction
+  *   a linearization of the LagBFunction; std::invalid_argument is thrown
+  *   if it is not positive
   *
   * Finally, each parameter with index >= intLastLagBFPar belongs to the last
   * group. */
@@ -1024,21 +1054,25 @@ class LagBFunction : public C05Function , public Block
   *   inner Solver (after an appropriate name shift, see set_ComputeConfig()
   *   for details).
   *
-  * The first group comprises: currently nothing.
+  * The first group comprises dblCostTol [see dbl_par_type_LagBF].
   *
   * The second group comprises:
   *
   * - dblRelAcc: the value of dblRelAcc is passed to the inner Solver as
   *              the Solver::dblRelAcc parameter
   *
-  * - dblAbsAcc: the value of dblAbsAcc is passed to the inner Solver as
-  *              the Solver::dblAbsAcc parameter
+  * - dblAbsAcc: the value of dblAbsAcc divided by the weight W of the
+  *              Objective of the inner Block [see v_ObjW] is passed to the
+  *   inner Solver as the Solver::dblAbsAcc parameter
   *
-  * - dblUpCutOff: the value of dblUpCutOff is passed to the inner Solver as
-  *                the Solver::dblUpCutOff parameter
+  * - dblUpCutOff: the value c of dblUpCutOff is passed to the inner Solver
+  *                as the Solver::dblUpCutOff parameter ( c - y b ) / W, the
+  *   value of the LagBFunction being W v + y b with v that of the inner
+  *   Solver; it is given anew by each compute(), y b changing with y
   *
-  * - dblLwCutOff: the value of dblLwCutOff is passed to the inner Solver as
-  *                the Solver::dblLwCutOff parameter
+  * - dblLwCutOff: as dblUpCutOff, for the Solver::dblLwCutOff parameter
+  *
+  * With W not positive none of the three is passed [see inner_weight()].
   *
   * - dblRAccLin: the value of dblRAccLin is passed to the inner Solver as
   *               the Solver::dblRAccSol parameter, since the relative error
@@ -2034,6 +2068,10 @@ class LagBFunction : public C05Function , public Block
   }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns a lower estimate of the value of the Function
+ /** The lower bound of the inner Solver times the weight W of the Objective
+  * of the inner Block [see v_ObjW], plus y b; - INF with no inner Solver,
+  * nothing being known of the value. */
 
  FunctionValue get_lower_estimate( void ) override {
   if( auto is = inner_Solver() ) {
@@ -2052,6 +2090,9 @@ class LagBFunction : public C05Function , public Block
   }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns an upper estimate of the value of the Function
+ /** As get_lower_estimate(), with the upper bound of the inner Solver; + INF
+  * with no inner Solver. */
 
  FunctionValue get_upper_estimate( void ) override {
   if( auto is = inner_Solver() ) {
@@ -2065,8 +2106,8 @@ class LagBFunction : public C05Function , public Block
     return( f_yb > - Inf< FunctionValue >() ? ub + f_yb : ub );
     }
    }
-  else
-   return( - Inf< FunctionValue >() );
+  else  // with no inner Solver nothing is known of the value
+   return( Inf< FunctionValue >() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -3276,9 +3317,10 @@ class LagBFunction : public C05Function , public Block
  double f_cost_tol;     ///< rel. cost-change tolerance (dblCostTol)
 
  /// the dblUpCutOff, dblLwCutOff and dblAbsAcc of the LagBFunction, NaN if
- /// not set: the Solver of the inner Block, which does not see the weight W
- /// of its Objective, has them divided by W, which is what compute() gives
- /// it [see v_ObjW]
+ /// not set: the Solver of the inner Block, which sees neither the weight W
+ /// of its Objective [see v_ObjW] nor y b, has the cutoffs c as
+ /// ( c - y b ) / W and the accuracy divided by W, which is what compute()
+ /// gives it
  double f_up_cut = std::numeric_limits< double >::quiet_NaN();
  double f_lw_cut = std::numeric_limits< double >::quiet_NaN();
  double f_abs_acc = std::numeric_limits< double >::quiet_NaN();

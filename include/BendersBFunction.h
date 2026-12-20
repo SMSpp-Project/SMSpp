@@ -375,8 +375,14 @@ class BendersBFunction : public C05Function , public Block {
  enum int_par_type_BendersBF {
 
   intLinComp = intLastParC05F , ///< determines how linearizations are computed
+  /**< Bit-wise: bit 0 computes the constant from the bound of the inner
+   * Solver rather than from all the dual values, bits 1 and 2 say whether
+   * the stored Solution suffice to recompute the coefficients and the
+   * constant; default 7 [see set_par( int )]. */
 
   intSolverIndex , ///< the index of the Solver of the inner Block to be used
+  /**< Position of the Solver in the list of Solver registered in the inner
+   * Block; default 0 [see set_par( int )]. */
 
   intLastBendersBFPar ///< first allowed new int parameter for derived classes
                       /**< Convenience value for easily allow derived classes
@@ -682,13 +688,14 @@ class BendersBFunction : public C05Function , public Block {
   *   and this inner Block has a CDASolver attached to it. If the inner Block
   *   of this BendersBFunction has not yet been constructed or it has no
   *   CDASolver attached to it, attempting setting this parameter will raise
-  *   an exception. The default value for this parameter is defined by the
-  *   C05Function.
+  *   an exception, as it does if the value is not positive. The default
+  *   value for this parameter is defined by the C05Function.
   *
   * - intGPMaxSz: This parameter specifies the maximum number of Solution from
   *               the Solver of the inner Block that can be stored in the
-  *   global pool, each one of which corresponds to a linearization. The
-  *   default value for this parameter is defined by the C05Function.
+  *   global pool, each one of which corresponds to a linearization;
+  *   std::invalid_argument is thrown if it is negative. The default value
+  *   for this parameter is defined by the C05Function.
   *
   *   The Solution stored in the global pool are those of get_Solution() of
   *   the inner Block, i.e., as the Solution Configuration in its BlockConfig
@@ -715,14 +722,21 @@ class BendersBFunction : public C05Function , public Block {
   *   Constraint handled by this BendersBFunction. More specifically, in this
   *   case, the linearization constant is computed as
   *
-  *     bound - g'x
+  *     \f[ \alpha = w \beta - g^\top \bar{x} \f]
   *
-  *   where x is the vector with the values of the active Variable of this
-  *   BendersBFunction, g are the linearization coefficients associated with
-  *   the last call to has_linearization(), and "bound" is a bound on the
-  *   function value obtained in the last call to compute(). The computation
-  *   of g involves only the RowConstraint handled by this BendersBFunction
-  *   and the mapping matrix A.
+  *   where \f$ \bar{x} \f$ is the vector with the values of the active
+  *   Variable of this BendersBFunction, g are the linearization coefficients
+  *   associated with the last call to has_linearization(), w is
+  *   inner_weight() (the weight of the Objective of the inner Block times
+  *   that of this BendersBFunction) and \f$ \beta \f$ is the bound on the
+  *   value of the inner Block obtained in the last call to compute() (the
+  *   lower bound for a minimization, the upper bound for a maximization);
+  *   this is the standard optimality cut of Benders' decomposition
+  *   \f$ f( x ) \geq f( \bar{x} ) + g^\top ( x - \bar{x} ) \f$ (reversed
+  *   for a maximization), with \f$ \beta \f$ in place of
+  *   \f$ f( \bar{x} ) \f$, and it is exact if the inner Block is solved to
+  *   optimality. The computation of g involves only the RowConstraint
+  *   handled by this BendersBFunction and the mapping matrix A.
   *
   *   If the first bit is 0, the linearization constant is computed based on
   *   the dual values of all RowConstraint of the inner Block (and its
@@ -2390,20 +2404,21 @@ void print( std::ostream & output ) override {
  /// get the whole set of parameters of this BendersBFunction
  /** The extra Configuration (see ComputeConfig::f_extra_Configuration) of the
   * ComputeConfig of the BendersBFunction is a
-  * SimpleConfiguration< std::pair< Configuration * , Configuration * > >. The
-  * first Configuration of this pair is a :BlockConfig and the second one is a
-  * :BlockSolverConfig, both of them being associated with the inner Block of
+  * SimpleConfiguration< std::map< std::string , Configuration * > >, as in
+  * set_ComputeConfig(), whose keys "BlockConfig" and "BlockSolverConfig"
+  * hold the :BlockConfig and the :BlockSolverConfig of the inner Block of
   * this BendersBFunction.
   *
   * If an appropriate extra Configuration is not provided in \p ocfg (either
   * \p ocfg is nullptr or ocfg->f_extra_Configuration does not have the type
   * above), the extra Configuration in \p ocfg is deleted (if any) and a new
-  * SimpleConfiguration< std::pair< Configuration * , Configuration * > > is
+  * SimpleConfiguration< std::map< std::string , Configuration * > > is
   * constructed.
   *
   * If an appropriate extra Configuration is provided, then it is used to
   * obtain the BlockConfig (see BlockConfig::get()) and the BlockSolverConfig
-  * (see BlockSolverConfig::get()) of the inner Block.
+  * (see BlockSolverConfig::get()) of the inner Block, which are put in the
+  * map under the two keys above if it does not have them.
   *
   * The parameters of this BendersBFunction (that are not related with its
   * inner Block), are obtained via a call to

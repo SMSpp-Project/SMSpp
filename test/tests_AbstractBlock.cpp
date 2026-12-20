@@ -30,17 +30,22 @@
 #include "QuadFunction.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
+#include "RowConstraintSolution.h"
 
 #include <netcdf>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <list>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -1623,6 +1628,99 @@ static void test_check_of_a_Solution_that_throws( void )
  assert( ! block.is_direction() );
 
  std::cout << "check of a Solution that throws: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// an AbstractBlock whose own Solution holds the dual values alone
+/** As one with a BlockConfig asking for them alone [see
+ * AbstractBlock::get_Solution()]. */
+
+class DualSolutionBlock : public AbstractBlock {
+ public:
+
+ Solution * get_Solution( Configuration * solc = nullptr ,
+			  bool emptys = true ) override {
+  auto sol = new RowConstraintSolution;
+  if( ! emptys )
+   sol->read( this );
+  return( sol );
+  }
+ };
+
+/* is_sol_feasible() puts back all that the Solution it checks has written,
+ * also when the Solution of the Block holds less of it: here the Block
+ * gives the dual values alone, and the Solution checked the values of the
+ * Variable [see Block::is_sol_feasible()]. */
+
+static void test_check_of_a_Solution_larger_than_the_Block_one( void )
+{
+ DualSolutionBlock block;
+ auto x = kept( new std::vector< ColVariable >( 2 ) );
+ block.add_static_variable( *x , "x" );
+
+ ( *x )[ 0 ].set_value( 5 );
+ ( *x )[ 1 ].set_value( 6 );
+ ColVariableSolution sol;
+ sol.read( & block );
+ ( *x )[ 0 ].set_value( 1 );
+ ( *x )[ 1 ].set_value( 2 );
+
+ assert( block.is_sol_feasible( & sol ) );
+ assert( ( ( *x )[ 0 ].get_value() == 1 ) &&
+	 ( ( *x )[ 1 ].get_value() == 2 ) );
+
+ std::cout << "check of a Solution larger than that of the Block: OK"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A read-lock asked from another thread while the Block is read-write
+ * locked sleeps until the Block is unlocked, and then it is acquired; a
+ * read-lock that waits forever fails the test after a timeout instead of
+ * hanging it [see Block::read_lock()]. */
+
+static void test_read_lock_after_a_wait( void )
+{
+ AbstractBlock block;
+ const int owner = 0;
+ assert( block.lock( & owner ) );
+
+ std::atomic< int > state( 0 );  // 1: asking, 2: acquired, 3: failed
+ std::thread reader( [ & block , & state ]() {
+  state = 1;
+  if( block.read_lock() ) {
+   state = 2;
+   block.read_unlock();
+   }
+  else
+   state = 3;
+  } );
+
+ while( state == 0 )
+  std::this_thread::yield();
+ // let the reader go to sleep on the mutex of the Block
+ std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+ assert( state == 1 );
+ block.unlock( & owner );
+
+ const auto end = std::chrono::steady_clock::now() +
+                  std::chrono::seconds( 10 );
+ while( ( state == 1 ) && ( std::chrono::steady_clock::now() < end ) )
+  std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+ if( state == 1 ) {
+  std::cout << "FAILED: read_lock() woken up by unlock() never returns"
+	    << std::endl;
+  std::_Exit( 1 );  // the reader cannot be joined
+  }
+ reader.join();
+ assert( state == 2 );
+
+ // the Block is free again, for a read-write lock from this thread
+ assert( block.lock( & owner ) );
+ block.unlock( & owner );
+
+ std::cout << "read-lock after a wait: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3241,6 +3339,8 @@ int main( int argc , char ** argv )
  test_read_lp_malformed();
  test_load_of_a_missing_file();
  test_check_of_a_Solution_that_throws();
+ test_check_of_a_Solution_larger_than_the_Block_one();
+ test_read_lock_after_a_wait();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
  test_dual_of_an_LP( Objective::eMin );
