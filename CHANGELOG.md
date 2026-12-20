@@ -380,6 +380,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagBFunction` gives back the lock of the inner `Block` and stops ignoring
+  the `Modification` also when an exception (e.g., a `std::bad_alloc` while
+  the new Lagrangian costs are written) crosses `compute()`,
+  `serialize()` or the flush of the new `Variable` of the objective, so that
+  the next `Solver` can lock the `Block`; `cleanup_inner_objective()` puts
+  back the original costs also when such an exception stopped their writing
+  half-way
+
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
   twice, so that an unbounded side of a box now gives an infinite constant
