@@ -843,8 +843,9 @@ class Solver : public ThinComputeInterface
  /// true if the Solver handles a change of the weights of a sub-Block
  /** Returns true if the Solver handles a BlockWeightMod coming from a
   * sub-Block of its Block, i.e., a change of the weight of the Objective or
-  * of the Variable of the sub-Block [see Block::set_objective_weight() and
-  * Block::set_variable_weight()], which changes the problem it solves. A
+  * of the constraints weight of the sub-Block [see
+  * Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which changes the problem it solves. A
   * Solver that does not is never left solving the old problem: the change
   * is refused, with std::logic_error, before anything is changed. The
   * default is false, a :Solver that handles it says so. */
@@ -854,14 +855,24 @@ class Solver : public ThinComputeInterface
   }
 
 /*--------------------------------------------------------------------------*/
- /// true if the Solver applies the weights of the Variable of a sub-Block
- /** Returns true if the Solver multiplies the coefficients of the Variable
-  * of a sub-Block of its Block in the Constraint outside of the sub-Block
-  * by their weight [see Block::set_variable_weight()]. A Solver that does
-  * not would silently solve another problem, hence it refuses, with
-  * std::logic_error, a Block below which a weight of the Variable is not 1
-  * [see set_Block()]. The default is false, a :Solver that applies them
-  * says so. */
+ /// true if the Solver applies the constraints weights of the sub-Block
+ /** Returns true if the Solver multiplies the term of a sub-Block of its
+  * Block in the Constraint outside of the sub-Block by its constraints
+  * weight [see Block::set_constraints_weight()]. A Solver that does not
+  * would silently solve another problem, hence it refuses, with
+  * std::logic_error, a Block below which a constraints weight is not 1
+  * [see set_Block()]. The default is that of handles_variable_weight(),
+  * i.e., false unless a :Solver says otherwise. */
+
+ [[nodiscard]] virtual bool handles_constraints_weight( void ) const {
+  return( handles_variable_weight() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// true if the Solver applies the constraints weights: deprecated name
+ /** \deprecated Override handles_constraints_weight(), of which this is
+  * the former name; a :Solver that still overrides this one is answered
+  * for by the default of handles_constraints_weight(). */
 
  [[nodiscard]] virtual bool handles_variable_weight( void ) const {
   return( false );

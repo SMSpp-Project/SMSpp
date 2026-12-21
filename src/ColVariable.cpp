@@ -328,7 +328,7 @@ double SMSpp_di_unipi_it::reduced_cost( const ColVariable & x ,
 
   double s = 1;
   if( x.get_Block() && fi->get_Block() )
-   s = x.get_Block()->get_variable_weight( fi->get_Block() );
+   s = x.get_Block()->get_constraints_weight( fi->get_Block() );
   d += s * pi * derivative( fi->get_function() , x );
   }
 

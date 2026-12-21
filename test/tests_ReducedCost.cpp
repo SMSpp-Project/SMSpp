@@ -163,9 +163,10 @@ static void test_linear_program( int sense )
 
 /*--------------------------------------------------------------------------*/
 
-/* A Block with a sub-Block whose Objective has weight 2 and whose Variable
- * have weight 3: from the root, the problem is min 2 x s.t. 3 x >= 1, with
- * x >= 0 in the sub-Block and the row in the root, whose optimum is x = 1/3
+/* A Block with a sub-Block whose Objective has weight 2 and whose
+ * constraints weight is 3: from the root, the problem is min 2 x s.t.
+ * 3 x >= 1, with x >= 0 in the sub-Block and the row in the root, whose
+ * optimum is x = 1/3
  * with the dual value - 2/3 of the row, and reduced cost 2 - 3 2/3 = 0;
  * from the sub-Block, the row is not seen and the weight not applied. */
 
@@ -174,7 +175,7 @@ static void test_weights( void )
  AbstractBlock root;
  AbstractBlock sub( & root );
  sub.set_objective_weight( 2 , eNoMod );
- sub.set_variable_weight( 3 , eNoMod );
+ sub.set_constraints_weight( 3 , eNoMod );
 
  ColVariable x( & sub );
  x.set_type( ColVariable::kNonNegative , eNoMod );

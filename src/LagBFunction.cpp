@@ -3904,9 +3904,9 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   * again with them [see f_dirty_Lc], and the constants of the
   * linearizations are computed again, the value of a point changing while
   * its gradient, the Lagrangian term that enters with no weight, does not.
-  * The weight of the Variable changes the coefficients of the Constraint of
-  * the inner Block, which is what the Modification says of itself, as any
-  * other one below. */
+  * The constraints weight changes the coefficients of the Constraint of the
+  * inner Block, which is what the Modification says of itself, as any other
+  * one below. */
 
  if( const auto wmod = memo_cast< const BlockWeightMod * >( mod ) ) {
   if( wmod->which() & BlockWeightMod::eObjective ) {
@@ -3925,7 +3925,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 				  chnl );
    }
 
-  if( ! ( wmod->which() & BlockWeightMod::eVariable ) )
+  if( ! ( wmod->which() & BlockWeightMod::eConstraints ) )
    return( 0 );
   }
 

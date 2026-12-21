@@ -603,8 +603,8 @@ class AbstractBlock : public Block
   * group with no issue, there being nothing to lose; a cone added to it
   * later makes mirror_forward_Modification() return false (through
   * mirror_added()), as for any cone added to the mirrored Block. The
-  * weights of the Objective and of the Variable [see
-  * Block::set_objective_weight() and Block::set_variable_weight()] of \p
+  * weights of the Objective and the constraints weights [see
+  * Block::set_objective_weight() and Block::set_constraints_weight()] of \p
   * blck and of its sub-Block are those of the copy and of its sub-Block.
   *
   * The size Variable of \p blck [see Block::get_size_variable() and
@@ -631,8 +631,8 @@ class AbstractBlock : public Block
   * copy being in the order of those of \p blck that are not in \p flat. An
   * Objective that is not a FRealObjective over a LinearFunction, or whose
   * sense is not that of the Objective of the copy, cannot be summed, and a
-  * Variable weight [see Block::get_variable_weight()] other than 1 along
-  * the path cannot be carried by the copy, as the coefficients of the
+  * constraints weight [see Block::get_constraints_weight()] other than 1
+  * along the path cannot be carried by the copy, as the coefficients of the
   * Variable in the rows outside of their Block would have to be scaled:
   * both are issues. Since the Objective of the copy is then the sum of
   * several ones, a change of any of them is not followed [see
@@ -819,9 +819,9 @@ class AbstractBlock : public Block
   * The problem is that of the whole subtree, as a Solver attached to this
   * AbstractBlock sees it: the Objective of each Block is multiplied by its
   * weight [see Block::get_objective_weight( const Block * )], the
-  * coefficient of a Variable in a Constraint of another Block by the weight
-  * of the Variable [see Block::get_variable_weight( const Block * )], and
-  * the relaxed Constraint are not there. Writing it as
+  * coefficient of a Variable in a Constraint of another Block by the
+  * constraints weight [see Block::get_constraints_weight( const Block * )],
+  * and the relaxed Constraint are not there. Writing it as
   * \f[
   *   (P) \quad \min \{ c x + c_0 : l_i \le a_i x \le u_i \;
   *                     i \in I \}
