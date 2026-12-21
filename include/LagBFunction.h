@@ -1682,28 +1682,42 @@ class LagBFunction : public C05Function , public Block
 			ModParam issueMod = eModBlck ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// tells if the last compute() was done at the current point
+ /** Returns true if compute() has been called, and each of the active
+  * Variable of the LagBFunction has now the value it had then, i.e., if what
+  * the inner Solver holds (say, its dual solution) belongs to the current
+  * point; false otherwise, and in particular if the active Variable have
+  * changed since. A Solver evaluating the LagBFunction at several points
+  * (e.g., a bundle method) need not have done it last at the point it
+  * returns, and whoever reads out of the inner Solver something that must
+  * be of that point [see LagrangianDualSolver::get_dual_solution()] uses
+  * this to know whether the inner Block must be solved again there. */
+
+ bool computed_at_current_point( void ) const {
+  if( v_y_computed.size() != LagPairs.size() )
+   return( false );
+  for( Index i = 0 ; i < LagPairs.size() ; ++i )
+   if( ( v_y_computed[ i ].first != LagPairs[ i ].first ) ||
+       ( v_y_computed[ i ].second != LagPairs[ i ].first->get_value() ) )
+    return( false );
+  return( true );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// stores the Solution in position i of the global pool to the Block
  /** Given a position \p i into the global pool, writes back the corresponding
-  * Solution into the Block. */
+  * Solution into the Block. Only the value of the Variable is the entry's:
+  * the Solution of the pool is the one the inner Block hands out [see
+  * store_linearization()], which may also carry the dual values of its
+  * Constraint, but the inner Solver is only asked for its primal solution,
+  * and those were never computed for the entry. The dual values the Block
+  * holds, say those that a get_dual_solution() has just written there, are
+  * therefore kept [see Solver::get_var_solution()]: they are read before the
+  * write and written back after it, which is done for every Constraint that
+  * RowConstraintSolution can read, and skipped (the Solution of the pool
+  * then being written whole) for a Block having any other. */
 
- void global_pool_to_block( Index i ) {
-  if( NoSol )
-   throw( std::invalid_argument( "LagBFunction: Solution not stored" ) );
-  if( ( i >= f_max_glob ) || ( !  g_pool[ i ].sol ) )
-   throw( std::invalid_argument( "global_pool_to_block: invalid index" ) );
-
-  /* The entry is written even if LastSolution says it is the one the Block
-   * holds: what LastSolution records is the last entry this LagBFunction has
-   * written there, and the Variable of the inner Block can have been written
-   * by anyone else in the meantime (another Solver attached to an ancestor,
-   * a heuristic, whoever reads a solution), none of which the LagBFunction
-   * is told about. Skipping the write on that ground leaves in the Block a
-   * point that is not the one asked for, and a caller reconstructing a
-   * solution out of the components gets a mixture of two. */
-
-  g_pool[ i ].sol->write( v_Block.front() );
-  LastSolution = i;  // and recall what's there
-  }
+ void global_pool_to_block( Index i );
 
 /*--------------------------------------------------------------------------*/
  /// checks a Solution of the global pool against the inner Block
@@ -3451,6 +3465,10 @@ class LagBFunction : public C05Function , public Block
  * - in [ g_pool.size() , INF ): the Solution is not significant
  *
  * It of course only makes sense if NoSol == false. */
+
+ /// the active Variable, with their value, at the last compute()
+ /** Empty until compute() is called [see computed_at_current_point()]. */
+ std::vector< std::pair< const ColVariable * , double > > v_y_computed;
 
  bool VarSol;         ///< true if Variable in the inner Block are a solution
                       /**< true if the values of the Variable in the inner

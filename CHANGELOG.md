@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LagBFunction::computed_at_current_point()`, true if the last `compute()`
+  was done at the current values of the active Variable, i.e., if what the
+  inner Solver holds (e.g., its dual solution) belongs to the current
+  point
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -426,6 +431,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `LagBFunction::global_pool_to_block()` writes into the inner Block only
+  the values of its Variable and keeps the dual values of its Constraint,
+  read with a `RowConstraintSolution` before the write and written back
+  after it: those in the Solution of the pool were never computed for it,
+  and written by `LagrangianDualSolver::get_var_solution()` they replaced
+  those just written by `get_dual_solution()` (e.g., zero prices of the
+  lines in an `InvestmentFunction` over a `LagrangianDualSolver`, which then
+  never invested in lines)
 
 - `cmake/FastFlow.cmake` fetches FastFlow at a fixed commit, the one that
   the release tarball and the port of the umbrella carry, rather than at

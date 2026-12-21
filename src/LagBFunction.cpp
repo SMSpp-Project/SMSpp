@@ -69,6 +69,8 @@
 
 #include "RBlockConfig.h"
 
+#include "RowConstraintSolution.h"
+
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -2757,6 +2759,12 @@ int LagBFunction::compute( bool changedvars )
  // Block may not have changed (say, only b has), but this is left to the
  // Solver to properly check to avoid doing useless work
 
+ // recall the point where the inner Block is solved
+ v_y_computed.resize( LagPairs.size() );
+ for( Index i = 0 ; i < LagPairs.size() ; ++i )
+  v_y_computed[ i ] = { LagPairs[ i ].first ,
+                        LagPairs[ i ].first->get_value() };
+
  // return the status of the Solver as the status of the LagBFunction
  return( is->compute( false ) );
 
@@ -5236,6 +5244,43 @@ void LagBFunction::eager_pool_shift( double s )
    g_pool[ k ].value += s;
 
  }  // end( LagBFunction::eager_pool_shift )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::global_pool_to_block( Index i )
+{
+ if( NoSol )
+  throw( std::invalid_argument( "LagBFunction: Solution not stored" ) );
+ if( ( i >= f_max_glob ) || ( !  g_pool[ i ].sol ) )
+  throw( std::invalid_argument( "global_pool_to_block: invalid index" ) );
+
+ // the entry is written even if LastSolution says it is the one the Block
+ // holds: what LastSolution records is the last entry this LagBFunction has
+ // written there, and the Variable of the inner Block can have been written
+ // by anyone else in the meantime (another Solver attached to an ancestor,
+ // a heuristic, whoever reads a solution), none of which the LagBFunction
+ // is told about; skipping the write on that ground leaves in the Block a
+ // point that is not the one asked for, and a caller reconstructing a
+ // solution out of the components gets a mixture of two
+
+ // the dual values the Block holds are kept [see the comments in the .h]
+ auto blck = v_Block.front();
+ RowConstraintSolution duals;
+ bool keep = true;
+ try {
+  duals.read( blck );
+  }
+ catch( const std::logic_error & ) {
+  keep = false;  // a Constraint that RowConstraintSolution cannot read
+  }
+
+ g_pool[ i ].sol->write( blck );
+ LastSolution = i;  // and recall what's there
+
+ if( keep )
+  duals.write( blck );
+
+ }  // end( LagBFunction::global_pool_to_block )
 
 /*--------------------------------------------------------------------------*/
 
