@@ -32,6 +32,7 @@
 #include "CDASolver.h"
 #include "ColVariable.h"
 #include "Objective.h"
+#include <cmath>
 #include <limits>
 
 /*--------------------------------------------------------------------------*/
@@ -146,6 +147,13 @@ namespace SMSpp_di_unipi_it
  *
  * Note that the BendersBFunction is not supposed to have any Variable or
  * Constraint (besides those defined in its only inner Block B).
+ *
+ * The linearizations come from the dual solutions of the Solver of B, hence
+ * they need B to be convex and that Solver to be a CDASolver. When the
+ * active Variable that appear in the mapping are binary, a Solver that gives
+ * no dual solution (e.g., one of a B with integer variables) gives the
+ * no-good cuts instead, which are valid at the binary points only [see
+ * intNoGood].
  *
  * BendersBFunction handles all possible changes in its input data:
  *
@@ -385,6 +393,11 @@ class BendersBFunction : public C05Function , public Block {
   intSolverIndex , ///< the index of the Solver of the inner Block to be used
   /**< Position of the Solver in the list of Solver registered in the inner
    * Block; default 0 [see set_par( int )]. */
+
+  intNoGood ,      ///< when the linearizations are the no-good cuts
+  /**< Bit-wise: bit 0 makes the vertical linearization the no-good cut
+   * always, bit 1 makes the no-good cuts those of an inner Solver that
+   * gives no dual information; default 2 [see set_par( int )]. */
 
   intLastBendersBFPar ///< first allowed new int parameter for derived classes
                       /**< Convenience value for easily allow derived classes
@@ -672,13 +685,13 @@ class BendersBFunction : public C05Function , public Block {
   * care of the following parameters:
   *
   * - intMaxIter: This parameter is associated with the Solver::intMaxIter
-  *               parameter of the CDASolver attached to the inner Block.
+  *               parameter of the Solver attached to the inner Block.
   *   Setting this parameter causes the corresponding parameter of the
-  *   CDASolver of the inner Block to be overwritten. The setting of this
+  *   Solver of the inner Block to be overwritten. The setting of this
   *   parameter only takes effect if this BendersBFunction has an inner Block
-  *   and this inner Block has a CDASolver attached to it. If the inner Block
+  *   and this inner Block has a Solver attached to it. If the inner Block
   *   of this BendersBFunction has not yet been constructed or it has no
-  *   CDASolver attached to it, attempting setting this parameter will raise
+  *   Solver attached to it, attempting setting this parameter will raise
   *   an exception. The default value for this parameter is defined by the
   *   C05Function.
   *
@@ -687,11 +700,13 @@ class BendersBFunction : public C05Function , public Block {
   *   Setting this parameter causes the corresponding parameter of the
   *   CDASolver of the inner Block to be overwritten. The setting of this
   *   parameter only takes effect if this BendersBFunction has an inner Block
-  *   and this inner Block has a CDASolver attached to it. If the inner Block
-  *   of this BendersBFunction has not yet been constructed or it has no
-  *   CDASolver attached to it, attempting setting this parameter will raise
-  *   an exception, as it does if the value is not positive. The default
-  *   value for this parameter is defined by the C05Function.
+  *   and this inner Block has a Solver attached to it; if that Solver is not
+  *   a CDASolver, there being no dual solutions to keep, it does nothing,
+  *   and the value is the default one. If the inner Block of this
+  *   BendersBFunction has not yet been constructed or it has no Solver
+  *   attached to it, attempting setting this parameter will raise an
+  *   exception, as it does if the value is not positive. The default value
+  *   for this parameter is defined by the C05Function.
   *
   * - intGPMaxSz: This parameter specifies the maximum number of Solution from
   *               the Solver of the inner Block that can be stored in the
@@ -768,6 +783,66 @@ class BendersBFunction : public C05Function , public Block {
   *   first Solver in the list of registered Solver of the inner Block
   *   is considered.
   *
+  * - intNoGood [2]: This parameter, coded bit-wise, says when the
+  *   linearizations are the no-good cuts, which ask nothing of the Solver
+  *   of the inner Block but its bounds, and which are valid only at the
+  *   points where the active Variable that appear in the mapping (those
+  *   with a nonzero column in A, the only ones the value depends on) are
+  *   binary. With \f$ \bar{x} \f$ the current point,
+  *   \f$ S = \{\, i : \bar{x}_i = 1 \,\} \f$ and
+  *
+  *     \f[ d( x ) = \sum_{i \in S} x_i - \sum_{i \notin S} x_i - | S | + 1
+  *     \f]
+  *
+  *   (the sums being over the active Variable that appear in the mapping),
+  *   which is 1 at \f$ \bar{x} \f$ and nonpositive at any other binary
+  *   point:
+  *
+  *   - the vertical linearization, given when the inner Block is
+  *     infeasible, is \f$ d( x ) \leq 0 \f$, i.e., the no-good cut
+  *     \f$ \sum_{i \in S} ( 1 - x_i ) + \sum_{i \notin S} x_i \geq 1 \f$
+  *     that forbids \f$ \bar{x} \f$ alone, the weakest form of the
+  *     combinatorial Benders cuts of Codato and Fischetti (Oper. Res. 54(4),
+  *     2006);
+  *
+  *   - the diagonal one, given when the inner Block has been solved (kOK or
+  *     kLowPrecision), is the optimality cut of the integer L-shaped method
+  *     of Laporte and Louveaux (Oper. Res. Lett. 13(3), 1993)
+  *
+  *     \f[ f( x ) \geq ( \beta - L ) d( x ) + L \f]
+  *
+  *     where L is the global lower bound [see set_global_lower_bound()] and
+  *     \f$ \beta \f$ is the largest between L and the lower estimate at
+  *     \f$ \bar{x} \f$ [see get_lower_estimate()], i.e.,
+  *     \f$ f( \bar{x} ) \f$ if the inner Block is solved to optimality;
+  *     for a concave BendersBFunction (a maximization, or a negative
+  *     inner_weight()) the inequality is reversed, L being the global upper
+  *     bound and \f$ \beta \f$ the smallest between L and the upper
+  *     estimate. std::logic_error is thrown if L is not finite.
+  *
+  *   If bit 0 is set, the vertical linearization is always the no-good cut,
+  *   and nothing else is asked for it, i.e., neither the unbounded dual
+  *   direction of the Solver of the inner Block, nor the phase one [see
+  *   set_phase_one()], nor the rows with lhs > rhs; std::logic_error is
+  *   thrown if the active Variable that appear in the mapping are not all
+  *   binary. If bit 1 is set, the no-good cuts are given when the Solver of
+  *   the inner Block gives no dual information, i.e., the diagonal one when
+  *   that Solver is not a CDASolver or it has no dual solution (as a
+  *   :MILPSolver of a mixed-integer inner Block), and the vertical one when
+  *   no other vertical linearization is found, provided that the active
+  *   Variable that appear in the mapping are binary (there is no
+  *   linearization otherwise, as without the bit). In both cases,
+  *   std::logic_error is thrown if one of these Variable has, at the
+  *   current point, a value farther than 1e-6 from 0 and 1: the cuts are not
+  *   valid out of the binary points, whence whoever uses this
+  *   BendersBFunction has to keep the active Variable binary (say, a
+  *   BundleSolver with intIntVars == 1). The no-good cuts are stored in the
+  *   global pool with their coefficients and constant, there being no dual
+  *   solution to compute them out of [see GlobalPool::store()], and they are
+  *   deleted from it whenever the function changes, since, unlike the dual
+  *   solutions, they do not stay valid; with the value 0 they are never
+  *   given.
+  *
   * Any other parameter is handled by the C05Function.
   *
   * @param par The parameter to be set.
@@ -780,7 +855,7 @@ class BendersBFunction : public C05Function , public Block {
  /// set a given float (double) numerical parameter
  /** Set a given float (double) numerical parameter. BendersBFunction takes
   * care of the following parameters. Except for the first parameter, each of
-  * these parameters is associated with a parameter of the CDASolver of the
+  * these parameters is associated with a parameter of the Solver of the
   * sub-Block of this BendersBFunction, given between parenthesis.
   *
   * - dblAAccMlt
@@ -795,19 +870,22 @@ class BendersBFunction : public C05Function , public Block {
   * - dblAZeroRel
   *
   * Setting any of these parameters (except the first one and the last two)
-  * causes the corresponding parameter of the CDASolver of the sub-Block to
+  * causes the corresponding parameter of the Solver of the sub-Block to
   * be overwritten by the given \c value; dblAbsAcc, dblUpCutOff and
   * dblLwCutOff, which are in the units of this BendersBFunction, are first
   * divided by inner_weight() (by its absolute value for dblAbsAcc), and with
-  * a negative weight dblUpCutOff sets the lower cutoff of the CDASolver and
+  * a negative weight dblUpCutOff sets the lower cutoff of the Solver and
   * dblLwCutOff the upper one; with a zero weight they are ignored.
   * The setting of these parameters only take effect if this BendersBFunction
-  * has a sub-Block and this sub-Block has a CDASolver attached to it, which
-  * the last two do not need. Setting dblAZeroAbs (which must be >= 0) or
-  * dblAZeroRel (which must be in [ 0 , 1 )) also sets to 0 the entries of the
-  * current A that the new value makes small [see dbl_par_type_BendersBF]; if
-  * any is, the BendersBFunctionMod of modify_rows() is issued for the rows
-  * that have changed. Any other parameter is handled by the C05Function.
+  * has a sub-Block and this sub-Block has a Solver attached to it, which
+  * the last two do not need; dblRAccLin and dblAAccLin, which are about the
+  * dual solutions, do nothing if that Solver is not a CDASolver, and their
+  * value is then the default one. Setting dblAZeroAbs (which must be >= 0)
+  * or dblAZeroRel (which must be in [ 0 , 1 )) also sets to 0 the entries of
+  * the current A that the new value makes small [see dbl_par_type_BendersBF];
+  * if any is, the BendersBFunctionMod of modify_rows() is issued for the
+  * rows that have changed. Any other parameter is handled by the
+  * C05Function.
   *
   * @param par The parameter to be set.
   *
@@ -820,10 +898,14 @@ class BendersBFunction : public C05Function , public Block {
    return;
    }
 
-  auto solver = get_solver< CDASolver >();
+  auto solver = get_solver();
   if( ! solver )
    throw( std::invalid_argument( "BendersBFunction::set_par: the inner Block "
-                                 "must have a CDASolver attached to it." ) );
+                                 "must have a Solver attached to it." ) );
+
+  // the accuracy of the dual solutions, which a Solver that is not a
+  // CDASolver does not give
+  const auto cda = dynamic_cast< CDASolver * >( solver );
 
   switch( par ) {
    case( dblAAccMlt ):
@@ -856,11 +938,13 @@ class BendersBFunction : public C05Function , public Block {
     break;
 
    case( dblRAccLin ):
-    solver->set_par( CDASolver::dblRAccDSol , value );
+    if( cda )
+     cda->set_par( CDASolver::dblRAccDSol , value );
     break;
 
    case( dblAAccLin ):
-    solver->set_par( CDASolver::dblAAccDSol , value );
+    if( cda )
+     cda->set_par( CDASolver::dblAAccDSol , value );
     break;
 
    default: C05Function::set_par( par , value );
@@ -894,6 +978,7 @@ class BendersBFunction : public C05Function , public Block {
   * - intGPMaxSz
   * - intLinComp
   * - intSolverIndex
+  * - intNoGood
   *
   * Any other parameter is handled by the C05Function.
   *
@@ -904,10 +989,14 @@ class BendersBFunction : public C05Function , public Block {
  [[nodiscard]] int get_int_par( idx_type par ) const override {
   switch( par ) {
    case( intMaxIter ): return( get_solver_int_par( Solver::intMaxIter ) );
-   case( intLPMaxSz ): return( get_solver_int_par( CDASolver::intMaxDSol ) );
+   case( intLPMaxSz ):
+    if( get_solver() && ( ! get_solver< CDASolver >() ) )
+     return( get_dflt_int_par( par ) );
+    return( get_solver_int_par( CDASolver::intMaxDSol ) );
    case( intGPMaxSz ): return( global_pool.size() );
    case( intLinComp ): return( LinComp );
    case( intSolverIndex ): return( f_inner_solver_index );
+   case( intNoGood ): return( f_no_good );
    }
   return( C05Function::get_int_par( par ) );
   }
@@ -952,8 +1041,12 @@ class BendersBFunction : public C05Function , public Block {
                                     Solver::dblUpCutOff :
                                     Solver::dblLwCutOff ) );
     }
-   case( dblRAccLin ): return( get_solver_dbl_par( CDASolver::dblRAccDSol ) );
-   case( dblAAccLin ): return( get_solver_dbl_par( CDASolver::dblAAccDSol ) );
+   case( dblRAccLin ):
+   case( dblAAccLin ):
+    if( get_solver() && ( ! get_solver< CDASolver >() ) )
+     return( get_dflt_dbl_par( par ) );
+    return( get_solver_dbl_par( par == dblRAccLin ? CDASolver::dblRAccDSol :
+                                                    CDASolver::dblAAccDSol ) );
    case( dblAZeroAbs ): return( AZeroAbs );
    case( dblAZeroRel ): return( AZeroRel );
    }
@@ -968,6 +1061,8 @@ class BendersBFunction : public C05Function , public Block {
    return( 7 );
   if( par == intSolverIndex )
    return( 0 );
+  if( par == intNoGood )
+   return( 2 );
   return( C05Function::get_dflt_int_par( par ) );
   }
 
@@ -987,6 +1082,8 @@ class BendersBFunction : public C05Function , public Block {
    return( intLinComp );
   if( name == "intSolverIndex" )
    return( intSolverIndex );
+  if( name == "intNoGood" )
+   return( intNoGood );
   return( C05Function::int_par_str2idx( name ) );
   }
 
@@ -995,7 +1092,7 @@ class BendersBFunction : public C05Function , public Block {
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
   static const std::vector< std::string > pars =
-   { "intLinComp" , "intSolverIndex"};
+   { "intLinComp" , "intSolverIndex" , "intNoGood" };
 
   if( idx >= intLastParC05F && idx < intLastBendersBFPar )
    return( pars[ idx - intLastParC05F ] );
@@ -2578,6 +2675,20 @@ void print( std::ostream & output ) override {
  bool f_par_cut = false;    ///< the last linearization is the Pareto one
 
  FunctionValue f_par_alpha = 0;  ///< the constant of the Pareto one
+
+ int f_no_good = 2;  ///< when the linearizations are the no-good cuts
+                     ///< [see intNoGood]
+
+ bool f_ng_cut = false;  ///< the current linearization is a no-good cut
+
+ char f_ng_given = 0;
+ ///< the no-good cuts given at the current point, bit 0 the vertical one
+ ///< and bit 1 the diagonal one
+
+ FunctionValue f_ng_alpha = 0;  ///< the constant of the no-good cut
+
+ std::vector< FunctionValue > v_ng_g;
+ ///< the coefficients of the no-good cut, for all the active Variable
  ///< the phase one has given a linearization at the current point
 
  FunctionValue f_p1_alpha = 0;
@@ -2710,7 +2821,19 @@ void print( std::ostream & output ) override {
    *   BendersBFunction_MaxGlob - 1, each one containing the serialization of
    *   the Solution in the corresponding position of the global pool. If the
    *   group "BendersBFunction_Sol_X" is not present, then position X in the
-   *   global pool is empty.
+   *   global pool is empty, unless the variable below is there.
+   *
+   * - The dimension "BendersBFunction_NumCoef", the number of coefficients
+   *   of the linearizations stored with their coefficients rather than with
+   *   a Solution [see store()]. This dimension is optional, and it is only
+   *   there if some linearization of the global pool is stored so.
+   *
+   * - At most BendersBFunction_MaxGlob variables with name
+   *   "BendersBFunction_Coef_X", of type netCDF::NcDouble and indexed over
+   *   the dimension BendersBFunction_NumCoef, with X being an integer
+   *   between 0 and BendersBFunction_MaxGlob - 1, each one containing the
+   *   coefficients of the linearization in the corresponding position of
+   *   the global pool, which is then stored with them.
    *
    * - The dimension "BendersBFunction_ImpCoeffNum" containing the number of
    *   coefficients of the important combination of linearizations. This
@@ -2764,12 +2887,13 @@ void print( std::ostream & output ) override {
   Index size() const { return( solutions.size() ); }
 
 /*--------------------------------------------------------------------------*/
-  /// returns true if and only if this GlobalPool contains no Solution
+  /// returns true if and only if this GlobalPool contains no linearization
 
   bool empty() const {
-   return( std::all_of( solutions.cbegin() , solutions.cend() ,
-                        []( const auto & solution ) {
-                         return( ! solution );
+   return( std::all_of( linearization_constants.cbegin() ,
+                        linearization_constants.cend() ,
+                        []( const auto & constant ) {
+                         return( std::isnan( constant ) );
                         } ) );
   }
 
@@ -2792,6 +2916,74 @@ void print( std::ostream & output ) override {
 
   void store( FunctionValue linearization_constant , Solution * solution ,
               Index name , bool diagonal_linearization );
+
+/*--------------------------------------------------------------------------*/
+  /// stores the given linearization, with its coefficients, in the pool
+  /** This function stores under the given \p name the linearization whose
+   * constant is \p linearization_constant and whose coefficients, one for
+   * each active Variable, are \p coefficients, which become property of
+   * the GlobalPool: no Solution is stored, the linearization being given
+   * explicitly rather than by a dual solution (as the no-good cuts are
+   * [see intNoGood]). If the given \p name is invalid, an exception is
+   * thrown; whatever was stored under it is destroyed.
+   *
+   * @param linearization_constant the value of the linearization constant.
+   *
+   * @param coefficients the coefficients of the linearization.
+   *
+   * @param name the name under which the linearization will be stored.
+   *
+   * @param diagonal_linearization indicates whether the linearization is a
+   *        diagonal one. */
+
+  void store( FunctionValue linearization_constant ,
+              std::vector< FunctionValue > && coefficients , Index name ,
+              bool diagonal_linearization );
+
+/*--------------------------------------------------------------------------*/
+  /// tells if the linearization with the given name is given explicitly
+  /** Returns true if \p name is the name of a linearization currently in
+   * this GlobalPool that has been stored with its coefficients [see
+   * store()] rather than with a Solution. */
+
+  bool is_explicit( Index name ) const {
+   return( is_linearization_there( name ) && v_is_explicit[ name ] );
+   }
+
+/*--------------------------------------------------------------------------*/
+  /// the coefficients of the linearization with the given name
+  /** Returns the coefficients of the linearization stored under the given
+   * \p name, which must be one for which is_explicit() is true. */
+
+  const std::vector< FunctionValue > & get_coefficients( Index name ) const {
+   return( v_coefficients[ name ] );
+   }
+
+/*--------------------------------------------------------------------------*/
+  /// deletes the linearizations that are given explicitly
+  /** Deletes all the linearizations stored with their coefficients [see
+   * store()], which, unlike those stored with a dual solution, are no
+   * longer valid when the function changes, and returns their names, in
+   * increasing order. */
+
+  Subset delete_explicit( void );
+
+/*--------------------------------------------------------------------------*/
+  /// removes the given coefficients of the explicit linearizations
+  /** Removes, from each linearization stored with its coefficients [see
+   * store()], the coefficients with index in \p range, whose active
+   * Variable have been removed. */
+
+  void remove_coefficients( Range range );
+
+/*--------------------------------------------------------------------------*/
+  /// removes the given coefficients of the explicit linearizations
+  /** Removes, from each linearization stored with its coefficients [see
+   * store()], the coefficients with index in \p nms, which must be ordered,
+   * whose active Variable have been removed; all of them if \p nms is
+   * empty. */
+
+  void remove_coefficients( const Subset & nms );
 
 /*--------------------------------------------------------------------------*/
   /// tells if there is a linearization in this GlobalPool with the given name
@@ -2878,6 +3070,9 @@ void print( std::ostream & output ) override {
 
   void invalidate( void ) {
    linearization_constants.assign( linearization_constants.size() , NaN );
+   for( auto & g : v_coefficients )  // no linearization is there any longer
+    std::vector< FunctionValue >().swap( g );
+   v_is_explicit.assign( v_is_explicit.size() , false );
    }
 
 /*--------------------------------------------------------------------------*/
@@ -2886,11 +3081,14 @@ void print( std::ostream & output ) override {
    * linearization constant currently stored. This means that any
    * linearization previously computed may no longer be valid, but dual
    * solutions are still feasible and the linearizations can be recomputed
-   * from them. */
+   * from them. The linearizations stored with their coefficients [see
+   * store()], which cannot be, have to be deleted before [see
+   * delete_explicit()]: their constants are left as they are. */
 
   void reset_linearization_constants( void ) {
-   linearization_constants.assign( linearization_constants.size() ,
-                                   Inf< FunctionValue >() );
+   for( Index i = 0 ; i < size() ; ++i )
+    if( ! v_is_explicit[ i ] )
+     linearization_constants[ i ] = Inf< FunctionValue >();
    }
 
 /*--------------------------------------------------------------------------*/
@@ -2963,6 +3161,13 @@ void print( std::ostream & output ) override {
 
   std::vector< bool > is_diagonal;
   ///< indicates whether a linearization is diagonal
+
+  std::vector< bool > v_is_explicit;
+  ///< indicates whether a linearization is stored with its coefficients
+
+  std::vector< std::vector< FunctionValue > > v_coefficients;
+  ///< the coefficients of the linearizations stored with them, empty for
+  ///< the others
 
  }; // end( class( GlobalPool ) )
 
@@ -3048,10 +3253,10 @@ void print( std::ostream & output ) override {
   * @param value The value of the parameter. */
 
  void set_solver_par( const idx_type par , const int value ) {
-  auto solver = get_solver< CDASolver >();
+  auto solver = get_solver();
   if( ! solver )
    throw( std::invalid_argument( "BendersBFunction::set_solver_par: the inner "
-                                 "Block must have a CDASolver attached "
+                                 "Block must have a Solver attached "
                                  "to it." ) );
   solver->set_par( par , value );
   }
@@ -3066,10 +3271,10 @@ void print( std::ostream & output ) override {
   * @param value The value of the parameter. */
 
  void set_solver_par( const idx_type par , const double value ) {
-  auto solver = get_solver< CDASolver >();
+  auto solver = get_solver();
   if( ! solver )
    throw( std::invalid_argument( "BendersBFunction::set_solver_par: the inner "
-                                 "Block must have a CDASolver attached "
+                                 "Block must have a Solver attached "
                                  "to it." ) );
   solver->set_par( par , value );
   }
@@ -3084,10 +3289,10 @@ void print( std::ostream & output ) override {
   * @return The value of the parameter. */
 
  int get_solver_int_par( const idx_type par ) const {
-  auto solver = get_solver< CDASolver >();
+  auto solver = get_solver();
   if( ! solver )
    throw( std::invalid_argument( "BendersBFunction::get_solver_int_par: the "
-                                 "inner Block must have a CDASolver attached "
+                                 "inner Block must have a Solver attached "
                                  "to it." ) );
   return( solver->get_int_par( par ) );
   }
@@ -3119,10 +3324,10 @@ void print( std::ostream & output ) override {
 /*--------------------------------------------------------------------------*/
 
  double get_solver_dbl_par( const idx_type par ) const {
-  auto solver = get_solver< CDASolver >();
+  auto solver = get_solver();
   if( ! solver )
    throw( std::invalid_argument( "BendersBFunction::get_solver_dbl_par: the "
-                                 "inner Block must have a CDASolver attached "
+                                 "inner Block must have a Solver attached "
                                  "to it." ) );
   return( solver->get_dbl_par( par ) );
   }
@@ -3439,6 +3644,48 @@ void print( std::ostream & output ) override {
   * at this point already or the replica gives none. */
 
  bool pareto_cut( void );
+
+/*--------------------------------------------------------------------------*/
+ /// makes the no-good cut the current linearization [see intNoGood]
+ /** Makes the no-good cut at the current point the current linearization,
+  * the vertical one if \p diagonal is false and the diagonal one (the cut
+  * of the integer L-shaped method) otherwise, writing its coefficients in
+  * #v_ng_g and its constant in #f_ng_alpha. Returns false, the current
+  * linearization being none, if the cut is not there, i.e., if the inner
+  * Block is feasible for a vertical one and has not been solved (kOK or
+  * kLowPrecision) for a diagonal one, or if the active Variable that appear
+  * in the mapping are not all binary, which makes std::logic_error be
+  * thrown if \p asked. std::logic_error is thrown, whatever \p asked, if
+  * one of these Variable has a value that is not binary, or if no finite
+  * global bound is there for the diagonal one. */
+
+ bool no_good_cut( bool diagonal , bool asked );
+
+/*--------------------------------------------------------------------------*/
+ /// the coefficients of a linearization given explicitly, if it is so
+ /** Returns a pointer to the coefficients of the linearization with the
+  * given \p name if it is given explicitly, i.e., if it is the current
+  * no-good cut [see no_good_cut()] for <tt>name == Inf< Index >()</tt> and
+  * if it has been stored with its coefficients [see GlobalPool::store()]
+  * otherwise, and nullptr if it is not. */
+
+ const std::vector< FunctionValue > * explicit_coefficients( Index name )
+  const {
+  if( name == Inf< Index >() )
+   return( f_ng_cut ? & v_ng_g : nullptr );
+  return( global_pool.is_explicit( name ) ?
+          & global_pool.get_coefficients( name ) : nullptr );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// deletes the linearizations of the global pool given explicitly
+ /** Deletes from the global pool the linearizations that are stored with
+  * their coefficients [see GlobalPool::store()], which are no longer valid
+  * when the function changes, and issues the BendersBFunctionMod saying
+  * so, as \p issueMod says, on the channel \p chnl. */
+
+ void delete_explicit_linearizations( ModParam issueMod ,
+                                      Observer::ChnlName chnl );
 
 /*--------------------------------------------------------------------------*/
  /// forgets the Pareto-optimal cut, if it is the current linearization

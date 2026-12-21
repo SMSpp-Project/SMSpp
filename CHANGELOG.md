@@ -264,6 +264,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the multipliers kept with the node (any change of the data); the
   defaults say that it cannot, and the driver then solves the node
 
+- `intNoGood` of `BendersBFunction` (default 2), by which the
+  linearizations are the no-good cuts on the active Variable that appear in
+  the mapping, valid when these are binary: the vertical one forbids the
+  current point alone (the weakest combinatorial Benders cut of Codato and
+  Fischetti), the diagonal one is the optimality cut of the integer
+  L-shaped method of Laporte and Louveaux, written with the global lower
+  bound of the function. Bit 0 makes the vertical linearization the no-good
+  cut always, bit 1 makes the no-good cuts those of an inner Solver that
+  gives no dual information (one that is not a `CDASolver`, or a
+  `:MILPSolver` of a mixed-integer inner Block), so that a subproblem
+  without duals gives its cuts to `BundleSolver` like any other; at a point
+  where these Variable are not binary `std::logic_error` is thrown, the cuts
+  being valid there only. They are stored in the global pool with their
+  coefficients and constant, there being no dual solution to compute them
+  out of, are serialized as `BendersBFunction_Coef_X` over the dimension
+  `BendersBFunction_NumCoef`, and are deleted whenever the function changes
+
 ### Changed
 
 - breaking: the weight of the Variable of a `Block` is renamed its
@@ -423,6 +440,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SMSpp_BUILD_MODULE` is ON by default wherever they build, MSVC included,
   where it was ON with Clang alone, and OFF with a generator that does not
   build modules (e.g., Unix Makefiles), whose configuration goes on
+
+- `BendersBFunction` asks the Solver of its inner Block for a `CDASolver`
+  only for what is about the dual solutions: its `intMaxIter`, `dblMaxTime`,
+  `dblRelAcc`, `dblAbsAcc` and cutoffs are set on any Solver, while
+  `intLPMaxSz`, `dblRAccLin` and `dblAAccLin` do nothing on a Solver that
+  is not a `CDASolver` [see `intNoGood`]
 
 ### Removed
 

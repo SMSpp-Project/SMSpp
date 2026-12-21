@@ -433,6 +433,9 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
    if( value < 1 )
     throw( std::invalid_argument( "BendersBFunction::set_par: intLPMaxSz "
                                   "must be positive" ) );
+   // a Solver that is not a CDASolver gives no dual solution to keep
+   if( get_solver() && ( ! get_solver< CDASolver >() ) )
+    break;
    set_solver_par( CDASolver::intMaxDSol , value );
    break;
 
@@ -464,6 +467,13 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
   case( intSolverIndex ):
    f_inner_solver_index = value;
    forget_dual_solution();  // the dual solution is that of another Solver
+   break;
+
+  case( intNoGood ):
+   if( ( value < 0 ) || ( value > 3 ) )
+    throw( std::invalid_argument( "BendersBFunction::set_par: intNoGood "
+                                  "must be in [ 0 , 3 ]" ) );
+   f_no_good = value;
    break;
 
   default: C05Function::set_par( par , value );
@@ -506,7 +516,7 @@ void BendersBFunction::put_State( const State & state ) {
  Subset added;
  added.reserve( global_pool.size() );
  for( Index i = 0 ; i < global_pool.size() ; ++i )
-  if( global_pool.get_solution( i ) )
+  if( global_pool.get_solution( i ) || global_pool.is_explicit( i ) )
    added.push_back( i );
 
  if( ! added.empty() )
@@ -544,7 +554,7 @@ void BendersBFunction::put_State( State && state ) {
  Subset added;
  added.reserve( global_pool.size() );
  for( Index i = 0 ; i < global_pool.size() ; ++i )
-  if( global_pool.get_solution( i ) )
+  if( global_pool.get_solution( i ) || global_pool.is_explicit( i ) )
    added.push_back( i );
 
  if( ! added.empty() )
@@ -656,6 +666,9 @@ void BendersBFunction::set_mapping( MultiVector && A , RealVector && b ,
 
  f_constraints_are_updated = false;
 
+ // the no-good cuts are those of another function [see intNoGood]
+ global_pool.delete_explicit();
+
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) )
   return;
@@ -715,6 +728,9 @@ void BendersBFunction::add_variables( VarVector && nx , MultiVector && nA ,
 
  f_constraints_are_updated = false;
 
+ // a no-good cut says nothing of the new Variable [see intNoGood]
+ delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
+
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFVars ) ) )
   return;  // noone is listening: all done
@@ -758,6 +774,9 @@ void BendersBFunction::add_variable( ColVariable * const var ,
 
  f_constraints_are_updated = false;
 
+ // a no-good cut says nothing of the new Variable [see intNoGood]
+ delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
+
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFVars ) ) )
   return;
@@ -788,6 +807,9 @@ void BendersBFunction::remove_variable( Index i , ModParam issueMod )
  for( auto & ai : v_A )           // erase the column in A
   ai.erase( ai.begin() + i );
 
+ // the no-good cuts stay valid without the Variable [see intNoGood]
+ global_pool.remove_coefficients( Range( i , i + 1 ) );
+
  f_constraints_are_updated = false;
 
  if( ( ! f_Observer ) ||
@@ -816,6 +838,14 @@ void BendersBFunction::remove_variables( Range range , ModParam issueMod )
   return;
 
  f_constraints_are_updated = false;
+
+ /* A Variable that is removed is one that the function no longer depends
+  * on, i.e., as if it were 0: a no-good cut stays valid without its term,
+  * the cut being satisfied by any point at which it is 0 if it was 1 at the
+  * point of the cut, and having its term vanish if it was 0 there [see
+  * intNoGood]. */
+
+ global_pool.remove_coefficients( range );
 
  if( ( range.first == 0 ) && ( range.second == Index( v_x.size() ) ) ) {
   // removing *all* Variables
@@ -897,6 +927,9 @@ void BendersBFunction::remove_variables( Subset && nms , bool ordered ,
   if( v_x.empty() )       // there is no Variable to be removed
    return;                // cowardly (and silently) return
 
+  // the no-good cuts stay valid without them [see remove_variables()]
+  global_pool.remove_coefficients( nms );
+
   // the Variable are kept for the Modification, if any
   Vec_p_Var vars( v_x.begin() , v_x.end() );
   v_x.clear();            // clear v_x
@@ -926,6 +959,9 @@ void BendersBFunction::remove_variables( Subset && nms , bool ordered ,
 
  for( auto & ai : v_A )          // erase the columns in A
   compact( ai , nms );
+
+ // the no-good cuts stay valid without them [see remove_variables()]
+ global_pool.remove_coefficients( nms );
 
  f_constraints_are_updated = false;
 
@@ -986,6 +1022,7 @@ void BendersBFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
  // Dual solutions are still feasible. Linearizations need only to be
  // recomputed.
 
+ delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
  global_pool.reset_linearization_constants();
 
  if( ( ! f_Observer ) ||
@@ -1043,6 +1080,7 @@ void BendersBFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
  // Dual solutions are still feasible. Linearizations need only to be
  // recomputed.
 
+ delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
  global_pool.reset_linearization_constants();
 
  if( ( ! f_Observer ) ||
@@ -1087,6 +1125,7 @@ void BendersBFunction::modify_row( c_Index i , RealVector && Ai ,
  // Dual solutions are still feasible. Linearizations need only to be
  // recomputed.
 
+ delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
  global_pool.reset_linearization_constants();
 
  if( ( ! f_Observer ) ||
@@ -1138,6 +1177,7 @@ void BendersBFunction::modify_constants( MF_dbl_sp nb , Range range ,
  // Dual solutions are still feasible. The g part of the linearizations are
  // still valid and only the linearization constants must be recomputed.
 
+ delete_explicit_linearizations( issueAMod , Observer::par2chnl( issueAMod ) );
  global_pool.reset_linearization_constants();
 
  if( ( ! f_Observer ) ||
@@ -1204,6 +1244,7 @@ void BendersBFunction::modify_constants( MF_dbl_sp nb , Subset && rows ,
  // Dual solutions are still feasible. The g part of the linearizations are
  // still valid and only the linearization constants must be recomputed.
 
+ delete_explicit_linearizations( issueAMod , Observer::par2chnl( issueAMod ) );
  global_pool.reset_linearization_constants();
 
  if( ( ! f_Observer ) ||
@@ -1256,6 +1297,7 @@ void BendersBFunction::modify_constant( c_Index i , c_FunctionValue bi ,
  // Dual solutions are still feasible. The g part of the linearizations are
  // still valid and only the linearization constants must be recomputed.
 
+ delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
  global_pool.reset_linearization_constants();
 
  if( ( ! f_Observer ) ||
@@ -1333,6 +1375,7 @@ void BendersBFunction::add_rows( MultiVector && nA , c_RealVector & nb ,
   mod_type = C05FunctionMod::AllEntriesChanged;
  }
  else {
+  delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
   global_pool.reset_linearization_constants();
  }
 
@@ -1384,6 +1427,7 @@ void BendersBFunction::add_row( RealVector && Ai , FunctionValue bi ,
   mod_type = C05FunctionMod::AllEntriesChanged;
  }
  else {
+  delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
   global_pool.reset_linearization_constants();
  }
 
@@ -1427,6 +1471,7 @@ void BendersBFunction::delete_rows( Range range , ModParam issueMod ) {
   mod_type = C05FunctionMod::AllEntriesChanged;
  }
  else {
+  delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
   global_pool.reset_linearization_constants();
  }
 
@@ -1530,6 +1575,7 @@ void BendersBFunction::delete_rows( Subset && rows , bool ordered ,
     v_sides.end() );
 
  if( mod_type == C05FunctionMod::AllLinearizationChanged )
+  delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
   global_pool.reset_linearization_constants();
 
  f_constraints_are_updated = false;
@@ -1569,6 +1615,7 @@ void BendersBFunction::delete_row( c_Index i , ModParam issueMod ) {
   mod_type = C05FunctionMod::AllEntriesChanged;
  }
  else {
+  delete_explicit_linearizations( issueMod , Observer::par2chnl( issueMod ) );
   global_pool.reset_linearization_constants();
  }
 
@@ -1916,6 +1963,7 @@ void BendersBFunction::sides_changed( const Modification & mod ,
 {
  // the dual solutions stay dual feasible: only the constants of the
  // linearizations have to be computed again
+ delete_explicit_linearizations( eModBlck , chnl );
  global_pool.reset_linearization_constants();
 
  if( ! f_Observer )
@@ -2044,10 +2092,13 @@ int BendersBFunction::compute( bool changedvars ) {
  }
 
  // the phase one is asked anew at the new point [see phase_one_cut()], and
- // so is the Pareto-optimal cut [see pareto_cut()]
+ // so are the Pareto-optimal cut [see pareto_cut()] and the no-good ones
+ // [see no_good_cut()]
  f_p1_tried = f_p1_cut = f_p1_ok = false;
  drop_pareto_cut();
  f_par_tried = false;
+ f_ng_cut = false;
+ f_ng_given = 0;
 
  // TODO can we assume that the variables of the sub-Block haven't changed?
  f_solver_status = solver->compute( true );
@@ -2156,20 +2207,25 @@ bool BendersBFunction::has_linearization( const bool diagonal ) {
 
  auto solver = get_solver< CDASolver >();
 
- if( ! solver )
-  return( false );
-
  drop_pareto_cut();
+ f_ng_cut = false;
+ f_p1_cut = false;
+ f_diagonal_linearization_required = diagonal;
+
  if( diagonal ) {
-  f_diagonal_linearization_required = true;
-  f_p1_cut = false;
   // a dual solution already fetched since the last compute() is there
-  return( ( f_constraints_are_updated && f_dual_fetched ) ||
-          solver->has_dual_solution() );
- }
- else {
-  f_diagonal_linearization_required = false;
-  f_p1_cut = false;
+  if( solver && ( ( f_constraints_are_updated && f_dual_fetched ) ||
+                  solver->has_dual_solution() ) )
+   return( true );
+  // and lacking it, the cut of the integer L-shaped method [see intNoGood]
+  return( ( f_no_good & 2 ) && no_good_cut( true , false ) );
+  }
+
+ // the no-good cut alone, if it is asked to be [see intNoGood]
+ if( f_no_good & 1 )
+  return( no_good_cut( false , true ) );
+
+ if( solver ) {
   // the phase one first, if it is asked to be [see set_phase_one()]
   if( f_p1_first && phase_one_cut() )
    return( true );
@@ -2186,8 +2242,12 @@ bool BendersBFunction::has_linearization( const bool diagonal ) {
   if( has_inverted_row() )
    return( true );
   // and lacking both, the phase one [see set_phase_one()]
-  return( phase_one_cut() );
- }
+  if( phase_one_cut() )
+   return( true );
+  }
+
+ // and lacking all of them, the no-good cut [see intNoGood]
+ return( ( f_no_good & 2 ) && no_good_cut( false , false ) );
 
 }  // end( BendersBFunction::has_linearization )
 
@@ -2195,29 +2255,187 @@ bool BendersBFunction::has_linearization( const bool diagonal ) {
 
 bool BendersBFunction::compute_new_linearization( const bool diagonal ) {
  auto solver = get_solver< CDASolver >();
- if( ! solver )
-  return( false );
  f_p1_cut = false;
  drop_pareto_cut();
+ f_ng_cut = false;
  if( diagonal ) {
-  if( solver->new_dual_solution() ) {
-   forget_dual_solution();  // the dual solution is a new one
-   return( true );
+  if( solver ) {
+   if( solver->new_dual_solution() ) {
+    forget_dual_solution();  // the dual solution is a new one
+    return( true );
+    }
+   // and lacking another one, the Pareto-optimal cut [see set_pareto()],
+   // which is one of a dual solution
+   if( solver->has_dual_solution() && pareto_cut() )
+    return( true );
    }
-  // and lacking another one, the Pareto-optimal cut [see set_pareto()]
-  return( pareto_cut() );
+  // the cut of the integer L-shaped method, once at each point, if there is
+  // no dual solution [see intNoGood]
+  return( ( f_no_good & 2 ) && ( ! ( f_ng_given & 2 ) ) &&
+          ( ( ! solver ) || ( ! solver->has_dual_solution() ) ) &&
+          no_good_cut( true , false ) );
   }
- if( f_p1_first && ( ! f_p1_tried ) && phase_one_cut() )
-  return( true );
- if( solver->new_dual_direction() )
-  return( true );
- // Fallback: synthesize a vertical linearization from inverted-bound rows.
- // See has_linearization() for the rationale.
- if( has_inverted_row() )
-  return( true );
- // the phase one gives one linearization at each point, hence no new one
- return( f_p1_tried ? false : phase_one_cut() );
+ // the no-good cut alone, once at each point [see intNoGood]
+ if( f_no_good & 1 )
+  return( ( ! ( f_ng_given & 1 ) ) && no_good_cut( false , true ) );
+ if( solver ) {
+  if( f_p1_first && ( ! f_p1_tried ) && phase_one_cut() )
+   return( true );
+  if( solver->new_dual_direction() )
+   return( true );
+  // Fallback: synthesize a vertical linearization from inverted-bound rows.
+  // See has_linearization() for the rationale.
+  if( has_inverted_row() )
+   return( true );
+  // the phase one gives one linearization at each point
+  if( ( ! f_p1_tried ) && phase_one_cut() )
+   return( true );
+  // and there is no need of the no-good cut if anything else was there
+  if( solver->has_dual_direction() || f_p1_ok )
+   return( false );
+  }
+ // the no-good cut, once at each point [see intNoGood]
+ return( ( f_no_good & 2 ) && ( ! ( f_ng_given & 1 ) ) &&
+         no_good_cut( false , false ) );
 }  // end ( BendersBFunction::compute_new_linearization )
+
+/*--------------------------------------------------------------------------*/
+
+// how far from 0 or 1 an active Variable can be for the no-good cuts
+static constexpr double NoGoodIntTol = 1e-6;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+bool BendersBFunction::no_good_cut( const bool diagonal , const bool asked )
+{
+ f_ng_cut = false;
+ if( v_Block.empty() )
+  return( false );
+
+ // a vertical cut only where the inner Block is infeasible, a diagonal one
+ // only where it has been solved
+ if( diagonal ? ( ( f_solver_status != Solver::kOK ) &&
+                  ( f_solver_status != Solver::kLowPrecision ) )
+              : ( f_solver_status != Solver::kInfeasible ) )
+  return( false );
+
+ const auto w = inner_weight();
+ if( ! w )  // the function is zero wherever it is finite
+  return( false );
+
+ // which way the inequalities go [see C05Function]
+ const bool convex =
+  ( ( v_Block.front()->get_objective_sense() == Objective::eMin ) ==
+    ( w > 0 ) );
+
+ /* The value depends only on the active Variable with a nonzero column in A,
+  * hence the cut is written on them alone. With S the set of those that are
+  * 1 at the current point, d( x ) = sum_{i in S} x_i - sum_{i not in S} x_i
+  * - | S | + 1 = g' x + 1 - | S | is 1 there and nonpositive at any other
+  * binary point. */
+
+ const Index n = v_x.size();
+ std::vector< bool > in( n , false );
+ for( const auto & a : v_A )
+  for( Index i = 0 ; i < n ; ++i )
+   if( a[ i ] != 0 )
+    in[ i ] = true;
+
+ v_ng_g.assign( n , 0 );
+ FunctionValue ones = 0;
+ for( Index i = 0 ; i < n ; ++i ) {
+  if( ! in[ i ] )
+   continue;
+
+  const auto x = v_x[ i ];
+  if( ( ! x->is_integer() ) || ( x->get_lb() < 0 ) || ( x->get_ub() > 1 ) ) {
+   if( asked )
+    throw( std::logic_error( "BendersBFunction::no_good_cut: the no-good "
+                             "cut needs the active Variable that appear in "
+                             "the mapping to be binary, and active Variable "
+                             + std::to_string( i ) + " is not" ) );
+   return( false );
+   }
+
+  const auto v = x->get_value();
+  if( std::min( std::abs( v ) , std::abs( v - 1 ) ) > NoGoodIntTol )
+   throw( std::logic_error( "BendersBFunction::no_good_cut: active Variable "
+                            + std::to_string( i ) + " is " +
+                            std::to_string( v ) + ", while the no-good cuts "
+                            "are valid only at the binary points: whoever "
+                            "uses this BendersBFunction has to keep the "
+                            "active Variable binary (say, a BundleSolver "
+                            "with intIntVars == 1)" ) );
+  if( v > 0.5 ) {
+   v_ng_g[ i ] = 1;
+   ++ones;
+   }
+  else
+   v_ng_g[ i ] = -1;
+  }
+
+ const FunctionValue d0 = 1 - ones;  // the constant of d( x )
+
+ if( ! diagonal ) {
+  // d( x ) <= 0, i.e., g' x + alpha <= 0 for a convex function and
+  // g' x + alpha >= 0 for a concave one
+  if( convex )
+   f_ng_alpha = d0;
+  else {
+   for( auto & g : v_ng_g )
+    g = - g;
+   f_ng_alpha = - d0;
+   }
+  }
+ else {
+  /* The cut of the integer L-shaped method, f( x ) >= ( beta - L ) d( x ) +
+   * L, with L the global lower bound and beta <= f( \bar{x} ), reversed for
+   * a concave function, with L the global upper bound and beta >= f(
+   * \bar{x} ). */
+
+  const FunctionValue L = convex ? get_global_lower_bound()
+                                 : get_global_upper_bound();
+  if( ( L == Inf< FunctionValue >() ) || ( L == - Inf< FunctionValue >() ) )
+   throw( std::logic_error( "BendersBFunction::no_good_cut: the Solver of "
+                            "the inner Block gives no dual solution, and the "
+                            "cut of the integer L-shaped method that takes "
+                            "the place of the linearization needs a finite "
+                            "global bound of the BendersBFunction [see "
+                            "set_global_lower_bound()]" ) );
+
+  auto est = convex ? get_lower_estimate() : get_upper_estimate();
+  if( std::isnan( est ) )
+   est = L;
+  const FunctionValue c = ( convex ? std::max( est , L )
+                                   : std::min( est , L ) ) - L;
+  for( auto & g : v_ng_g )
+   g *= c;
+  f_ng_alpha = c * d0 + L;
+  }
+
+ f_diagonal_linearization_required = diagonal;
+ f_ng_given |= diagonal ? 2 : 1;
+ return( f_ng_cut = true );
+
+ }  // end( BendersBFunction::no_good_cut )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::delete_explicit_linearizations(
+                         const ModParam issueMod , Observer::ChnlName chnl )
+{
+ auto which = global_pool.delete_explicit();
+ if( which.empty() || ( ! f_Observer ) ||
+     ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) )
+  return;
+
+ f_Observer->add_Modification( std::make_shared< BendersBFunctionMod >(
+                                this , C05FunctionMod::GlobalPoolRemoved ,
+                                std::move( which ) , 0 ,
+                                Observer::par2concern( issueMod ) ) ,
+                               chnl );
+
+ }  // end( BendersBFunction::delete_explicit_linearizations )
 
 /*--------------------------------------------------------------------------*/
 
@@ -2451,6 +2669,29 @@ void BendersBFunction::store_linearization( Index name , ModParam issueMod ) {
                                 "invalid global pool name: " +
                                 std::to_string( name ) ) );
 
+ auto issue = [ & ]( void ) {
+  if( ( ! f_Observer ) ||
+      ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) )
+   return;
+
+  f_Observer->add_Modification( std::make_shared< BendersBFunctionMod >(
+                                 this , C05FunctionMod::GlobalPoolAdded ,
+                                 Subset( { name } ) , 0 ,
+                                 Observer::par2concern( issueMod ) ) ,
+                                Observer::par2chnl( issueMod ) );
+  };
+
+ // a no-good cut is stored with its coefficients, there being no dual
+ // solution it is computed out of [see intNoGood]
+ if( f_ng_cut ) {
+  global_pool.store( f_ng_alpha , std::vector< FunctionValue >( v_ng_g ) ,
+                     name , f_diagonal_linearization_required );
+  if( name == f_last_solution )    // the entry the sub-Block held is gone
+   f_last_solution = Inf< Index >();
+  issue();
+  return;
+  }
+
  auto solver = get_solver< CDASolver >();
 
  if( ! solver )
@@ -2507,15 +2748,7 @@ void BendersBFunction::store_linearization( Index name , ModParam issueMod ) {
  // the sub-Block holds what has just been stored under this name
  f_last_solution = name;
 
- if( ( ! f_Observer ) ||
-     ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) )
-  return;
-
- f_Observer->add_Modification( std::make_shared< BendersBFunctionMod >(
-                                this , C05FunctionMod::GlobalPoolAdded ,
-                                Subset( { name } ) , 0 ,
-                                Observer::par2concern( issueMod ) ) ,
-                               Observer::par2chnl( issueMod ) );
+ issue();
 
 } // end BendersBFunction::store_linearization( Index )
 
@@ -2528,8 +2761,61 @@ void BendersBFunction::store_combination_of_linearizations(
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
- global_pool.store_combination_of_linearizations( coefficients , name ,
-                                                  AAccMlt );
+ /* A combination with a linearization stored with its coefficients [see
+  * intNoGood] has no dual solution to be stored with, hence it is stored
+  * with its coefficients and its constant, as each of the linearizations
+  * gives them. */
+
+ if( std::any_of( coefficients.begin() , coefficients.end() ,
+                  [ this ]( const auto & c ) {
+                   return( global_pool.is_explicit( c.first ) ); } ) ) {
+  if( name >= global_pool.size() )
+   throw( std::invalid_argument( "BendersBFunction::store_combination_of_"
+                                 "linearizations: invalid global pool "
+                                 "name." ) );
+
+  const Index n = v_x.size();
+  std::vector< FunctionValue > g( n , 0 );
+  std::vector< FunctionValue > gi( n );
+  FunctionValue alpha = 0;
+  FunctionValue sum_diagonal = 0;
+  bool diagonal = false;
+  for( const auto & [ nm , c ] : coefficients ) {
+   if( ! global_pool.is_linearization_there( nm ) )
+    throw( std::invalid_argument( "BendersBFunction::store_combination_of_"
+                                  "linearizations: linearization with name "
+                                  + std::to_string( nm ) + ", given in the "
+                                  "coefficients parameter, does not "
+                                  "exist." ) );
+   if( c < - AAccMlt )
+    throw( std::invalid_argument( "BendersBFunction::store_combination_of_"
+                                  "linearizations: invalid coefficient for "
+                                  "linearization with name " +
+                                  std::to_string( nm ) + ": " +
+                                  std::to_string( c ) ) );
+
+   get_linearization_coefficients( gi.data() , Range( 0 , n ) , nm );
+   for( Index i = 0 ; i < n ; ++i )
+    g[ i ] += c * gi[ i ];
+   alpha += c * get_linearization_constant( nm );
+   if( ! global_pool.is_linearization_vertical( nm ) ) {
+    diagonal = true;
+    sum_diagonal += c;
+    }
+   }
+
+  if( diagonal && ( std::abs( FunctionValue( 1 ) - sum_diagonal ) >
+                    AAccMlt * coefficients.size() ) )
+   throw( std::invalid_argument( "BendersBFunction::store_combination_of_"
+                                 "linearizations: a non-convex combination "
+                                 "of diagonal linearizations has been "
+                                 "provided." ) );
+
+  global_pool.store( alpha , std::move( g ) , name , diagonal );
+  }
+ else
+  global_pool.store_combination_of_linearizations( coefficients , name ,
+                                                   AAccMlt );
 
  if( name == f_last_solution )    // the entry the sub-Block held is gone
   f_last_solution = Inf< Index >();
@@ -2697,6 +2983,12 @@ void BendersBFunction::get_linearization_coefficients
  if( range.second <= range.first )
   return;
 
+ // a no-good cut is given by its coefficients [see intNoGood]
+ if( const auto eg = explicit_coefficients( name ) ) {
+  std::copy( eg->begin() + range.first , eg->begin() + range.second , g );
+  return;
+  }
+
  if( ( name == Inf< Index >() ) && diagonal_coefficients() ) {
   std::copy( v_lin_g.begin() + range.first , v_lin_g.begin() + range.second ,
              g );
@@ -2775,8 +3067,11 @@ void BendersBFunction::get_linearization_coefficients
  if( range.second <= range.first )
   return;
 
- const bool cached = ( name == Inf< Index >() ) && diagonal_coefficients();
- if( ! cached )
+ // a no-good cut is given by its coefficients [see intNoGood]
+ const auto eg = explicit_coefficients( name );
+ const bool cached = ( ! eg ) && ( name == Inf< Index >() ) &&
+                     diagonal_coefficients();
+ if( ( ! eg ) && ( ! cached ) )
   write_dual_solution( name );
 
  const auto obj_sign =
@@ -2796,6 +3091,12 @@ void BendersBFunction::get_linearization_coefficients
   for( Index i = range.first ; i < range.second ; ++i )
    g.coeffRef( i ) = 0;
  }
+
+ if( eg ) {
+  for( Index i = range.first ; i < range.second ; ++i )
+   g.coeffRef( i ) = ( *eg )[ i ];
+  return;
+  }
 
  if( cached ) {
   for( Index i = range.first ; i < range.second ; ++i )
@@ -2838,6 +3139,13 @@ void BendersBFunction::get_linearization_coefficients
                                  "coefficients: invalid index: " +
                                  std::to_string( i ) + "." ) );
  }
+
+ // a no-good cut is given by its coefficients [see intNoGood]
+ if( const auto eg = explicit_coefficients( name ) ) {
+  for( auto i : subset )
+   *(g++) = ( *eg )[ i ];
+  return;
+  }
 
  if( ( name == Inf< Index >() ) && diagonal_coefficients() ) {
   for( auto i : subset )
@@ -2882,8 +3190,11 @@ void BendersBFunction::get_linearization_coefficients
 void BendersBFunction::get_linearization_coefficients
 ( SparseVector & g , c_Subset & subset , const bool ordered , Index name ) {
 
- const bool cached = ( name == Inf< Index >() ) && diagonal_coefficients();
- if( ! cached )
+ // a no-good cut is given by its coefficients [see intNoGood]
+ const auto eg = explicit_coefficients( name );
+ const bool cached = ( ! eg ) && ( name == Inf< Index >() ) &&
+                     diagonal_coefficients();
+ if( ( ! eg ) && ( ! cached ) )
   write_dual_solution( name );
 
  const auto obj_sign =
@@ -2913,6 +3224,12 @@ void BendersBFunction::get_linearization_coefficients
    g.coeffRef( i ) = 0;
   }
  }
+
+ if( eg ) {
+  for( auto i : subset )
+   g.coeffRef( i ) = ( *eg )[ i ];
+  return;
+  }
 
  if( cached ) {
   for( auto i : subset )
@@ -3164,6 +3481,9 @@ Function::FunctionValue BendersBFunction::get_linearization_constant(
  if( name == Inf< Index >() ) {
   // Linearization just computed and not in the global pool yet.
 
+  if( f_ng_cut )   // a no-good cut [see no_good_cut()]
+   return( f_ng_alpha );
+
   auto solver = get_solver< CDASolver >();
 
   if( ! solver )
@@ -3399,6 +3719,7 @@ void BendersBFunction::set_zero_threshold( idx_type par , double value )
  // the rows of A have changed as if modify_rows() had been called on them
 
  f_constraints_are_updated = false;
+ delete_explicit_linearizations( eModBlck , Observer::par2chnl( eModBlck ) );
  global_pool.reset_linearization_constants();
 
  if( ( ! f_Observer ) ||
@@ -3527,6 +3848,14 @@ bool BendersBFunction::keep_pool_after_removal( const Modification * mod ,
  for( Index i = 0 ; i < global_pool.size() ; ++i ) {
   if( ! global_pool.is_linearization_there( i ) )
    continue;
+
+  // removing a row may make the sub-Block feasible, or its value smaller,
+  // where a no-good cut says otherwise [see intNoGood]
+  if( global_pool.is_explicit( i ) ) {
+   global_pool.delete_linearization( i );
+   which.push_back( i );
+   continue;
+   }
 
   auto solution = global_pool.get_solution( i );
   if( ! solution )
@@ -3743,6 +4072,8 @@ void BendersBFunction::GlobalPool::resize( Index size ) {
  solutions.resize( size , nullptr );
  linearization_constants.resize( size , NaN );
  is_diagonal.resize( size );
+ v_is_explicit.resize( size , false );
+ v_coefficients.resize( size );
 }  // end( BendersBFunction::GlobalPool::resize )
 
 /*--------------------------------------------------------------------------*/
@@ -3758,7 +4089,74 @@ void BendersBFunction::GlobalPool::store(
  solutions[ name ] = solution;
  linearization_constants[ name ] = linearization_constant;
  is_diagonal[ name ] = diagonal_linearization;
+ v_is_explicit[ name ] = false;
+ std::vector< FunctionValue >().swap( v_coefficients[ name ] );
 }  // end( BendersBFunction::GlobalPool::store )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::GlobalPool::store(
+                              FunctionValue linearization_constant ,
+                              std::vector< FunctionValue > && coefficients ,
+                              Index name , bool diagonal_linearization ) {
+ if( name >= size() )
+  throw( std::invalid_argument( "BendersBFunction::GlobalPool::store: "
+                                "invalid linearization name." ) );
+ delete solutions[ name ];
+ solutions[ name ] = nullptr;
+ linearization_constants[ name ] = linearization_constant;
+ is_diagonal[ name ] = diagonal_linearization;
+ v_is_explicit[ name ] = true;
+ v_coefficients[ name ] = std::move( coefficients );
+}  // end( BendersBFunction::GlobalPool::store( coefficients ) )
+
+/*--------------------------------------------------------------------------*/
+
+BendersBFunction::Subset BendersBFunction::GlobalPool::delete_explicit( void )
+{
+ Subset which;
+ for( Index i = 0 ; i < size() ; ++i )
+  if( is_explicit( i ) ) {
+   delete_linearization( i );
+   which.push_back( i );
+   }
+ return( which );
+}  // end( BendersBFunction::GlobalPool::delete_explicit )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::GlobalPool::remove_coefficients( Range range )
+{
+ for( Index i = 0 ; i < size() ; ++i )
+  if( is_explicit( i ) ) {
+   auto & g = v_coefficients[ i ];
+   const auto stop = std::min( range.second , Index( g.size() ) );
+   if( range.first < stop )
+    g.erase( g.begin() + range.first , g.begin() + stop );
+   }
+}  // end( BendersBFunction::GlobalPool::remove_coefficients( range ) )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::GlobalPool::remove_coefficients( const Subset & nms )
+{
+ for( Index i = 0 ; i < size() ; ++i )
+  if( is_explicit( i ) ) {
+   auto & g = v_coefficients[ i ];
+   if( nms.empty() ) {
+    g.clear();
+    continue;
+    }
+   Index k = 0;
+   auto nit = nms.begin();
+   for( Index j = 0 ; j < g.size() ; ++j )
+    if( ( nit != nms.end() ) && ( *nit == j ) )
+     ++nit;
+    else
+     g[ k++ ] = g[ j ];
+   g.resize( k );
+   }
+}  // end( BendersBFunction::GlobalPool::remove_coefficients( subset ) )
 
 /*--------------------------------------------------------------------------*/
 
@@ -3880,6 +4278,8 @@ void BendersBFunction::GlobalPool::delete_linearization( const Index name ) {
  linearization_constants[ name ] = NaN;
  delete solutions[ name ];
  solutions[ name ] = nullptr;
+ v_is_explicit[ name ] = false;
+ std::vector< FunctionValue >().swap( v_coefficients[ name ] );
 }  // end( BendersBFunction::GlobalPool::delete_linearization )
 
 /*--------------------------------------------------------------------------*/
@@ -3927,6 +4327,8 @@ void BendersBFunction::GlobalPool::deserialize
  solutions.assign( global_pool_size , nullptr );
  linearization_constants.assign( global_pool_size , NaN );
  is_diagonal.assign( global_pool_size , true );
+ v_is_explicit.assign( global_pool_size , false );
+ v_coefficients.assign( global_pool_size , {} );
 
  if( global_pool_size ) {
 
@@ -3946,6 +4348,19 @@ void BendersBFunction::GlobalPool::deserialize
    auto gi = group.getGroup( "BendersBFunction_Sol_" + std::to_string( i ) );
    if( ! gi.isNull() )
     solutions[ i ] = Solution::new_Solution( gi );
+
+   // a linearization stored with its coefficients [see store()]
+   auto ci = group.getVar( "BendersBFunction_Coef_" + std::to_string( i ) );
+   if( ! ci.isNull() ) {
+    auto nc = group.getDim( "BendersBFunction_NumCoef" );
+    if( nc.isNull() )
+     throw( std::logic_error( "BendersBFunction::GlobalPool::deserialize: "
+                              "BendersBFunction_NumCoef was not found." ) );
+    v_coefficients[ i ].resize( nc.getSize() );
+    if( nc.getSize() )
+     ci.getVar( v_coefficients[ i ].data() );
+    v_is_explicit[ i ] = true;
+    }
   }
  }
 
@@ -4000,6 +4415,22 @@ void BendersBFunction::GlobalPool::serialize( netCDF::NcGroup & group ) const {
    auto gi = group.addGroup( "BendersBFunction_Sol_" + std::to_string( i ) );
    solutions[ i ]->serialize( gi );
   }
+
+  // the linearizations stored with their coefficients [see store()], all
+  // of them having one per active Variable
+  netCDF::NcDim coef_dim;
+  for( Index i = 0 ; i < global_pool_size ; ++i ) {
+   if( ! is_explicit( i ) )
+    continue;
+
+   if( coef_dim.isNull() )
+    coef_dim = group.addDim( "BendersBFunction_NumCoef" ,
+                             v_coefficients[ i ].size() );
+   auto ci = group.addVar( "BendersBFunction_Coef_" + std::to_string( i ) ,
+                           netCDF::NcDouble() , coef_dim );
+   if( ! v_coefficients[ i ].empty() )
+    ci.putVar( v_coefficients[ i ].data() );
+  }
  }
 
  if( ! important_linearization_lin_comb.empty() ) {
@@ -4040,6 +4471,19 @@ void BendersBFunction::GlobalPool::clone( const GlobalPool & global_pool ) {
             global_pool.is_diagonal.cend() ,
             is_diagonal.begin() );
 
+ std::copy( global_pool.v_is_explicit.cbegin() ,
+            global_pool.v_is_explicit.cend() ,
+            v_is_explicit.begin() );
+ std::fill( v_is_explicit.begin() + global_pool.size() ,
+            v_is_explicit.end() , false );
+
+ std::copy( global_pool.v_coefficients.cbegin() ,
+            global_pool.v_coefficients.cend() ,
+            v_coefficients.begin() );
+ for( auto it = v_coefficients.begin() + global_pool.size() ;
+      it != v_coefficients.end() ; ++it )
+  std::vector< FunctionValue >().swap( *it );
+
  std::copy( global_pool.linearization_constants.cbegin() ,
             global_pool.linearization_constants.cend() ,
             linearization_constants.begin() );
@@ -4074,6 +4518,10 @@ void BendersBFunction::GlobalPool::clone( GlobalPool && global_pool ) {
  const auto size = std::max( this->size() , global_pool.size() );
 
  is_diagonal = std::move( global_pool.is_diagonal );
+
+ v_is_explicit = std::move( global_pool.v_is_explicit );
+
+ v_coefficients = std::move( global_pool.v_coefficients );
 
  linearization_constants = std::move( global_pool.linearization_constants );
 
