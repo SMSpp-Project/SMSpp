@@ -9968,10 +9968,11 @@ class BlockConfig : public Configuration {
   * names are those of the groups of serialize( netCDF::NcGroup ), i.e.,
   * "structure", "static_constraints", "dynamic_constraints",
   * "static_variables", "dynamic_variables", "objective", "is_feasible",
-  * "is_optimal", "solution" and "extra". Each Configuration replaces that of its slot
-  * (which is deleted), the other slots and the differential flag being
-  * kept; for instance, a BlockConfig that differs from another one only in
-  * the threshold of the separation of its dynamic constraints is
+  * "is_optimal", "solution" and "extra". Each Configuration replaces that
+  * of its slot (which is deleted), the other slots and the differential
+  * flag being kept; for instance, a BlockConfig that differs from another
+  * one only in the threshold of the separation of its dynamic constraints
+  * is
   *
   *     *base.txt +
   *     1

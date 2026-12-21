@@ -106,8 +106,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Configuration`, which replaces that of the file, the other slots and the
   differential flag being kept; hence, a `BlockConfig` that differs from
   another one in a slot is written as the other one followed by that slot
-  alone; a negative number of slots, an unknown slot and a slot without its
-  `Configuration` are refused [see `BlockConfig::merge_overrides()`].
+  alone; a negative or unreadable number of slots, more slots announced
+  than given, an unknown slot and a slot without its `Configuration` are
+  refused [see `BlockConfig::merge_overrides()`].
+
+- the differential override `*file.txt +` of the text format also for a
+  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
+  Configuration * > >`: each entry of the body replaces the one of the same
+  key or is added, the others being kept, so that a meta-configuration that
+  differs from another in some classes is written as the other one followed
+  by those classes alone; a negative number of entries and an entry without
+  its `Configuration` are refused.
 
 - `reduced_cost()`, which reconstructs the reduced cost of a `ColVariable`
   out of the dual values stored in the `RowConstraint` where it is active,
@@ -532,14 +541,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reached `dblUpCutOff`: with the cutoff of `set_improvement_cutoff()` set
   that was a `kError`
 
-- the differential override `*file.txt +` of a meta-configuration refuses a
-  negative number of entries, which was read as a huge one and swallowed
-  the Configuration that followed, and an entry without its Configuration
-  at the end of the stream, which emptied the entry; its `load()` refuses a
-  negative or unreadable number of entries and a key without its
-  Configuration as well, and deletes the Configuration of a key given twice,
-  and those of the map it empties with a count of 0, instead of leaking
-  them.
+- the `load()` of a meta-configuration refuses a negative or unreadable
+  number of entries and a key without its Configuration, and deletes the
+  Configuration of a key given twice, and those of the map it empties with
+  a count of 0, instead of leaking them.
 
 - `LagBFunction::has_linearization()` gives a diagonal linearization only if
   the solution of the inner Solver is feasible [see
@@ -967,13 +972,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.9.0] - 2026-11-03
 
 ### Added
-
-- the differential override `*file.txt +` of the text format also for a
-  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
-  Configuration * > >`: each entry of the body replaces the one of the same
-  key or is added, the others being kept, so that a meta-configuration that
-  differs from another in some classes is written as the other one followed
-  by those classes alone
 
 - the getters `get_stabilization()`, `is_primal()`, `get_level()`,
   `get_zeroth_quadratic()`, `get_hard_cmp_scaling()` and `get_primal_box()`
