@@ -1373,11 +1373,11 @@ static void test_serialize_objective_weight( void )
 
 /*--------------------------------------------------------------------------*/
 
-/* The constraints weight is written as "ConstraintsWeight" alone; a file
- * that has it under the deprecated name "VariableWeight" is still read,
- * and if both names are there "ConstraintsWeight" is the one read. */
+/* The constraints weight goes in the attribute "ConstraintsWeight" of the
+ * group of the Block: written when it is not 1, read from a file where it
+ * is put by hand, and refused when it is negative. */
 
-static void test_deserialize_old_constraints_weight( void )
+static void test_serialize_constraints_weight( void )
 {
  AbstractBlock block;
  block.set_constraints_weight( 3 );
@@ -1385,17 +1385,15 @@ static void test_deserialize_old_constraints_weight( void )
  block.Block::serialize( name , eBlockFile );
  {
   netCDF::NcFile f( name , netCDF::NcFile::read );
-  auto g = f.getGroup( "Block_0" );
-  assert( ! g.getAtt( "ConstraintsWeight" ).isNull() );
-  assert( g.getAtt( "VariableWeight" ).isNull() );
+  assert( ! f.getGroup( "Block_0" ).getAtt( "ConstraintsWeight" ).isNull() );
   }
 
  AbstractBlock plain;
  plain.Block::serialize( name , eBlockFile );
  {
   netCDF::NcFile f( name , netCDF::NcFile::write );
-  f.getGroup( "Block_0" ).putAtt( "VariableWeight" , netCDF::NcDouble() ,
-                                  2.5 );
+  f.getGroup( "Block_0" ).putAtt( "ConstraintsWeight" ,
+                                  netCDF::NcDouble() , 2.5 );
   }
  auto read = Block::deserialize( name );
  assert( read );
@@ -1405,15 +1403,15 @@ static void test_deserialize_old_constraints_weight( void )
  {
   netCDF::NcFile f( name , netCDF::NcFile::write );
   f.getGroup( "Block_0" ).putAtt( "ConstraintsWeight" ,
-                                  netCDF::NcDouble() , 4.0 );
+                                  netCDF::NcDouble() , -1.0 );
   }
- read = Block::deserialize( name );
- assert( read );
- assert( read->get_constraints_weight() == 4 );
- delete read;
+ read = nullptr;
+ try { read = Block::deserialize( name ); }
+ catch( const std::invalid_argument & ) {}
+ assert( ! read );
  std::remove( name );
 
- std::cout << "deserialize the old VariableWeight: OK" << std::endl;
+ std::cout << "serialize the constraints weight: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3374,7 +3372,7 @@ int main( int argc , char ** argv )
  test_objective_weight();
  test_constraints_weight();
  test_serialize_objective_weight();
- test_deserialize_old_constraints_weight();
+ test_serialize_constraints_weight();
  test_set_objective_replaces();
  test_mirror_of_an_empty_Block();
  test_sized_mirror();

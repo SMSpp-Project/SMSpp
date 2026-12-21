@@ -861,20 +861,10 @@ class Solver : public ThinComputeInterface
   * weight [see Block::set_constraints_weight()]. A Solver that does not
   * would silently solve another problem, hence it refuses, with
   * std::logic_error, a Block below which a constraints weight is not 1
-  * [see set_Block()]. The default is that of handles_variable_weight(),
-  * i.e., false unless a :Solver says otherwise. */
+  * [see set_Block()]. The default is false, a :Solver that applies them
+  * says so. */
 
  [[nodiscard]] virtual bool handles_constraints_weight( void ) const {
-  return( handles_variable_weight() );
-  }
-
-/*--------------------------------------------------------------------------*/
- /// true if the Solver applies the constraints weights: deprecated name
- /** \deprecated Override handles_constraints_weight(), of which this is
-  * the former name; a :Solver that still overrides this one is answered
-  * for by the default of handles_constraints_weight(). */
-
- [[nodiscard]] virtual bool handles_variable_weight( void ) const {
   return( false );
   }
 

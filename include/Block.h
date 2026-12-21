@@ -1415,8 +1415,7 @@ class Block : public Observer {
   * - the optional double attribute "ConstraintsWeight" that contains the
   *   constraints weight of this Block [see set_constraints_weight()],
   *   which must be finite and not negative; if "ConstraintsWeight" is not
-  *   present, the deprecated attribute "VariableWeight", which has the same
-  *   meaning, is read in its place, and if neither is, the weight is 1.
+  *   present, the weight is 1.
   *
   * - whatever other information is required by the specific :Block.
   *
@@ -1474,8 +1473,8 @@ class Block : public Observer {
   * the check would pass.
   *
   * So, what the method currently does is just to handle the optional
-  * "name", "ObjectiveWeight" and "ConstraintsWeight" attributes (the latter
-  * possibly under its deprecated name "VariableWeight"). It does *not*
+  * "name", "ObjectiveWeight" and "ConstraintsWeight" attributes. It does
+  * *not*
   * handle the sub-Block, because there can hardly be any reasonably general
   * way in which they can be structured (there can be different groups of
   * sub-Block with different properties).
@@ -1556,8 +1555,6 @@ class Block : public Observer {
 
   f_constraints_weight = 1;
   netCDF::NcGroupAtt gcweight = group.getAtt( "ConstraintsWeight" );
-  if( gcweight.isNull() )  // the deprecated name of the same attribute
-   gcweight = group.getAtt( "VariableWeight" );
   if( ! gcweight.isNull() ) {
    double s;
    gcweight.getValues( & s );
@@ -2363,16 +2360,6 @@ class Block : public Observer {
  void set_constraints_weight( double s , c_ModParam issueMod = eModBlck );
 
 /*--------------------------------------------------------------------------*/
- /// setting the constraints weight: deprecated name
- /** \deprecated Use set_constraints_weight(), of which this is the former
-  * name. */
-
- [[deprecated( "use set_constraints_weight()" )]]
- void set_variable_weight( double s , c_ModParam issueMod = eModBlck ) {
-  set_constraints_weight( s , issueMod );
-  }
-
-/*--------------------------------------------------------------------------*/
  /// setting both the weights of the Block
  /** Sets the weight of the Objective and the constraints weight [see
   * set_objective_weight() and set_constraints_weight()] to the same \p k,
@@ -2997,26 +2984,6 @@ class Block : public Observer {
   * Block are not in the same tree. */
 
  double get_constraints_weight( const Block * cblock ) const;
-
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// getting the constraints weight: deprecated name
- /** \deprecated Use get_constraints_weight(), of which this is the former
-  * name. */
-
- [[deprecated( "use get_constraints_weight()" )]]
- double get_variable_weight( void ) const {
-  return( get_constraints_weight() );
-  }
-
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// getting the constraints weight within another Block: deprecated name
- /** \deprecated Use get_constraints_weight( const Block * ), of which this
-  * is the former name. */
-
- [[deprecated( "use get_constraints_weight( const Block * )" )]]
- double get_variable_weight( const Block * cblock ) const {
-  return( get_constraints_weight( cblock ) );
-  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// getting the "father" Block of this Block
@@ -8918,8 +8885,6 @@ class BlockWeightMod : public BlockMod
  enum weight_type {
   eObjective = 1 ,    ///< the weight of the Objective
   eConstraints = 2 ,  ///< the constraints weight
-  eVariable [[deprecated( "use eConstraints" )]] = eConstraints ,
-                      ///< deprecated name of eConstraints
   eBoth = 3           ///< both
   };
 

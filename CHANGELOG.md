@@ -261,21 +261,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- the weight of the Variable of a `Block` is now its constraints weight,
-  `set_constraints_weight()`, `get_constraints_weight()` and
-  `get_constraints_weight( cblock )`, the netCDF attribute
-  `ConstraintsWeight`, `Solver::handles_constraints_weight()` and
-  `BlockWeightMod::eConstraints`: it is one weight that multiplies the term
-  of the `Block` (the part depending on the Variable of the `Block` and of
-  its sub-`Block`) in every Constraint outside of it that is separable by
-  `Block`, i.e., of the form \( \sum_b g_b( x_b ) \), so that k identical
-  copies of the `Block` contribute \( k g_b( x_b ) \); for a linear
-  Constraint this is multiplying the coefficients of the Variable, as
-  before, and in a Constraint that is not separable by `Block` it has no
-  meaning and a `Solver` refuses it. `Block::deserialize()` reads
-  `ConstraintsWeight` and, if it is not there, the old `VariableWeight`;
-  `serialize()` writes only `ConstraintsWeight`. `AbstractBlock_test`
-  reads a file with the old attribute
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight, `set_variable_weight()` and `get_variable_weight()`
+  (also with `cblock`) being `set_constraints_weight()` and
+  `get_constraints_weight()`, `Solver::handles_variable_weight()` being
+  `handles_constraints_weight()`, `BlockWeightMod::eVariable` being
+  `eConstraints` and the netCDF attribute `VariableWeight` being
+  `ConstraintsWeight`, with no alias for the old names: it is one weight
+  that multiplies the term of the `Block` (the part depending on the
+  Variable of the `Block` and of its sub-`Block`) in every Constraint
+  outside of it that is separable by `Block`, i.e., of the form
+  \( \sum_b g_b( x_b ) \), so that k identical copies of the `Block`
+  contribute \( k g_b( x_b ) \); for a linear Constraint this is
+  multiplying the coefficients of the Variable, as before, and in a
+  Constraint that is not separable by `Block` it has no meaning and a
+  `Solver` refuses it. `AbstractBlock_test` checks the attribute
 
 - The Doxygen of the accuracy parameters gives their tests in LaTeX: those
   of `Function` (`dblRelAcc`, `dblAbsAcc`, `dblUpCutOff`, `dblLwCutOff`),
@@ -418,17 +418,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SMSpp_BUILD_MODULE` is ON by default wherever they build, MSVC included,
   where it was ON with Clang alone, and OFF with a generator that does not
   build modules (e.g., Unix Makefiles), whose configuration goes on
-
-### Deprecated
-
-- `Block::set_variable_weight()`, `Block::get_variable_weight()` and
-  `Block::get_variable_weight( cblock )`, now forwarders of
-  `set_constraints_weight()` and `get_constraints_weight()`;
-  `Solver::handles_variable_weight()`, which a `:Solver` that still
-  overrides it answers through the default of
-  `handles_constraints_weight()`; `BlockWeightMod::eVariable`, an alias of
-  `eConstraints`; the netCDF attribute `VariableWeight`, still read in
-  place of `ConstraintsWeight`. They will be removed in the next release
 
 ### Removed
 
