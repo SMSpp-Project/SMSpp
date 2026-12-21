@@ -228,7 +228,9 @@ class Solver : public ThinComputeInterface
   * kUnbounded and kInfeasible given enough time (although "enough" can be
   * longer than the thermal death of the universe), unless an error occurs,
   * but not all problems are even decidable and therefore allow an exact
-  * Solver. Besides, non-exact Solver also make full sense in many cases. */
+  * Solver. Besides, non-exact Solver also make full sense in many cases. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kStopIter ,  ///< stopped because of iteration limit
                /**< The Solver didn't manage to either obtain any feasible
@@ -245,7 +247,9 @@ class Solver : public ThinComputeInterface
   * process. An *exact* solver will always eventually return kOK / kUnbounded
   * / kInfeasible (although "eventually" may be after the thermal death of the
   * universe) given enough resources, unless an error occurs, but not all
-  * problems are decidable and therefore allow an exact Solver. */
+  * problems are decidable and therefore allow an exact Solver. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kCutOff ,  ///< stopped because a cutoff has been reached
              /**< The Solver has obtained a value beyond one of the cutoffs

@@ -283,6 +283,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Doxygen of `CDASolver::has_dual_solution()`, of `kStopIter` and of
+  `kStopTime` gives the contract of a stop: a CDASolver that has a dual
+  solution after kStopIter or kStopTime gives it at the dual point of its
+  bound (`get_lb()` for a minimization), as after kOK, and says false
+  otherwise, so that the linearization made of the two is valid
+
 - breaking: the weight of the Variable of a `Block` is renamed its
   constraints weight, `set_variable_weight()` and `get_variable_weight()`
   (also with `cblock`) being `set_constraints_weight()` and
