@@ -315,6 +315,7 @@ void MasterProblemBlock::clear()
  DoEasy     = 0;
  IsEasyCmp.clear();
  EasyLocal2Global.clear();
+ HardLocal2Global.clear();
 
  // back to the "default" MP type
  IsPrimal      = false;
@@ -681,7 +682,9 @@ void MasterProblemBlock::configure(
                           const std::vector< bool > & is_easy ,
                           int hard_cmp_scaling ,
                           const std::vector< std::vector< Index > > &
-                                                          easy_local2global )
+                                                          easy_local2global ,
+                          const std::vector< std::vector< Index > > &
+                                                          hard_local2global )
 {
  // - - - sanity checks - - - - - - - - - - - - - - - - - - - - - - - - - -
  if( max_cuts_per_cmp < 0 || num_vars < 0 || num_hard_cmps < 0 )
@@ -711,6 +714,32 @@ void MasterProblemBlock::configure(
   IsEasyCmp = is_easy;
   EasyLocal2Global = easy_local2global;
  }
+
+ // the supports of the hard components, without the Inf< Index >() that
+ // may end them; all full ones are the same as none
+ if( ! hard_local2global.empty() ) {
+  if( int( hard_local2global.size() ) != num_hard_cmps )
+   throw( std::invalid_argument( "MasterProblemBlock::configure: "
+                                 "hard_local2global has not one entry per "
+                                 "hard component" ) );
+  HardLocal2Global = hard_local2global;
+  bool all_full = true;
+  for( auto & map : HardLocal2Global ) {
+   if( ( ! map.empty() ) && ( map.back() == Inf< Index >() ) )
+    map.pop_back();
+   for( std::size_t i = 0 ; i < map.size() ; ++i )
+    if( ( map[ i ] >= Index( num_vars ) ) ||
+        ( ( i > 0 ) && ( map[ i ] <= map[ i - 1 ] ) ) )
+     throw( std::invalid_argument( "MasterProblemBlock::configure: a "
+                                   "support in hard_local2global is not "
+                                   "strictly increasing in [ 0 , "
+                                   "num_vars )" ) );
+   if( int( map.size() ) != num_vars )
+    all_full = false;
+   }
+  if( all_full )
+   HardLocal2Global.clear();
+  }
 
  IsPrimal = primal;
  IsConvex = convex;
@@ -1127,9 +1156,9 @@ void MasterProblemBlock::generate_primal_abstract_variables( void )
   // wire the "x" variables of f_polyf to the master-side Var_d, so every
   // cut v_k >= a . d + b pushed via add_row lands on the right columns
   PolyhedralFunction::VarVector vv;
-  vv.reserve( NumVars );
-  for( auto & di : Var_d )
-   vv.push_back( & di );
+  vv.reserve( hard_size( k ) );
+  for( Index i = 0 ; i < hard_size( k ) ; ++i )
+   vv.push_back( Var_d_idx[ hard_glob( k , i ) ] );
   pfb->get_PolyhedralFunction().set_variables( std::move( vv ) );
 
   // abstract variables have already been generated in the CreatePrimal method
@@ -1608,9 +1637,9 @@ void MasterProblemBlock::generate_dual_abstract_variables( void )
   // wire the "x" variables of f_polyf to the master-side Var_d, so every
   // cut v_k >= a . d + b pushed via add_row lands on the right columns
   PolyhedralFunction::VarVector vv;
-  vv.reserve( NumVars );
-  for( auto & zj : Var_z )
-   vv.push_back( & zj );
+  vv.reserve( hard_size( k ) );
+  for( Index i = 0 ; i < hard_size( k ) ; ++i )
+   vv.push_back( Var_z_idx[ hard_glob( k , i ) ] );
   pfb->get_PolyhedralFunction().set_variables( std::move( vv ) );
 
   // abstract variables have already been generated in the CreatePrimal method
@@ -1740,8 +1769,12 @@ void MasterProblemBlock::generate_dual_abstract_constraints( void )
   // inject the lambda multiplier into the normalization constraint
   pfb->set_lambda( & Var_lambda );
 
-  // add the PFB coupling terms to the MPB coupling rows
-  pfb->set_conjugate_constraint( CouplingCns );
+  // add the PFB coupling terms to the MPB coupling rows, only to those of
+  // the support of the component if it is not full
+  if( HardLocal2Global.empty() )
+   pfb->set_conjugate_constraint( CouplingCns );
+  else
+   pfb->set_conjugate_constraint( CouplingCns , HardLocal2Global[ k ] );
  }
 
  }
@@ -2636,6 +2669,9 @@ int MasterProblemBlock::add_cut( int k , int slot ,
        "PolyhedralFunctionBlock" ) );
 
  const double incoming_b = get_stored_constant( k , g , alpha , is_vert );
+
+ gather_cut( k , g , "add_cut" );
+
  if( ! IsPrimal )
   for( auto & gj : g )
    gj = - gj;
@@ -2886,6 +2922,7 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
  const bool is_vert = poly.is_row_vertical( PolyhedralFunction::Index( loc ) );
 
  const double b_store = get_stored_constant( k , g , alpha , is_vert );
+ gather_cut( k , g , "modify_cut" );
  if( ! IsPrimal )
   for( auto & gj : g )
    gj = - gj;
@@ -2960,9 +2997,12 @@ void MasterProblemBlock::shift_cuts( int k , const std::vector< int > & slots ,
    * cancels out. */
   const double b_old_g = get_stored_constant( k , g , 0.0 , false );
 
-  const std::size_t n = std::min( g.size() , delta.size() );
-  for( std::size_t j = 0 ; j < n ; ++j )
-   g[ j ] += delta[ j ];
+  // g is local to the support of k, delta is in the master space
+  for( Index i = 0 ; i < g.size() ; ++i ) {
+   const auto j = hard_glob( k , i );
+   if( j < delta.size() )
+    g[ i ] += delta[ j ];
+   }
 
   const double b_new_g = get_stored_constant( k , g , 0.0 , false );
   const double b_store = poly.get_b()[ loc ] + ( b_new_g - b_old_g );
@@ -3144,11 +3184,30 @@ double MasterProblemBlock::get_alpha( int k , int slot ) const
 /*--------------------------------------------------------------------------*/
 
 int MasterProblemBlock::find_identical_cut(
-                         int k , const std::vector< double > & g ,
+                         int k , const std::vector< double > & gin ,
                          bool is_vert ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )
   return( -1 );
+
+ // the rows are local to the support of k: a dense g is compared on it, and
+ // it is a copy of none of them if it is not 0 out of it
+ std::vector< double > gl;
+ const bool dense = ( ! HardLocal2Global.empty() ) &&
+                    ( gin.size() == std::size_t( NumVars ) ) &&
+                    ( gin.size() != HardLocal2Global[ k ].size() );
+ if( dense ) {
+  const auto & map = HardLocal2Global[ k ];
+  gl.resize( map.size() );
+  std::size_t i = 0;
+  for( std::size_t j = 0 ; j < gin.size() ; ++j )
+   if( ( i < map.size() ) && ( map[ i ] == j ) )
+    gl[ i++ ] = gin[ j ];
+   else
+    if( gin[ j ] != 0 )
+     return( -1 );
+  }
+ const auto & g = dense ? gl : gin;
 
  const auto pfb =
   memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
@@ -3252,6 +3311,56 @@ void MasterProblemBlock::cut_index_add( int k , int slot ,
 
 /*--------------------------------------------------------------------------*/
 
+void MasterProblemBlock::gather_cut( int k , std::vector< double > & g ,
+                                     const char * who ) const
+{
+ // a dense g is gathered on the support of k, out of which it must be 0
+ if( ( ! HardLocal2Global.empty() ) && ( g.size() == std::size_t( NumVars ) )
+     && ( g.size() != HardLocal2Global[ k ].size() ) ) {
+  const auto & map = HardLocal2Global[ k ];
+  std::vector< double > gl( map.size() );
+  std::size_t i = 0;
+  for( std::size_t j = 0 ; j < g.size() ; ++j )
+   if( ( i < map.size() ) && ( map[ i ] == j ) )
+    gl[ i++ ] = g[ j ];
+   else
+    if( g[ j ] != 0 )
+     throw( std::invalid_argument( std::string( "MasterProblemBlock::" ) +
+                                   who + ": the cut has a nonzero "
+                                   "coefficient out of the support of its "
+                                   "component" ) );
+  g = std::move( gl );
+  }
+ if( g.size() != hard_size( k ) )
+  throw( std::invalid_argument( std::string( "MasterProblemBlock::" ) + who +
+                                ": the cut has neither NumVars entries nor "
+                                "those of the support of its component" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MasterProblemBlock::hard_dot( int k , const std::vector< double > & g ,
+                                    const std::vector< double > & x ) const
+{
+ double dot = 0.0;
+ if( ( ! HardLocal2Global.empty() ) && ( k >= 0 ) &&
+     ( k < int( HardLocal2Global.size() ) ) &&
+     ( g.size() == HardLocal2Global[ k ].size() ) ) {
+  const auto & map = HardLocal2Global[ k ];
+  for( std::size_t i = 0 ; i < g.size() ; ++i )
+   if( map[ i ] < x.size() )
+    dot += g[ i ] * x[ map[ i ] ];
+  return( dot );
+  }
+
+ const std::size_t n = std::min( g.size() , x.size() );
+ for( std::size_t j = 0 ; j < n ; ++j )
+  dot += g[ j ] * x[ j ];
+ return( dot );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 double MasterProblemBlock::get_stored_constant(
                          int k , const std::vector< double > & g ,
                          double alpha , bool is_vert ) const
@@ -3263,12 +3372,8 @@ double MasterProblemBlock::get_stored_constant(
   //     alpha + g . x_ref .
   // Unlike a diagonal cut, it carries no F_k( x_bar ) term. Iterate form uses
   // the absolute x and therefore keeps the raw alpha unchanged.
-  if( ! f_v2_form ) {
-   const auto & xref = IsPrimal ? f_x_bar : cut_ref();
-   const std::size_t n = std::min( g.size() , xref.size() );
-   for( std::size_t j = 0 ; j < n ; ++j )
-    stored += g[ j ] * xref[ j ];
-   }
+  if( ! f_v2_form )
+   stored += hard_dot( k , g , IsPrimal ? f_x_bar : cut_ref() );
   /* Unlike a diagonal row, a vertical one keeps its constant as it is: the
    * dual storage negates the g of every row [see add_cut()], and negating
    * the constant along with it would turn A x + b <= 0 into A x + b >= 0,
@@ -3290,12 +3395,7 @@ double MasterProblemBlock::get_stored_constant(
   if( f_v2_form || k < 0 || k >= int( f_F_at_x_bar.size() ) )
    return( stored );
 
-  const auto & xbar = f_x_bar;
-  const std::size_t n = std::min( g.size() , xbar.size() );
-  double dot = 0.0;
-  for( std::size_t j = 0 ; j < n ; ++j )
-   dot += g[ j ] * xbar[ j ];
-  return( stored + dot - f_F_at_x_bar[ k ] );
+  return( stored + hard_dot( k , g , f_x_bar ) - f_F_at_x_bar[ k ] );
   }
 
  if( k < 0 || k >= int( f_F_at_x_bar.size() ) )
@@ -3304,12 +3404,7 @@ double MasterProblemBlock::get_stored_constant(
  if( f_v2_form )   // iterate form: g . x_bar lives in the linear z term
   stored = - alpha + f_F_at_x_bar[ k ];
  else {
-  const auto & xref = cut_ref();
-  const std::size_t n = std::min( g.size() , xref.size() );
-  double dot = 0.0;
-  for( std::size_t j = 0 ; j < n ; ++j )
-   dot += g[ j ] * xref[ j ];
-  stored = f_F_at_x_bar[ k ] - alpha - dot;
+  stored = f_F_at_x_bar[ k ] - alpha - hard_dot( k , g , cut_ref() );
   }
 
  if( ! IsConvex )
@@ -4005,11 +4100,13 @@ MasterProblemBlock::get_aggregated_subgradient( int k ) const
   if( theta == 0.0 )
    continue;
 
+  // the row is local to the support of k
   const auto & gi = A[ i ];
-  const std::size_t n = std::min( gi.size() , out.size() );
-
-  for( std::size_t j = 0 ; j < n ; ++j )
-   out[ j ] += row_sign * theta * gi[ j ];
+  for( std::size_t li = 0 ; li < gi.size() ; ++li ) {
+   const auto j = hard_glob( k , Index( li ) );
+   if( j < out.size() )
+    out[ j ] += row_sign * theta * gi[ li ];
+   }
   }
 
  return( out );
@@ -4207,10 +4304,9 @@ double MasterProblemBlock::get_Gid( int k , int slot ) const
  if( g.empty() )
   return( 0.0 );
  const auto d = get_d_vector();
- if( d.size() != g.size() )
+ if( ( d.size() != std::size_t( NumVars ) ) || ( g.size() != hard_size( k ) ) )
   return( 0.0 );
- const double stored_dot =
-  std::inner_product( g.begin() , g.end() , d.begin() , 0.0 );
+ const double stored_dot = hard_dot( k , g , d );
  return( IsPrimal ? stored_dot : - stored_dot );
  }
 
@@ -4378,12 +4474,15 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
     continue;
    s += theta * ( IsConvex ? b[ i ] : - b[ i ] );
    if( ( iterate || lazy ) && i < A.size() ) {
+    // the row is local to the support of kk
     const auto & Ai = A[ i ];
-    const std::size_t n = std::min( Ai.size() , f_x_bar.size() );
     double add = 0.0;
-    for( std::size_t j = 0 ; j < n ; ++j )
-     add += Ai[ j ] * ( iterate ? f_x_bar[ j ]
-                                : ( f_x_bar[ j ] - xref[ j ] ) );
+    for( std::size_t li = 0 ; li < Ai.size() ; ++li ) {
+     const auto j = hard_glob( kk , Index( li ) );
+     if( j < f_x_bar.size() )
+      add += Ai[ li ] * ( iterate ? f_x_bar[ j ]
+                                  : ( f_x_bar[ j ] - xref[ j ] ) );
+     }
     s += theta * add;
     }
    }
@@ -4532,23 +4631,15 @@ double MasterProblemBlock::get_raw_aggregated_alpha( int k ) const
     // get_stored_constant()]
     if( poly.is_row_vertical( i ) ) {
      double raw_b = b[ i ];
-     if( ! f_v2_form && i < A.size() ) {
-      const std::size_t n = std::min( A[ i ].size() , f_x_bar.size() );
-      for( std::size_t j = 0 ; j < n ; ++j )
-       raw_b -= A[ i ][ j ] * f_x_bar[ j ];
-      }
+     if( ! f_v2_form && i < A.size() )
+      raw_b -= hard_dot( kk , A[ i ] , f_x_bar );
      alpha += pfb->get_row_multiplier( i ) * raw_b;
      continue;
      }
 
     double raw_b = b[ i ];
-    if( ! f_v2_form && i < A.size() ) {
-     const std::size_t n = std::min( A[ i ].size() , f_x_bar.size() );
-     double gxbar = 0.0;
-     for( std::size_t j = 0 ; j < n ; ++j )
-      gxbar += A[ i ][ j ] * f_x_bar[ j ];
-     raw_b += F_xb - gxbar;
-     }
+    if( ! f_v2_form && i < A.size() )
+     raw_b += F_xb - hard_dot( kk , A[ i ] , f_x_bar );
 
     alpha += pfb->get_row_multiplier( i ) * raw_b;
     }
@@ -4613,14 +4704,7 @@ double MasterProblemBlock::get_raw_aggregated_alpha( int k ) const
     const auto & Ai = A[ i ];
     // reconstruct the raw alpha from b in its OWN stored frame: b baked
     // g . x_ref (= x_bar when not lazy), so the z . x term must use x_ref
-    const auto & xref = cut_ref();
-    const std::size_t n = std::min( Ai.size() , xref.size() );
-
-    double dot = 0.0;
-    for( std::size_t j = 0 ; j < n ; ++j )
-     dot += Ai[ j ] * xref[ j ];
-
-    z_dot += theta * dot;
+    z_dot += theta * hard_dot( kk , Ai , cut_ref() );
     }
    }
 
@@ -5353,9 +5437,18 @@ void MasterProblemBlock::set_reference(
    double dx_dot = 0.0;
    if( ! dxbar.empty() ) {
     const auto & Ai = A[ i ];
-    const std::size_t n = std::min( Ai.size() , dxbar.size() );
-    for( std::size_t j = 0 ; j < n ; ++j )
-     dx_dot += Ai[ j ] * dxbar[ j ];
+    if( HardLocal2Global.empty() ) {
+     const std::size_t n = std::min( Ai.size() , dxbar.size() );
+     for( std::size_t j = 0 ; j < n ; ++j )
+      dx_dot += Ai[ j ] * dxbar[ j ];
+     }
+    else {  // A[ i ] is on the support of k
+     const auto & S = HardLocal2Global[ k ];
+     const std::size_t n = std::min( Ai.size() , S.size() );
+     for( std::size_t li = 0 ; li < n ; ++li )
+      if( S[ li ] < dxbar.size() )
+       dx_dot += Ai[ li ] * dxbar[ S[ li ] ];
+     }
     }
    double delta = dx_dot;
    if( ! is_vert && with_dF )
@@ -6152,7 +6245,9 @@ void MasterProblemBlock::add_vars( int n )
 /*--------------------------------------------------------------------------*/
 
 void MasterProblemBlock::add_vars( int n ,
-                                   AddedCutCoefficients coefficients )
+                                   AddedCutCoefficients coefficients ,
+                                   const std::vector< std::vector< Index > > &
+                                                                  new_support )
 {
  if( n <= 0 )
   return;
@@ -6160,6 +6255,11 @@ void MasterProblemBlock::add_vars( int n ,
  if( coefficients.size() != HardCmps.size() )
   throw( std::invalid_argument(
        "MasterProblemBlock::add_vars: wrong number of hard components" ) );
+ if( ( ! HardLocal2Global.empty() ) && ( ! new_support.empty() ) &&
+     ( new_support.size() != HardCmps.size() ) )
+  throw( std::invalid_argument(
+       "MasterProblemBlock::add_vars: new_support has not one entry per "
+       "hard component" ) );
 
  const int first = NumVars;
  const bool vars_built = f_abs_rep & k_mpb_built_var;
@@ -6176,7 +6276,7 @@ void MasterProblemBlock::add_vars( int n ,
    throw( std::logic_error(
         "MasterProblemBlock::add_vars: cuts exist before the master "
         "variables have been generated" ) );
-  if( vars_built && int( pf.get_num_active_var() ) != first )
+  if( vars_built && ( pf.get_num_active_var() != hard_size( k ) ) )
    throw( std::logic_error(
         "MasterProblemBlock::add_vars: inconsistent PFB dimension" ) );
 
@@ -6218,17 +6318,58 @@ void MasterProblemBlock::add_vars( int n ,
   append_coupling_rows( first , n , cpar );
   append_primal_level_coordinates( first , n , cpar );
 
+  // without the abstract representation only the supports grow
+  if( ( ! vars_built ) && ( ! HardLocal2Global.empty() ) )
+   for( int k = 0 ; k < int( HardCmps.size() ) ; ++k )
+    if( new_support.empty() )
+     for( int j = first ; j < first + n ; ++j )
+      HardLocal2Global[ k ].push_back( Index( j ) );
+    else
+     for( auto j : new_support[ k ] )
+      HardLocal2Global[ k ].push_back( j );
+
   if( vars_built )
    for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
     auto * pfb = pfb_at( HardCmps , k , "MasterProblemBlock::add_vars" );
     auto & pf = pfb->get_PolyhedralFunction();
+    // the new coordinates entering the support of k, as offsets from first
+    std::vector< Index > in;
+    if( HardLocal2Global.empty() || new_support.empty() ) {
+     in.resize( n );
+     std::iota( in.begin() , in.end() , 0 );
+     }
+    else
+     for( auto j : new_support[ k ] ) {
+      if( ( j < Index( first ) ) || ( j >= Index( first + n ) ) ||
+          ( ( ! in.empty() ) && ( j - first <= in.back() ) ) )
+       throw( std::invalid_argument( "MasterProblemBlock::add_vars: "
+                                     "new_support is not increasing in "
+                                     "[ NumVars , NumVars + n )" ) );
+      in.push_back( j - first );
+      }
+
     PolyhedralFunction::MultiVector added(
-     pf.get_nrows() , PolyhedralFunction::RealVector( n , 0.0 ) );
+     pf.get_nrows() , PolyhedralFunction::RealVector( in.size() , 0.0 ) );
 
     for( int slot = 0 ; slot < int( slot_owner.size() ) ; ++slot ) {
      const int loc = local_of( k , slot );
-     if( loc >= 0 )
-      added[ loc ] = std::move( coefficients[ k ][ slot ] );
+     if( loc < 0 )
+      continue;
+     auto & c = coefficients[ k ][ slot ];
+     if( in.size() == std::size_t( n ) )
+      added[ loc ] = std::move( c );
+     else {
+      std::size_t h = 0;
+      for( Index o = 0 ; o < Index( n ) ; ++o )
+       if( ( h < in.size() ) && ( in[ h ] == o ) )
+        added[ loc ][ h++ ] = c[ o ];
+       else
+        if( c[ o ] != 0 )
+         throw( std::invalid_argument( "MasterProblemBlock::add_vars: a "
+                                       "cut has a nonzero coefficient on a "
+                                       "new coordinate out of the support "
+                                       "of its component" ) );
+      }
      }
 
     if( ! IsPrimal )
@@ -6236,10 +6377,21 @@ void MasterProblemBlock::add_vars( int n ,
       for( auto & value : row )
        value = - value;
 
+    // the support grows before the variables are given to PF(), so that in
+    // the dual the coupling rows of the new ones are known [see
+    // PolyhedralFunctionBlock::set_coupling_rows()]
+    if( ! HardLocal2Global.empty() ) {
+     for( auto o : in )
+      HardLocal2Global[ k ].push_back( Index( first ) + o );
+     if( ! IsPrimal )
+      pfb->set_coupling_rows( HardLocal2Global[ k ] );
+     }
+
     PolyhedralFunction::VarVector variables;
-    variables.reserve( n );
-    for( int j = first ; j < first + n ; ++j )
-     variables.push_back( IsPrimal ? Var_d_idx[ j ] : Var_z_idx[ j ] );
+    variables.reserve( in.size() );
+    for( auto o : in )
+     variables.push_back( IsPrimal ? Var_d_idx[ first + o ]
+                                   : Var_z_idx[ first + o ] );
     pf.add_variables( std::move( variables ) , std::move( added ) , cpar );
     }
 
@@ -6380,7 +6532,7 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
   const auto & pf = pfb_at( HardCmps , k ,
                            "MasterProblemBlock::remove_vars" )
                     ->get_PolyhedralFunction();
-  if( int( pf.get_num_active_var() ) != NumVars )
+  if( pf.get_num_active_var() != hard_size( k ) )
    throw( std::logic_error(
         "MasterProblemBlock::remove_vars: inconsistent hard-component "
         "coordinate count" ) );
@@ -6390,7 +6542,7 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
         "MasterProblemBlock::remove_vars: inconsistent hard-component "
         "cuts" ) );
   for( const auto & row : A )
-   if( int( row.size() ) != NumVars )
+   if( row.size() != hard_size( k ) )
     throw( std::logic_error(
          "MasterProblemBlock::remove_vars: inconsistent cut dimension" ) );
   }
@@ -6477,6 +6629,30 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
     throw( std::logic_error(
          "MasterProblemBlock::remove_vars: incorrect easy objective map" ) );
 
+ // for each hard component, the local positions of the removed coordinates
+ // in its support and the support that is left, renumbered; without
+ // supports these are the removed coordinates themselves
+ std::vector< Subset > rem_loc( HardCmps.size() );
+ std::vector< std::vector< Index > > new_map;
+ if( ! HardLocal2Global.empty() )
+  new_map.resize( HardCmps.size() );
+ for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
+  if( HardLocal2Global.empty() ) {
+   rem_loc[ k ].assign( removed.begin() , removed.end() );
+   continue;
+   }
+  const auto & map = HardLocal2Global[ k ];
+  std::size_t r = 0;
+  for( Index i = 0 ; i < map.size() ; ++i ) {
+   while( ( r < removed.size() ) && ( Index( removed[ r ] ) < map[ i ] ) )
+    ++r;
+   if( ( r < removed.size() ) && ( Index( removed[ r ] ) == map[ i ] ) )
+    rem_loc[ k ].push_back( i );
+   else
+    new_map[ k ].push_back( map[ i ] - Index( r ) );
+   }
+  }
+
  const auto chnl = open_channel();
  const auto cpar = make_par( eModBlck , chnl );
  try {
@@ -6493,8 +6669,8 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
     const auto & A = pf.get_A();
     for( PolyhedralFunction::Index i = 0 ; i < A.size() ; ++i ) {
      double delta = 0.0;
-     for( auto j : removed )
-      delta += A[ i ][ j ] * ref[ j ];
+     for( auto li : rem_loc[ k ] )
+      delta += A[ i ][ li ] * ref[ hard_glob( k , li ) ];
      if( delta != 0.0 )
       pf.modify_constant( i , pf.get_b()[ i ] - sign * delta , cpar );
      }
@@ -6508,15 +6684,24 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
 
   if( vars_built )
    for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-    auto & pf = pfb_at( HardCmps , k ,
-                       "MasterProblemBlock::remove_vars" )
-                ->get_PolyhedralFunction();
-    if( new_n == 0 )
-     pf.remove_variables( Range( 0 , PolyhedralFunction::Index( old_n ) ) ,
-                          cpar );
+    auto * pfb = pfb_at( HardCmps , k , "MasterProblemBlock::remove_vars" );
+    auto & pf = pfb->get_PolyhedralFunction();
+    const auto nloc = pf.get_num_active_var();
+    // in the dual the coupling rows of what is left are told to the
+    // PolyhedralFunctionBlock before its Variable go [see
+    // PolyhedralFunctionBlock::set_coupling_rows()]
+    if( ( ! HardLocal2Global.empty() ) && ( ! IsPrimal ) && cnst_built )
+     pfb->set_coupling_rows( new_map[ k ] );
+    if( rem_loc[ k ].empty() )
+     continue;
+    if( rem_loc[ k ].size() == nloc )
+     pf.remove_variables( Range( 0 , nloc ) , cpar );
     else
-     pf.remove_variables( names() , true , cpar );
+     pf.remove_variables( Subset( rem_loc[ k ] ) , true , cpar );
     }
+
+  if( ! HardLocal2Global.empty() )
+   HardLocal2Global = std::move( new_map );
 
   // the local branching constraints speak of the coordinates being removed:
   // all of them go, and the one around the centre is written again below
