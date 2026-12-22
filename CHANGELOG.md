@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SMSpp_load_library()` and `SMSpp_library_symbol()` of `SMSFactory.h`,
+  by which a class that wraps an external library opens it when it is
+  used instead of linking it, so that the class is built and runs where
+  the library is not there: the names of the library are tried in the
+  directories given and then where the system looks for libraries, with
+  the decorations of the system, and the library stays loaded until the
+  end
+
+- `SMSpp_set_usable()` and `SMSpp_is_usable()` of `SMSFactory.h`, by which
+  a class that opens an external library when it is used tells the
+  factories how to know whether the library is there, and
+  `Solver::has_Solver()` answers false for a `:Solver` whose library is
+  not there, so that who picks the first `:Solver` of a configuration that
+  can be used (e.g., `MMCFMaxMinSolver`, and the tests) passes over it
+
 - `Misc_unit_test` checks that each class of the core that redefines some
   `set_par()` or `get_*_par()` has all of them, by index and by name, and
   that a double reaches the version of the double
