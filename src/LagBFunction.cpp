@@ -69,6 +69,8 @@
 
 #include "RBlockConfig.h"
 
+#include "RowConstraintSolution.h"
+
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -81,6 +83,26 @@ using namespace SMSpp_di_unipi_it;
 
 namespace {
 
+/// runs a cleanup when it goes out of scope, also when an exception crosses it
+/** Used to give back the locks that LagBFunction takes on the inner Block
+ * and to stop ignoring Modification [see f_play_dumb], so that an exception
+ * (say, a std::bad_alloc while a Modification is built) does not leave the
+ * inner Block locked by f_id; dismiss() cancels the cleanup when the caller
+ * takes it over. */
+
+template< class F > class OnExit {
+ public:
+  explicit OnExit( F f ) : f_f( std::move( f ) ) {}
+  ~OnExit() { if( f_on ) f_f(); }
+  void dismiss( void ) { f_on = false; }
+  OnExit( const OnExit & ) = delete;
+  OnExit & operator=( const OnExit & ) = delete;
+ private:
+  F f_f;
+  bool f_on = true;
+ };
+
+/*--------------------------------------------------------------------------*/
 /// tells which dynamic Variable a Modification says have been removed
 /** Writes in cell the address of the cell of the group of dynamic Variable
  * they were removed from and in positions the positions they had in it, with
@@ -278,7 +300,7 @@ LagBFunction::LagBFunction( Block * innerblock , Observer * observer )
    f_max_glob( 0 ) ,
    LastSolution( 0 ) , VarSol( true ) , f_yb( -INF ) ,
    f_play_dumb( false ) , f_dirty_Lc( false ) , f_c_changed( false ) ,
-   f_Lc( -1 ) , LPMaxSz( 0 ) , f_BSC( nullptr ) , f_lBSC( nullptr ) ,
+   f_Lc( -1 ) , LPMaxSz( 1 ) , f_BSC( nullptr ) , f_lBSC( nullptr ) ,
    f_lBSC_on( false ) , f_CC( nullptr ) ,
    f_CC_changed( false ) , f_BS( nullptr ) , f_id( this )
 {
@@ -1602,6 +1624,13 @@ void LagBFunction::serialize( netCDF::NcGroup & group ) const
   throw( std::logic_error( "LagBFunction::serialize: cannot lock the inner "
 			   "Block" ) );
 
+ // give the lock back and stop ignoring Modification however this ends
+ OnExit restore( [ & ]() {
+  const_cast< LagBFunction * >( this )->f_play_dumb = false;
+  if( ! owned )
+   v_Block.front()->unlock( f_id );
+  } );
+
  // The costs saved in (obj_B) are the Lagrangian ones. Hence, we need
  // to restore the original ones before serializing (B).
  // ignore any ensuing Modification: note the horribly dirty trick of
@@ -1662,11 +1691,8 @@ void LagBFunction::serialize( netCDF::NcGroup & group ) const
     qf->modify_linear_coefficients( std::move( LagCoef[ h ] ) );
   }
 
- // back to normal operations
- const_cast< LagBFunction * >( this )->f_play_dumb = false;
-
- if( ! owned )
-  v_Block.front()->unlock( f_id );  // unlock it
+ // back to normal operations, and unlock the inner Block if it was locked
+ // here [see restore]
 
  }  // end( LagBFunction::serialize )
 
@@ -2487,6 +2513,13 @@ int LagBFunction::compute( bool changedvars )
  if( had_pending )
   tounlock = flush_v_tmpCP();
 
+ // if the inner Block was locked for this, it is unlocked below, or here if
+ // an exception comes first
+ OnExit unlock_inner( [ & ]() {
+  if( tounlock )
+   v_Block.front()->unlock( f_id );
+  } );
+
  // flushing new variables into the objective changes costs, so mark dirty
  if( had_pending )
   f_dirty_Lc = true;
@@ -2547,6 +2580,11 @@ int LagBFunction::compute( bool changedvars )
     el.conv_active.clear();
    }
 
+  // the costs are no longer the original ones as soon as the first is
+  // written, so that cleanup_inner_objective() puts them back also if an
+  // exception stops the loop half-way
+  f_c_changed = true;
+
   // loop over all Blocks in BFS order
   for( Index h = 0 ; h < CostMatrix.size() ; ++h ) {
    const auto & cm = CostMatrix[ h ];
@@ -2578,6 +2616,12 @@ int LagBFunction::compute( bool changedvars )
     block_locked = true;       // it'll have to be unlocked
     }
 
+   // ... at the end of this iteration, also if an exception crosses it
+   OnExit unlock_blk( [ & ]() {
+    if( block_locked )
+     blk->unlock( f_id );
+    } );
+
    // collect the coords whose c^y actually changes (reading the current
    // loaded coefficient under the lock)
    Subset chgidx;
@@ -2603,6 +2647,7 @@ int LagBFunction::compute( bool changedvars )
 
    if( ! chgidx.empty() ) {
     f_play_dumb = true;         // ignore any ensuing Modification
+    OnExit not_dumb( [ this ]() { f_play_dumb = false; } );
 
     // The Modification is issued on the standard channel, and therefore with
     // concerns_Block() == true: the inner Block must see it as any other
@@ -2644,21 +2689,20 @@ int LagBFunction::compute( bool changedvars )
 				      std::move( chgidx ) );
      }
 
-    f_play_dumb = false;        // back to normal operations
-    }
+    }  // back to normal operations [see not_dumb]
 
-   // if the Block had to be locked, for whatever reason
-   if( block_locked )
-    blk->unlock( f_id );      // unlock it
+   // if the Block had to be locked, for whatever reason, it is unlocked
+   // here [see unlock_blk]
    }
 
   f_dirty_Lc = false;           // Lagrangian costs are current
-  f_c_changed = true;           // ... and hence no longer original
   }
 
  // if the inner Block had to be locked, for whatever reason
- if( tounlock )
+ if( tounlock ) {
   v_Block.front()->unlock( f_id );  // unlock it
+  tounlock = false;                 // [see unlock_inner]
+  }
 
  // if necessary, recompute the linear term- - - - - - - - - - - - - - - - - -
  if( std::isnan( f_yb ) ) {
@@ -2714,6 +2758,12 @@ int LagBFunction::compute( bool changedvars )
  // that in fact the Solver may not have to do anything because the inner
  // Block may not have changed (say, only b has), but this is left to the
  // Solver to properly check to avoid doing useless work
+
+ // recall the point where the inner Block is solved
+ v_y_computed.resize( LagPairs.size() );
+ for( Index i = 0 ; i < LagPairs.size() ; ++i )
+  v_y_computed[ i ] = { LagPairs[ i ].first ,
+                        LagPairs[ i ].first->get_value() };
 
  // return the status of the Solver as the status of the LagBFunction
  return( is->compute( false ) );
@@ -3458,6 +3508,14 @@ bool LagBFunction::flush_v_tmpCP( void )
 
  f_play_dumb = true;                // ignore any ensuing Modification
 
+ // if an exception comes before the end, go back to normal operations and
+ // give the lock back here, since the caller never learns it was taken
+ OnExit on_throw( [ & ]() {
+  f_play_dumb = false;
+  if( tounlock )
+   v_Block.front()->unlock( f_id );
+  } );
+
  // work on each Objective (inner block) — linear or quadratic
  bool all_flushed = true;
  for( Index h = 0 ; h < v_Obj.size() ; ++h ) {
@@ -3573,6 +3631,7 @@ bool LagBFunction::flush_v_tmpCP( void )
   for( auto & bucket : v_tmpCP )
    bucket.clear();
 
+ on_throw.dismiss();                // the caller unlocks [see return]
  f_play_dumb = false;               // back to normal operations
 
  return( tounlock );
@@ -3853,9 +3912,9 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   * again with them [see f_dirty_Lc], and the constants of the
   * linearizations are computed again, the value of a point changing while
   * its gradient, the Lagrangian term that enters with no weight, does not.
-  * The weight of the Variable changes the coefficients of the Constraint of
-  * the inner Block, which is what the Modification says of itself, as any
-  * other one below. */
+  * The constraints weight changes the coefficients of the Constraint of the
+  * inner Block, which is what the Modification says of itself, as any other
+  * one below. */
 
  if( const auto wmod = memo_cast< const BlockWeightMod * >( mod ) ) {
   if( wmod->which() & BlockWeightMod::eObjective ) {
@@ -3874,7 +3933,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 				  chnl );
    }
 
-  if( ! ( wmod->which() & BlockWeightMod::eVariable ) )
+  if( ! ( wmod->which() & BlockWeightMod::eConstraints ) )
    return( 0 );
   }
 
@@ -5185,6 +5244,43 @@ void LagBFunction::eager_pool_shift( double s )
    g_pool[ k ].value += s;
 
  }  // end( LagBFunction::eager_pool_shift )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::global_pool_to_block( Index i )
+{
+ if( NoSol )
+  throw( std::invalid_argument( "LagBFunction: Solution not stored" ) );
+ if( ( i >= f_max_glob ) || ( !  g_pool[ i ].sol ) )
+  throw( std::invalid_argument( "global_pool_to_block: invalid index" ) );
+
+ // the entry is written even if LastSolution says it is the one the Block
+ // holds: what LastSolution records is the last entry this LagBFunction has
+ // written there, and the Variable of the inner Block can have been written
+ // by anyone else in the meantime (another Solver attached to an ancestor,
+ // a heuristic, whoever reads a solution), none of which the LagBFunction
+ // is told about; skipping the write on that ground leaves in the Block a
+ // point that is not the one asked for, and a caller reconstructing a
+ // solution out of the components gets a mixture of two
+
+ // the dual values the Block holds are kept [see the comments in the .h]
+ auto blck = v_Block.front();
+ RowConstraintSolution duals;
+ bool keep = true;
+ try {
+  duals.read( blck );
+  }
+ catch( const std::logic_error & ) {
+  keep = false;  // a Constraint that RowConstraintSolution cannot read
+  }
+
+ g_pool[ i ].sol->write( blck );
+ LastSolution = i;  // and recall what's there
+
+ if( keep )
+  duals.write( blck );
+
+ }  // end( LagBFunction::global_pool_to_block )
 
 /*--------------------------------------------------------------------------*/
 

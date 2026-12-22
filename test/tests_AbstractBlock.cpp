@@ -1207,7 +1207,7 @@ class WeightListener : public FakeSolver {
   return( true );
   }
 
- [[nodiscard]] bool handles_variable_weight( void ) const override {
+ [[nodiscard]] bool handles_constraints_weight( void ) const override {
   return( true );
   }
 
@@ -1224,7 +1224,7 @@ class WeightListener : public FakeSolver {
   }
  };
 
-/* The weight of the Variable [see Block::set_variable_weight()]: 1 when it
+/* The constraints weight [see Block::set_constraints_weight()]: 1 when it
  * is not set; the factor of a Variable of a Block in a Constraint of another
  * Block is the product from the Block up to the closest one containing
  * both, the latter excluded: for the Block itself and a descendant of it
@@ -1235,7 +1235,7 @@ class WeightListener : public FakeSolver {
  * received by a Solver of an ancestor that handles it, and refused, leaving
  * the weights as they are, if a Solver of an ancestor does not. */
 
-static void test_variable_weight( void )
+static void test_constraints_weight( void )
 {
  auto root = new AbstractBlock;
  auto mid = new AbstractBlock( root );
@@ -1246,52 +1246,52 @@ static void test_variable_weight( void )
  mid->add_nested_Block( leaf );
  AbstractBlock alone;
 
- assert( leaf->get_variable_weight() == 1 );
- assert( leaf->get_variable_weight( nullptr ) == 1 );
+ assert( leaf->get_constraints_weight() == 1 );
+ assert( leaf->get_constraints_weight( nullptr ) == 1 );
 
- root->set_variable_weight( 5 );
- mid->set_variable_weight( 2 );
- leaf->set_variable_weight( 3 );
- other->set_variable_weight( 7 );
- assert( leaf->get_variable_weight() == 3 );
- assert( leaf->get_variable_weight( leaf ) == 1 );
- assert( mid->get_variable_weight( leaf ) == 1 );
- assert( leaf->get_variable_weight( mid ) == 3 );
- assert( leaf->get_variable_weight( root ) == 6 );
- assert( leaf->get_variable_weight( other ) == 6 );
- assert( other->get_variable_weight( leaf ) == 7 );
- assert( leaf->get_variable_weight( nullptr ) == 30 );
+ root->set_constraints_weight( 5 );
+ mid->set_constraints_weight( 2 );
+ leaf->set_constraints_weight( 3 );
+ other->set_constraints_weight( 7 );
+ assert( leaf->get_constraints_weight() == 3 );
+ assert( leaf->get_constraints_weight( leaf ) == 1 );
+ assert( mid->get_constraints_weight( leaf ) == 1 );
+ assert( leaf->get_constraints_weight( mid ) == 3 );
+ assert( leaf->get_constraints_weight( root ) == 6 );
+ assert( leaf->get_constraints_weight( other ) == 6 );
+ assert( other->get_constraints_weight( leaf ) == 7 );
+ assert( leaf->get_constraints_weight( nullptr ) == 30 );
  assert( leaf->get_objective_weight() == 1 );
 
  bool refused = false;
- try { leaf->get_variable_weight( & alone ); }
+ try { leaf->get_constraints_weight( & alone ); }
  catch( const std::invalid_argument & ) { refused = true; }
  assert( refused );
 
  for( double s : { -1.0 , Inf< double >() , std::nan( "" ) } ) {
   refused = false;
-  try { leaf->set_variable_weight( s ); }
+  try { leaf->set_constraints_weight( s ); }
   catch( const std::invalid_argument & ) { refused = true; }
   assert( refused );
-  assert( leaf->get_variable_weight() == 3 );
+  assert( leaf->get_constraints_weight() == 3 );
   }
 
  // a weight of 0, a unit of which there is no copy, is one
- leaf->set_variable_weight( 0 );
- assert( leaf->get_variable_weight( nullptr ) == 0 );
- leaf->set_variable_weight( 3 );
+ leaf->set_constraints_weight( 0 );
+ assert( leaf->get_constraints_weight( nullptr ) == 0 );
+ leaf->set_constraints_weight( 3 );
 
  auto listener = new WeightListener();
  root->register_Solver( listener );
- leaf->set_variable_weight( 4 );
+ leaf->set_constraints_weight( 4 );
  leaf->set_objective_weight( 2 );
  leaf->set_weight( 9 );
  leaf->set_weight( 9 );
  mid->set_weight( 2 );
  assert( leaf->get_objective_weight() == 9 );
- assert( leaf->get_variable_weight() == 9 );
+ assert( leaf->get_constraints_weight() == 9 );
  assert( mid->get_objective_weight() == 2 );
- const std::vector< int > expected = { BlockWeightMod::eVariable ,
+ const std::vector< int > expected = { BlockWeightMod::eConstraints ,
                                        BlockWeightMod::eObjective ,
                                        BlockWeightMod::eBoth ,
                                        BlockWeightMod::eObjective };
@@ -1303,20 +1303,21 @@ static void test_variable_weight( void )
  catch( const std::logic_error & ) { refused = true; }
  assert( refused );
  assert( leaf->get_objective_weight() == 9 );
- assert( leaf->get_variable_weight() == 9 );
+ assert( leaf->get_constraints_weight() == 9 );
  assert( listener->received().empty() );
  mid->unregister_Solvers( true );
  root->unregister_Solvers( true );
 
  delete root;
- std::cout << "weight of the Variable: OK" << std::endl;
+ std::cout << "constraints weight: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
 
-/* The weights of the Objective and of the Variable through a netCDF file:
- * what is not 1 comes back at every level of the tree, 1 is not written
- * ("ObjectiveWeight" and "VariableWeight" are not there), and a file whose
+/* The weight of the Objective and the constraints weight through a netCDF
+ * file: what is not 1 comes back at every level of the tree, 1 is not
+ * written ("ObjectiveWeight" and "ConstraintsWeight" are not there), and a
+ * file whose
  * "ObjectiveWeight" is negative or not finite is refused:
  * Block::deserialize() throws, which new_Block() turns into a nullptr. */
 
@@ -1329,7 +1330,7 @@ static void test_serialize_objective_weight( void )
  mid->add_nested_Block( leaf );
  mid->set_objective_weight( 0.25 );
  leaf->set_objective_weight( 4 );
- leaf->set_variable_weight( 0.5 );
+ leaf->set_constraints_weight( 0.5 );
 
  auto read = through_a_file( *root );
  assert( read );
@@ -1339,8 +1340,8 @@ static void test_serialize_objective_weight( void )
  assert( rmid->get_objective_weight() == 0.25 );
  assert( rleaf->get_objective_weight() == 4 );
  assert( rleaf->get_objective_weight( read ) == 1 );
- assert( rleaf->get_variable_weight() == 0.5 );
- assert( rmid->get_variable_weight() == 1 );
+ assert( rleaf->get_constraints_weight() == 0.5 );
+ assert( rmid->get_constraints_weight() == 1 );
  delete read;
 
  const char * const name = "tests_AbstractBlock_weight.nc4";
@@ -1348,7 +1349,7 @@ static void test_serialize_objective_weight( void )
  {
   netCDF::NcFile f( name , netCDF::NcFile::read );
   assert( f.getGroup( "Block_0" ).getAtt( "ObjectiveWeight" ).isNull() );
-  assert( f.getGroup( "Block_0" ).getAtt( "VariableWeight" ).isNull() );
+  assert( f.getGroup( "Block_0" ).getAtt( "ConstraintsWeight" ).isNull() );
   }
 
  for( double w : { -2.0 , Inf< double >() , std::nan( "" ) } ) {
@@ -1368,6 +1369,49 @@ static void test_serialize_objective_weight( void )
 
  delete root;
  std::cout << "serialize the weight of the Objective: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* The constraints weight goes in the attribute "ConstraintsWeight" of the
+ * group of the Block: written when it is not 1, read from a file where it
+ * is put by hand, and refused when it is negative. */
+
+static void test_serialize_constraints_weight( void )
+{
+ AbstractBlock block;
+ block.set_constraints_weight( 3 );
+ const char * const name = "tests_AbstractBlock_cweight.nc4";
+ block.Block::serialize( name , eBlockFile );
+ {
+  netCDF::NcFile f( name , netCDF::NcFile::read );
+  assert( ! f.getGroup( "Block_0" ).getAtt( "ConstraintsWeight" ).isNull() );
+  }
+
+ AbstractBlock plain;
+ plain.Block::serialize( name , eBlockFile );
+ {
+  netCDF::NcFile f( name , netCDF::NcFile::write );
+  f.getGroup( "Block_0" ).putAtt( "ConstraintsWeight" ,
+                                  netCDF::NcDouble() , 2.5 );
+  }
+ auto read = Block::deserialize( name );
+ assert( read );
+ assert( read->get_constraints_weight() == 2.5 );
+ delete read;
+
+ {
+  netCDF::NcFile f( name , netCDF::NcFile::write );
+  f.getGroup( "Block_0" ).putAtt( "ConstraintsWeight" ,
+                                  netCDF::NcDouble() , -1.0 );
+  }
+ read = nullptr;
+ try { read = Block::deserialize( name ); }
+ catch( const std::invalid_argument & ) {}
+ assert( ! read );
+ std::remove( name );
+
+ std::cout << "serialize the constraints weight: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3326,8 +3370,9 @@ int main( int argc , char ** argv )
  test_serialize_nested();
  test_serialize_no_objective();
  test_objective_weight();
- test_variable_weight();
+ test_constraints_weight();
  test_serialize_objective_weight();
+ test_serialize_constraints_weight();
  test_set_objective_replaces();
  test_mirror_of_an_empty_Block();
  test_sized_mirror();

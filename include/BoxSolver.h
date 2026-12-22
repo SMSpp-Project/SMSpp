@@ -262,10 +262,10 @@ public:
 
 /*--------------------------------------------------------------------------*/
  /// BoxSolver sees no Constraint outside of a Block but its bounds, hence
- /// the weights of the Variable [see Block::set_variable_weight()] change
+ /// the constraints weights [see Block::set_constraints_weight()] change
  /// nothing of its problem
 
- [[nodiscard]] bool handles_variable_weight( void ) const override {
+ [[nodiscard]] bool handles_constraints_weight( void ) const override {
   return( true );
   }
 

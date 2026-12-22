@@ -833,12 +833,11 @@ void ComputeConfig::load( std::istream & input )
 
 void ComputeConfig::merge_overrides( std::istream & input )
 {
- // body format is identical to ComputeConfig::load — same diff/relax
- // header, same six count+pairs blocks, same trailing extra slot — but
- // each name/value pair is fed through set_par so that entries already
- // present in this ComputeConfig (loaded from the included base file)
- // are replaced and new entries are appended, instead of the whole
- // vectors being resized and overwritten.
+ // the body is that of load() (the same differential and relaxation
+ // header, the same six blocks of a count and its pairs, the same final
+ // extra slot), but each pair goes through set_par(), so that a parameter
+ // already given by the included file is replaced and a new one is added,
+ // instead of the vectors being resized and overwritten
 
  static const std::string sre(
                   "ComputeConfig::merge_overrides: stream read error" );

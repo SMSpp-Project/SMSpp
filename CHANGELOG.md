@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names, so that a solver can build from the pools of the members the
   largest linearization of the group at a point and store it
 
+- `LagBFunction::computed_at_current_point()`, true if the last `compute()`
+  was done at the current values of the active Variable, i.e., if what the
+  inner Solver holds (e.g., its dual solution) belongs to the current
+  point
+
 - `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
   module declares a class wrapping an optional external library: where the
   objects of the module go in its shared library, the class goes in a
@@ -57,6 +62,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which links `<target>` to the library of each module named that is there
   and is static, those that are shared being loaded as plugins when the
   factory is asked for one of their classes
+
+- `SMSppSOload` of `lib/makefile-shared`, the counterpart of
+  `smspp_link_modules()` for the makefiles: after `SMSppSOlib`, a program
+  links only the library of the core and those of the modules whose classes
+  it names, the other libraries of the modules, which the makefiles make
+  with their tables `D.smspp` next to `libSMS++` as CMake does, being
+  loaded by the factory when it is asked for one of their classes
+- the argument `flat` of `AbstractBlock::mirror()`, the indices of the
+  inner Block of the mirrored one that are copied into the copy itself,
+  with all their inner Block, their Objective summed into the one of the
+  copy with the weight of the path; it is what a Solver reading the root
+  of a Block and one component per inner Block, as `BundleSolver`, needs
+  when some inner Block are part of the root; `mirror_of_Block()` is public
+  and gives the copy of any Block of the mirrored tree
+
+- `BendersBFunction::set_pareto()`, a replica of the inner Block whose
+  active Variable hold a core point, whose diagonal linearization, the
+  Pareto-optimal cut of Papadakos, is given as one more after those of the
+  Solver of the inner Block, the core point moving towards the current
+  point each time; and the argument `first` of
+  `BendersBFunction::set_phase_one()`, by which the cut of the phase one
+  comes before the unbounded dual direction of the Solver
 
 - `ConeConstraint`, the Constraint \( F x + g \in K \) with \( K \) a
   closed convex cone, and its four cones of vectors: `SOConeConstraint`,
@@ -110,8 +137,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Configuration`, which replaces that of the file, the other slots and the
   differential flag being kept; hence, a `BlockConfig` that differs from
   another one in a slot is written as the other one followed by that slot
-  alone; a negative number of slots, an unknown slot and a slot without its
-  `Configuration` are refused [see `BlockConfig::merge_overrides()`].
+  alone; a negative or unreadable number of slots, more slots announced
+  than given, an unknown slot and a slot without its `Configuration` are
+  refused [see `BlockConfig::merge_overrides()`].
+
+- the differential override `*file.txt +` of the text format also for a
+  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
+  Configuration * > >`: each entry of the body replaces the one of the same
+  key or is added, the others being kept, so that a meta-configuration that
+  differs from another in some classes is written as the other one followed
+  by those classes alone; a negative number of entries and an entry without
+  its `Configuration` are refused.
 
 - `reduced_cost()`, which reconstructs the reduced cost of a `ColVariable`
   out of the dual values stored in the `RowConstraint` where it is active,
@@ -254,6 +290,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the multipliers kept with the node (any change of the data); the
   defaults say that it cannot, and the driver then solves the node
 
+- `intNoGood` of `BendersBFunction` (default 2), by which the
+  linearizations are the no-good cuts on the active Variable that appear in
+  the mapping, valid when these are binary: the vertical one forbids the
+  current point alone (the weakest combinatorial Benders cut of Codato and
+  Fischetti), the diagonal one is the optimality cut of the integer
+  L-shaped method of Laporte and Louveaux, written with the global lower
+  bound of the function. Bit 0 makes the vertical linearization the no-good
+  cut always, bit 1 makes the no-good cuts those of an inner Solver that
+  gives no dual information (one that is not a `CDASolver`, or a
+  `:MILPSolver` of a mixed-integer inner Block), so that a subproblem
+  without duals gives its cuts to `BundleSolver` like any other; at a point
+  where these Variable are not binary `std::logic_error` is thrown, the cuts
+  being valid there only. They are stored in the global pool with their
+  coefficients and constant, there being no dual solution to compute them
+  out of, are serialized as `BendersBFunction_Coef_X` over the dimension
+  `BendersBFunction_NumCoef`, and are deleted whenever the function changes
+
 ### Changed
 
 - `MasterProblemBlock::set_reference()` writes the new constants of the
@@ -265,6 +318,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DQuadFunction::modify_terms()` instead of one `modify_term()` per
   coordinate, and the primal box in one channel; the master problem is the
   same, it reaches the Solver by fewer Modification
+
+- The Doxygen of `CDASolver::has_dual_solution()`, of `kStopIter` and of
+  `kStopTime` gives the contract of a stop: a CDASolver that has a dual
+  solution after kStopIter or kStopTime gives it at the dual point of its
+  bound (`get_lb()` for a minimization), as after kOK, and says false
+  otherwise, so that the linearization made of the two is valid
+
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight, `set_variable_weight()` and `get_variable_weight()`
+  (also with `cblock`) being `set_constraints_weight()` and
+  `get_constraints_weight()`, `Solver::handles_variable_weight()` being
+  `handles_constraints_weight()`, `BlockWeightMod::eVariable` being
+  `eConstraints` and the netCDF attribute `VariableWeight` being
+  `ConstraintsWeight`, with no alias for the old names: it is one weight
+  that multiplies the term of the `Block` (the part depending on the
+  Variable of the `Block` and of its sub-`Block`) in every Constraint
+  outside of it that is separable by `Block`, i.e., of the form
+  \( \sum_b g_b( x_b ) \), so that k identical copies of the `Block`
+  contribute \( k g_b( x_b ) \); for a linear Constraint this is
+  multiplying the coefficients of the Variable, as before, and in a
+  Constraint that is not separable by `Block` it has no meaning and a
+  `Solver` refuses it. `AbstractBlock_test` checks the attribute
 
 - The Doxygen of the accuracy parameters gives their tests in LaTeX: those
   of `Function` (`dblRelAcc`, `dblAbsAcc`, `dblUpCutOff`, `dblLwCutOff`),
@@ -408,6 +483,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where it was ON with Clang alone, and OFF with a generator that does not
   build modules (e.g., Unix Makefiles), whose configuration goes on
 
+- `BendersBFunction` asks the Solver of its inner Block for a `CDASolver`
+  only for what is about the dual solutions: its `intMaxIter`, `dblMaxTime`,
+  `dblRelAcc`, `dblAbsAcc` and cutoffs are set on any Solver, while
+  `intLPMaxSz`, `dblRAccLin` and `dblAAccLin` do nothing on a Solver that
+  is not a `CDASolver` [see `intNoGood`]
+
 ### Removed
 
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
@@ -465,7 +546,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before, when the `Solution` of the inner `Block` held no dual values
   (e.g., a `ColVariableSolution`), every linearization of the pool was read
   as the one of the last solve. They are computed again out of the
-  `Solution` only after a change of `A`, of `b` or of the sides
+  `Solution` only after a change of `A`, of `b`, of the sides or of the
+  active Variable, `set_mapping()` included, which kept the constants of the
+  old mapping; the no-good cuts, stored with their coefficients alone, keep
+  them until they are deleted
+
+- `LagBFunction::global_pool_to_block()` writes into the inner Block only
+  the values of its Variable and keeps the dual values of its Constraint,
+  read with a `RowConstraintSolution` before the write and written back
+  after it: those in the Solution of the pool were never computed for it,
+  and written by `LagrangianDualSolver::get_var_solution()` they replaced
+  those just written by `get_dual_solution()` (e.g., zero prices of the
+  lines in an `InvestmentFunction` over a `LagrangianDualSolver`, which then
+  never invested in lines)
+
+- `cmake/FastFlow.cmake` fetches FastFlow at a fixed commit, the one that
+  the release tarball and the port of the umbrella carry, rather than at
+  the head of its `master`, so that two builds configured on different
+  days use the same FastFlow.
+- `LagBFunction` gives back the lock of the inner `Block` and stops ignoring
+  the `Modification` also when an exception (e.g., a `std::bad_alloc` while
+  the new Lagrangian costs are written) crosses `compute()`,
+  `serialize()` or the flush of the new `Variable` of the objective, so that
+  the next `Solver` can lock the `Block`; `cleanup_inner_objective()` puts
+  back the original costs also when such an exception stopped their writing
+  half-way
+
+- `NcDeferredPuts` keeps its nesting and its deferred data in
+  `SMSnetCDF.cpp` rather than in inline functions, so that a program
+  linked with the shared libraries of Windows has one copy of them: with
+  one per DLL, the data that a `write_stacked()` within an
+  `NcDeferredPuts` of the caller wrote into a part was written after the
+  part was closed, and `NetCDF_test` ended in `NcBadId`
 
 - `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
   value of the inner `BoxSolver` is infinite, where it tested the value
@@ -523,6 +635,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `LagBFunction::get_upper_estimate()` with no inner `Solver` returns + INF,
   nothing being known of the value, instead of - INF
+- the vertical linearization that `BendersBFunction` gives out of its phase
+  one had the coefficients of the unbounded dual direction of the Solver,
+  when there was one, with the constant of the phase one:
+  `store_linearization()` and `write_dual_solution()` wrote the direction
+  over the dual solution of the phase one
 
 - `AbstractBlock::print()` with a verbosity level dereferenced the null
   Objective of an `AbstractBlock` that has none
@@ -546,14 +663,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reached `dblUpCutOff`: with the cutoff of `set_improvement_cutoff()` set
   that was a `kError`
 
-- the differential override `*file.txt +` of a meta-configuration refuses a
-  negative number of entries, which was read as a huge one and swallowed
-  the Configuration that followed, and an entry without its Configuration
-  at the end of the stream, which emptied the entry; its `load()` refuses a
-  negative or unreadable number of entries and a key without its
-  Configuration as well, and deletes the Configuration of a key given twice,
-  and those of the map it empties with a count of 0, instead of leaking
-  them.
+- the `load()` of a meta-configuration refuses a negative or unreadable
+  number of entries and a key without its Configuration, and deletes the
+  Configuration of a key given twice, and those of the map it empties with
+  a count of 0, instead of leaking them.
 
 - `LagBFunction::has_linearization()` gives a diagonal linearization only if
   the solution of the inner Solver is feasible [see
@@ -760,6 +873,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-isystem`, and `lib/makefile-mod` gives the module interfaces also the
   include directories passed so
 
+- a new `LagBFunction` has `intLPMaxSz` at 1, the default of
+  `C05Function`, rather than at 0, which `get_int_par()` gave and
+  `set_par()` refuses
+- `AbstractBlock::mirror()` keeps as the size Variable of the copy the one
+  that any `:Block` has been given, which the new virtual
+  `Block::get_given_size_variable()` returns (nullptr in the base class,
+  the multiplier lambda in `PolyhedralFunctionBlock`), rather than only
+  the one of an `AbstractBlock`: the copy of a `PolyhedralFunctionBlock`
+  sized by lambda took another size Variable, and sized its rows twice
+- the shared library of a module and a plugin made by the makefiles record
+  only the external libraries whose symbols they use, rather than all those
+  of the program that defines them (with which every library of
+  `tools/block_solver` needed Torch, StOpt and MPI), and have the -rpath of
+  the directories -L of those libraries, so that `libSDDPBlock` loads the
+  `libStOpt` it has been linked to rather than the one that the loader finds
+  first (e.g., in `/usr/local/lib`)
+- a library made by the makefiles is linked also against the libraries
+  of its `$(<prefix>LIB)` already defined (e.g., that of the core, which
+  reaches a module built alone through its libraries), which macOS and
+  Windows want: `libUCBlock.dylib` had undefined symbols of the core; and
+  on Windows the tool that writes the tables of the plugins runs with the
+  directories of the DLLs it loads at the head of the `PATH`, there being
+  no run-time path
+- the shared libraries that a library made by the makefiles is linked
+  against, and the tool that writes the tables of the plugins, are
+  order-only prerequisites of it, and the library is linked also against
+  the other libraries of the program that are there already (recording
+  only those it uses, by `-dead_strip_dylibs` on macOS), so that a
+  library linked again by a program in whose order of the modules it
+  follows one it depends on still records it: on macOS and Windows
+  `libLagrangianDualSolver`, linked again by the tests of
+  `CapacitatedFacilityLocationBlock`, lost `libMILPSolver`
+
 ## [0.10.0] - 2026-11-16
 
 ### Added
@@ -948,13 +1094,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.9.0] - 2026-11-03
 
 ### Added
-
-- the differential override `*file.txt +` of the text format also for a
-  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
-  Configuration * > >`: each entry of the body replaces the one of the same
-  key or is added, the others being kept, so that a meta-configuration that
-  differs from another in some classes is written as the other one followed
-  by those classes alone
 
 - the getters `get_stabilization()`, `is_primal()`, `get_level()`,
   `get_zeroth_quadratic()`, `get_hard_cmp_scaling()` and `get_primal_box()`

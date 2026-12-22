@@ -21,10 +21,27 @@
 #   library of the module in directory D is D/obj/libD.so (libD.dylib on     #
 #   macOS, libD.dll on Windows), and it is linked against the libraries and  #
 #   the archives that follow it in $(<prefix>OBJ), i.e., those of the        #
-#   modules it depends on, recording (on Linux) only those whose symbols it  #
-#   uses, and against the rest of $(<prefix>LIB). Each library is            #
-#   defined once, by the first makefile-c that meets it. All the objects     #
-#   are compiled by -fPIC, but on Windows.                                   #
+#   modules it depends on, and against the rest of $(<prefix>LIB),           #
+#   recording (on Linux) only those whose symbols it uses, with the -rpath   #
+#   of the directories -L of the external ones, so that they are found at    #
+#   run time where they have been linked from. Each library is defined       #
+#   once, by the first makefile-c that meets it. All the objects are         #
+#   compiled by -fPIC, but on Windows.                                       #
+#                                                                            #
+#   The library of a module other than the core is a plugin as well, as      #
+#   with CMake: its table D.smspp [see below] says which classes it has. A   #
+#   program that names no class of a module but those of the modules in the  #
+#   directories <dirs> calls, after SMSppSOlib,                              #
+#                                                                            #
+#       $(eval $(call SMSppSOload,<prefix>,<dirs>))                          #
+#                                                                            #
+#   which leaves in $(<prefix>OBJ) the library of the core and those of      #
+#   <dirs>, and in $(<prefix>LIB) the external libraries that the program    #
+#   uses, as smspp_link_modules() does [see SMSppModule.cmake]; the other    #
+#   libraries, with their tables, are in $(<prefix>PLUGINS), which the       #
+#   program has as order-only prerequisites, and the factory loads them      #
+#   when it is asked for one of their classes, so that a program starts      #
+#   without the external libraries of the modules it does not use.           #
 #                                                                            #
 #   On Windows (MinGW-w64) a DLL exports all its symbols, and a program      #
 #   keeps it by -u of the SMSpp_force_load_D() that the registration of      #
@@ -56,7 +73,7 @@
 #                                                                            #
 #   With $(SMSppSTATIC) not empty nothing changes: $(<prefix>OBJ) are the    #
 #   objects, and that of the core libSMS++.a; there are no plugins, and      #
-#   $(<prefix>PLG_<name>) is empty.                                          #
+#   $(<prefix>PLG_<name>) and $(<prefix>PLUGINS) are empty.                  #
 #                                                                            #
 #   Input:  $(UNAME_S)     = the name of the current operating system [see   #
 #                            makefile-OS]                                    #
@@ -65,6 +82,7 @@
 #   Output: $(SMSppSHARED) = not empty if the shared libraries are built     #
 #           SMSppSOlib     = the function above                              #
 #           SMSppSOplugin  = the function that makes a plugin                #
+#           SMSppSOload    = the function that leaves the modules plugins    #
 #                                                                            #
 #                             Antonio Frangioni                              #
 #                         Dipartimento di Informatica                        #
@@ -104,6 +122,8 @@ ifeq ($(UNAME_S),Darwin)
     SMSppSOEXT = dylib
     SMSppSOSW = -dynamiclib -Wl,-install_name,@rpath/$(1)
     SMSppSOkeep = $(1)
+    # a library records those of $(1) whose symbols it uses only [see below]
+    SMSppSOneed = -Wl,-dead_strip_dylibs $(1)
 else ifeq ($(UNAME_S),Windows)
     SMSppSOEXT = dll
     SMSppSOSW = -shared -Wl,--export-all-symbols
@@ -123,10 +143,17 @@ else
     # loading it (or a plugin linked to it) does not load the others that
     # follow it in $(<prefix>OBJ), which may be any of those of a program
     SMSppSOneed = -Wl,--push-state,--as-needed $(1) -Wl,--pop-state
+    # the C++ library of the compiler, given before the external libraries:
+    # one that has its symbols too (e.g., Torch) would else be recorded by
+    # whom uses none of its own
+    SMSppSOcxx := $(filter /%,$(shell $(CC) -print-file-name=libstdc++.so))
 endif
 
 # the libraries $(1) as a library links them [see above]
 SMSppSOneed ?= $(1)
+
+# the external libraries $(1) as a library or a program links them
+SMSppSOext = $(call SMSppSOneed,$(SMSppSOcxx) $(1))
 
 # the directory of the module of an object, the one above its obj/
 SMSppSOroot = $(abspath $(dir $(1))..)
@@ -148,13 +175,44 @@ SMSppSOuniqf = $(if $(strip $(1)),$(firstword $(1)) $(call SMSppSOuniqf, \
 SMSppSOnotin = $(foreach o,$(1),$(if $(filter $(abspath $(o)), \
 	$(abspath $(2))),,$(o)))
 
-# the -rpath of the directories of the libraries in $(1), none on Windows
+# the -rpath of the directories of the libraries in $(1), and that of the
+# directories -L of $(1) but the ones of the system, so that an external
+# library is found at run time where it has been linked from, rather than
+# where the loader looks first; none on Windows
 ifneq ($(UNAME_S),Windows)
 SMSppSOrpath = $(foreach d,$(call SMSppSOuniq,$(abspath $(dir $(filter \
 	%.$(SMSppSOEXT),$(1))))),-Wl,-rpath,$(d))
+SMSppSOxrpath = $(foreach d,$(call SMSppSOuniq,$(filter-out /lib /lib/ \
+	/usr/lib /usr/lib/ /usr/lib/% /usr/lib64%,$(patsubst -L%,%,$(subst \
+	",,$(filter -L%,$(1)))))),-Wl,-rpath,$(d))
 else
 SMSppSOrpath =
+SMSppSOxrpath =
 endif
+
+# the directories of the DLLs of $(1) at the head of the PATH of a program
+# that the build runs, on Windows, where a DLL has no run-time path and is
+# looked for there; nothing on the other systems
+SMSppSOsp := $(subst x, ,x)
+ifeq ($(UNAME_S),Windows)
+SMSppSOpath = PATH="$(subst $(SMSppSOsp),:,$(strip $(call SMSppSOuniq, \
+	$(abspath $(dir $(filter %.dll,$(1)))))))":"$$$$PATH"
+else
+SMSppSOpath =
+endif
+
+# the libraries in $(2) that are there already, but that of the module in
+# directory $(1) [see SMSppSOrule]
+SMSppSOthere = $(filter-out $(call SMSppSOname,$(1)),$(wildcard $(filter \
+	%.$(SMSppSOEXT),$(2))))
+
+# the libraries in $(2) that are already defined (e.g., that of the core,
+# which comes with the libraries of a module and not with its objects), but
+# that of the module in directory $(1): the library of a module is linked
+# against them too, macOS and Windows wanting every library that it uses
+SMSppSOdefd = $(foreach l,$(filter-out $(call SMSppSOname,$(1)),$(filter \
+	%.$(SMSppSOEXT),$(2))),$(if $(SMSppSOdone_$(call SMSppSOroot,$(dir \
+	$(l)))),$(l)))
 
 # the objects and the libraries of a plugin are those of its module, and
 # the plugins of the module in directory D are recorded in SMSppSOplg_D,
@@ -197,23 +255,32 @@ endef
 SMSppSOplgcmd = $$(CC) $$(call SMSppSOSW,lib$(2).$(SMSppSOEXT)) \
 	-o $(call SMSppSOplgname,$(1),$(2)) $(SMSppSOplg_$(2)_OBJ) \
 	$$(call SMSppSOneed,$$@ $(3)) $$(call SMSppSOrpath,$$@ $(3)) \
-	$(SMSppSOplg_$(2)_LIB) $(filter-out %.$(SMSppSOEXT),$(4)) \
-	$$(SW) && OPENBLAS_NUM_THREADS=1 \
+	$(SMSppSOplg_$(2)_LIB) $(call SMSppSOext,$(filter-out \
+	%.$(SMSppSOEXT),$(4))) \
+	$(call SMSppSOxrpath,$(SMSppSOplg_$(2)_LIB) $(4)) $$(SW) && \
+	$(call SMSppSOpath,$(SMS++OBJ) $(call SMSppSOname,$(1)) $(3)) \
+	OPENBLAS_NUM_THREADS=1 \
 	$(SMSppSOtool) $(call SMSppSOtable,$(2)) \
 	$(call SMSppSOplgname,$(1),$(2)) $$@ &&
 
 # those of all the plugins of the module in directory $(1), none if it has
-# none; their objects and the tool; the rule saying that the library makes
-# them; their files
+# none; their objects; the tool, if any; the rule saying that the library
+# makes them; their files
 SMSppSOplgcmds = $(if $(SMSppSOplg_$(1)),$(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgcmd,$(1),$(p),$(2),$(3))) true)
-SMSppSOplgobjs = $(foreach p,$(SMSppSOplg_$(1)),$(SMSppSOplg_$(p)_OBJ)) \
-	$(if $(SMSppSOplg_$(1)),$(SMSppSOtool))
+SMSppSOplgobjs = $(foreach p,$(SMSppSOplg_$(1)),$(SMSppSOplg_$(p)_OBJ))
+SMSppSOplgtool = $(if $(SMSppSOplg_$(1)),$(SMSppSOtool))
 SMSppSOplgrule = $(if $(SMSppSOplg_$(1)),$(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgname,$(1),$(p))): $(call SMSppSOname,$(1)) ;)
 SMSppSOplgfiles = $(foreach p,$(SMSppSOplg_$(1)), \
 	$(call SMSppSOplgname,$(1),$(p)) $(call SMSppSOtable,$(p)))
-SMSppSOplgobjsof = $(foreach p,$(SMSppSOplg_$(1)),$(SMSppSOplg_$(p)_OBJ))
+
+# the module in directory $(1) if it is not the core, whose library is then
+# a plugin too, as _smspp_module_plugin() makes it [see SMSppModule.cmake]:
+# its table $(notdir $(1)).smspp, written by the tool next to libSMS++,
+# lets SMSpp_load_plugin() load it when the factory is asked for one of
+# its classes [see SMSppSOload]
+SMSppSOmod = $(filter-out $(abspath $(SMS++SDR)),$(1))
 
 # $(1) without the libraries of the plugins $(2), each taken out as a whole
 SMSppSOlibof = $(SMSppSOplg_$(strip $(1))_LIB)
@@ -224,23 +291,39 @@ SMSppSOstrip = $(if $(strip $(2)),$(call SMSppSOstrip, \
 	$(wordlist 2,$(words $(2)),$(2))),$(1))
 
 # the rule of the library of the module in directory $(1), with its objects
-# $(2) but those of its plugins, linked against $(3) and $(4) but itself,
-# which then makes its plugins out of their objects, with their tables
+# $(2) but those of its plugins, linked against $(3) and $(4) but itself
+# (the libraries of $(4) only if it uses them, with the -rpath of their
+# directories), which then makes its plugins out of their objects, with
+# their tables; and the rule of its own table, but for the core. The
+# shared libraries of $(3) and the tool are order-only prerequisites, made
+# before it but not making it again when they are newer. It is linked also
+# against $(5), the other libraries of the program that are there already,
+# which are no prerequisites: a library linked again by a program in whose
+# order of the modules it follows one it depends on (e.g., when an archive
+# that follows it is newer) still records that one
 define SMSppSOrule
 ifndef SMSppSOdone_$(1)
 SMSppSOdone_$(1) = 1
-$(call SMSppSOname,$(1)): $(2) $(filter %.$(SMSppSOEXT) %.a,$(3)) \
-	$(call SMSppSOplgobjs,$(1))
+$(call SMSppSOname,$(1)): $(2) $(filter %.a,$(3)) \
+	$(call SMSppSOplgobjs,$(1)) | $(filter %.$(SMSppSOEXT),$(3)) \
+	$(call SMSppSOplgtool,$(1))
 	$$(CC) $$(call SMSppSOSW,$$(@F)) -o $$@ \
-	$(call SMSppSOnotin,$(2),$(call SMSppSOplgobjsof,$(1))) \
-	$$(call SMSppSOneed,$(3)) \
-	$$(call SMSppSOrpath,$(3)) \
-	$(filter-out %.$(SMSppSOEXT),$(4)) $$(SW)
-	$(call SMSppSOplgcmds,$(1),$(3),$(4))
+	$(call SMSppSOnotin,$(2),$(call SMSppSOplgobjs,$(1))) \
+	$$(call SMSppSOneed,$(3) $(5)) \
+	$$(call SMSppSOrpath,$(3) $(5)) \
+	$(call SMSppSOext,$(filter-out %.$(SMSppSOEXT),$(4))) \
+	$(call SMSppSOxrpath,$(4)) $$(SW)
+	$(call SMSppSOplgcmds,$(1),$(3) $(5),$(4))
 $(call SMSppSOplgrule,$(1))
-$(if $(SMSppSOplg_$(1)),$(SMSppSOtoolrule))
+$(if $(SMSppSOplg_$(1))$(call SMSppSOmod,$(1)),$(SMSppSOtoolrule))
+$(if $(call SMSppSOmod,$(1)),$(call SMSppSOtable,$(notdir $(1))): \
+	$(call SMSppSOname,$(1)) $(SMSppSOtool)
+	$(call SMSppSOpath,$(SMS++OBJ) $(call SMSppSOname,$(1)) $(3)) \
+	OPENBLAS_NUM_THREADS=1 $(SMSppSOtool) $$@ $(call SMSppSOname,$(1)) \
+	$(filter %.$(SMSppSOEXT),$(3)))
 clean::
-	rm -f $(call SMSppSOname,$(1)) $(call SMSppSOplgfiles,$(1))
+	rm -f $(call SMSppSOname,$(1)) $(call SMSppSOplgfiles,$(1)) \
+	$(if $(call SMSppSOmod,$(1)),$(call SMSppSOtable,$(notdir $(1))))
 endif
 endef
 
@@ -266,27 +349,53 @@ SMSppSOafter = $(if $(2),$(if $(filter $(1),$(firstword $(2))), \
 	$(wordlist 2,$(words $(2)),$(2)))))
 
 # the rules of the libraries of $(1)OBJ, each linked against those that
-# follow it, and the macros of the module
+# follow it and those of $(1)LIB already defined [see SMSppSOdefd], and the
+# macros of the module
 define SMSppSOlib
 $(1)_SO_OBJ := $$(call SMSppSOuniqf,$$(call SMSppSOmodobj,$$($(1)OBJ)))
 $(1)_SO_LIBS := $$(call SMSppSOlibs,$$($(1)OBJ))
 $(1)LIB := $$(call SMSppSOstrip,$$($(1)LIB),$$(foreach r,$$(call \
 	SMSppSOroots,$$($(1)_SO_OBJ)),$$(SMSppSOplg_$$(r))))
+$(1)_SO_EXT := $$($(1)LIB)
 $$($(1)_SO_OBJ): $$(SMSppSOstamp)
 $$(foreach r,$$(call SMSppSOroots,$$($(1)_SO_OBJ)),$$(eval $$(call \
 	SMSppSOrule,$$(r),$$(call SMSppSOof,$$(r),$$($(1)_SO_OBJ)), \
-	$$(call SMSppSOafter,$$(call SMSppSOname,$$(r)),$$(filter-out \
-	%.o,$$($(1)_SO_LIBS))), \
-	$$($(1)LIB))))
+	$$(call SMSppSOuniq,$$(call SMSppSOafter,$$(call SMSppSOname,$$(r)), \
+	$$(filter-out %.o,$$($(1)_SO_LIBS))) $$(call SMSppSOdefd,$$(r), \
+	$$($(1)LIB))), \
+	$$($(1)LIB),$$(call SMSppSOthere,$$(r),$$($(1)_SO_LIBS)))))
 $(1)OBJ := $$($(1)_SO_LIBS)
 $(1)LIB := $$($(1)LIB) \
 	$$(call SMSppSOkeep,$$(filter %.$$(SMSppSOEXT),$$($(1)OBJ))) \
-	$$(call SMSppSOrpath,$$($(1)OBJ))
+	$$(call SMSppSOrpath,$$($(1)OBJ)) $$(call SMSppSOxrpath,$$($(1)LIB))
+endef
+
+# after SMSppSOlib, the program of $(1)OBJ links only the library of the
+# core and those of the modules in the directories $(2), whose classes it
+# names, and the external libraries that it uses, as
+# smspp_link_modules() does [see SMSppModule.cmake]: the other libraries
+# are plugins, loaded when the factory is asked for one of their classes,
+# and they and their tables are in $(1)PLUGINS, which the program has as
+# order-only prerequisites, so that they are there and linked to it never
+SMSppSOkept = $(abspath $(SMS++SDR)) $(foreach d,$(1),$(abspath $(d)))
+
+define SMSppSOload
+$(1)_SO_KEEP := $$(foreach f,$$($(1)OBJ),$$(if $$(filter \
+	%.$$(SMSppSOEXT),$$(f)),$$(if $$(filter $$(call SMSppSOkept,$(2)), \
+	$$(call SMSppSOroot,$$(dir $$(f)))),$$(f)),$$(f)))
+$(1)PLUGINS := $$(foreach f,$$(filter-out $$($(1)_SO_KEEP),$$($(1)OBJ)), \
+	$$(f) $$(call SMSppSOtable,$$(notdir $$(call SMSppSOroot,$$(dir \
+	$$(f))))))
+$(1)OBJ := $$($(1)_SO_KEEP)
+$(1)LIB := $$(call SMSppSOext,$$($(1)_SO_EXT)) \
+	$$(call SMSppSOkeep,$$(filter %.$$(SMSppSOEXT),$$($(1)OBJ))) \
+	$$(call SMSppSOrpath,$$($(1)OBJ)) $$(call SMSppSOxrpath,$$($(1)_SO_EXT))
 endef
 
 else
 
 SMSppSOlib =
+SMSppSOload =
 
 # no plugins: the objects and the libraries are those of the module
 define SMSppSOplugin
