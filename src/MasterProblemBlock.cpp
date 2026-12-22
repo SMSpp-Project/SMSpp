@@ -3253,16 +3253,19 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
       easy_k >= int( EasyCmps_SB.size() ) )
    return( Inf< double >() );
 
+  // each Objective with its weight as seen from the master, the product of
+  // the weights from the master down [see Block::get_objective_weight()],
+  // which is what the Solver of the master multiplies it by
   double value = 0.0;
   std::function< void( Block * ) > add_objectives =
-   [ & value , & add_objectives ]( Block * block ) {
+   [ this , & value , & add_objectives ]( Block * block ) {
     if( ! block )
      return;
 
     if( auto * obj = memo_cast< RealObjective * >(
                                               block->get_objective() ) ) {
      obj->compute();
-     value += obj->value();
+     value += block->get_objective_weight( this ) * obj->value();
      }
 
     for( auto * sub_block : block->get_nested_Blocks() )
@@ -4036,16 +4039,18 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
         "MasterProblemBlock::get_aggregated_alpha: easy-component "
         "contribution requires positive aggregate mass" ) );
 
+  // each Objective with its weight as seen from the master [see
+  // get_FiBLambda()]
   double easy_value = 0.0;
   std::function< void( Block * ) > add_objectives =
-   [ & easy_value , & add_objectives ]( Block * block ) {
+   [ this , & easy_value , & add_objectives ]( Block * block ) {
     if( ! block )
      return;
 
     if( auto * obj = memo_cast< RealObjective * >(
                                               block->get_objective() ) ) {
      obj->compute();
-     easy_value += obj->value();
+     easy_value += block->get_objective_weight( this ) * obj->value();
      }
 
     for( auto * sub_block : block->get_nested_Blocks() )

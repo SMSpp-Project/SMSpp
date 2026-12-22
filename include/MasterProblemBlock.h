@@ -1225,7 +1225,12 @@ class MasterProblemBlock : public Block {
   * 0) or the sum over every k (\p k == -1). In the dual MP the same quantity
   * is read from the dual optimality identities: proximal uses d* = -t z*,
   * while pure level uses d* = -eta z* because the level row multiplier carries
-  * the aggregate mass. Meaningful only after solve_master(). */
+  * the aggregate mass. For an easy component k of the dual MP it is instead
+  * the value of the component at the tentative point: the Objective of its
+  * inner Block and of the sub-Block of the latter, each multiplied by its
+  * weight as seen from the master [see Block::get_objective_weight()], as
+  * the Solver of the master does, plus the Lagrangian term. Meaningful only
+  * after solve_master(). */
 
  [[nodiscard]] double get_FiBLambda( int k = -1 ) const;
 
