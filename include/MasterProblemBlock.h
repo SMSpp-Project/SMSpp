@@ -511,7 +511,28 @@ class MasterProblemBlock : public Block {
   *        bit-wise numerical scaling requested for every hard-component
   *        PolyhedralFunctionBlock: bit 0 enables local row scaling and bit 1
   *        enables global epigraph scaling. Thus 0 = none, 1 = local only,
-  *        2 = global only, 3 = both. */
+  *        2 = global only, 3 = both.
+  *  \param easy_local2global
+  *        the local-to-global maps of the easy components, as
+  *        set_easy_local2global() takes them; empty = all identities.
+  *  \param hard_local2global
+  *        the supports of the hard components: if not empty, it has one
+  *        entry per hard component, the k-th being the strictly increasing
+  *        global indices \f$ S_k \subseteq \{ 0 , \ldots , n - 1 \} \f$
+  *        of the variables on which component k depends (possibly ended by
+  *        Inf< Index >(), which is dropped). The cuts of component k are
+  *        then stored as rows of \f$ |S_k| \f$ entries, their coefficients
+  *        out of \f$ S_k \f$ being 0 by definition: with
+  *        \f$ \bar{S}_k \f$ the complement of \f$ S_k \f$,
+  *        \f[
+  *          a_i \cdot x = \sum_{j \in S_k} a_{ij} x_j
+  *          \qquad \mbox{since } a_{ij} = 0 \;\; \forall j \in \bar{S}_k
+  *        \f]
+  *        for each cut \f$ a_i \f$ of component k, so the master is the
+  *        same but its memory and the time of whatever goes through the cuts
+  *        scale with \f$ \sum_k |S_k| \f$ rather than with \f$ n \f$ times
+  *        the number of components. Empty (the default) means
+  *        \f$ S_k = \{ 0 , \ldots , n - 1 \} \f$ for all k. */
  void configure( bool primal ,
                  int max_cuts_per_cmp ,
                  int num_vars ,
@@ -523,6 +544,8 @@ class MasterProblemBlock : public Block {
                  const std::vector< bool > & is_easy = {} ,
                  int hard_cmp_scaling = 0 ,
                  const std::vector< std::vector< Index > > & easy_local2global
+                                                                        = {} ,
+                 const std::vector< std::vector< Index > > & hard_local2global
                                                                         = {} );
 
 /*--------------------------------------------------------------------------*/
@@ -1137,11 +1160,33 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// returns the subgradient at slot \p slot of B^k
  /** Returns a const reference to the row vector of the
-  * PolyhedralFunction of HardCmps[k] that currently lives in slot \p slot.
-  * Returns an empty vector if the slot is empty. */
+  * PolyhedralFunction of HardCmps[k] that currently lives in slot \p slot,
+  * as it is stored: in the sign of the master (negated in the dual), and
+  * with one entry per variable of the support of component k when the
+  * supports are given [see configure() and get_hard_support()]. Returns an
+  * empty vector if the slot is empty. */
 
  [[nodiscard]] const std::vector< double > &
                             get_subgradient( int k , int slot ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the support of hard component k [see configure()]
+ /** Returns the increasing global indices of the variables on which hard
+  * component k depends, which are those of the entries of its cuts as
+  * get_subgradient() returns them. If has_hard_supports() is false all the
+  * supports are full, the i-th entry of a cut being the i-th variable, and
+  * an empty vector is returned; otherwise an empty vector is the empty
+  * support of a component that depends on no variable. */
+
+ [[nodiscard]] const std::vector< Index > & get_hard_support( int k ) const {
+  static const std::vector< Index > full;
+  return( HardLocal2Global.empty() ? full : HardLocal2Global[ k ] );
+  }
+
+ /// true if the hard components have supports [see configure()]
+ [[nodiscard]] bool has_hard_supports( void ) const {
+  return( ! HardLocal2Global.empty() );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// is the cut at slot \p slot of B^k a "true" subgradient (vs feasibility)?
@@ -1974,9 +2019,19 @@ class MasterProblemBlock : public Block {
   * the root-objective terms, the primal level-row terms or dual coupling rows,
   * and the active variables/columns of every hard PolyhedralFunctionBlock.
   * The latter issue the ordinary incremental SMS++ Modifications, so the
-  * registered Solver can update the live master in place. */
+  * registered Solver can update the live master in place.
+  *
+  * When the hard components have supports [see configure()], \p
+  * new_support[ k ] lists, in increasing order, the new coordinates (as
+  * global indices in [ NumVars , NumVars + n ) ) on which component k
+  * depends, which enter its support; the coefficients of its cuts on the
+  * other new coordinates must be 0. An empty \p new_support means that
+  * every new coordinate enters every support. Without supports, \p
+  * new_support is ignored. */
 
- void add_vars( int n , AddedCutCoefficients coefficients );
+ void add_vars( int n , AddedCutCoefficients coefficients ,
+                const std::vector< std::vector< Index > > & new_support
+                                                                       = {} );
 
 /*--------------------------------------------------------------------------*/
  /// remove a subset of optimization variables from the Master Problem
@@ -2444,6 +2499,35 @@ class MasterProblemBlock : public Block {
 
  std::vector< std::vector< Index > > EasyLocal2Global;
                     ///< map local index of easy components into MP global ones
+
+ /// the scalar product of a cut g of hard component k with a vector x of
+ /// the master space: g may be dense (NumVars entries) or local to the
+ /// support of k [see configure()], i.e., \f$ \sum_{j \in S_k} g_j x_j \f$
+ [[nodiscard]] double hard_dot( int k , const std::vector< double > & g ,
+                                const std::vector< double > & x ) const;
+
+ /// make a cut g of hard component k local to its support, if it is dense
+ /// and the support is not full, checking that it is 0 out of it; \p who
+ /// names the caller in the exceptions
+ void gather_cut( int k , std::vector< double > & g , const char * who )
+  const;
+
+ /// the global index of the i-th variable of hard component k
+ [[nodiscard]] Index hard_glob( int k , Index i ) const {
+  return( HardLocal2Global.empty() ? i : HardLocal2Global[ k ][ i ] );
+  }
+
+ /// the number of variables hard component k depends on
+ [[nodiscard]] Index hard_size( int k ) const {
+  return( HardLocal2Global.empty() ? Index( NumVars )
+                                   : Index( HardLocal2Global[ k ].size() ) );
+  }
+
+ std::vector< std::vector< Index > > HardLocal2Global;
+                    ///< the support S_k of each hard component, i.e., the
+                    /// global index of each of its local variables in
+                    /// increasing order; empty if all supports are full
+                    /// [see configure()]
 
  // - - - - - - - - -  pointers to the per-component sub-Blocks - - - - - - - -
 

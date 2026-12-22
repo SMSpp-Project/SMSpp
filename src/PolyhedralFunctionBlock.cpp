@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <list>
+#include <numeric>
 #include <unordered_set>
 
 /*--------------------------------------------------------------------------*/
@@ -461,6 +462,25 @@ bool PolyhedralFunctionBlock::set_size_variable( Variable * size_var ,
 void PolyhedralFunctionBlock::set_conjugate_constraint(
                                   std::list< FRowConstraint > & constraints )
 {
+ // the coupling constraints are the whole list, in the order of PF()
+ conjugate_constraint( constraints , nullptr );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunctionBlock::set_conjugate_constraint(
+                                  std::list< FRowConstraint > & constraints ,
+                                  const std::vector< Index > & rows )
+{
+ conjugate_constraint( constraints , & rows );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunctionBlock::conjugate_constraint(
+                                  std::list< FRowConstraint > & constraints ,
+                                  const std::vector< Index > * rows )
+{
  // sanity checks
  if( ! is_dual() )
   throw( std::logic_error(
@@ -470,7 +490,7 @@ void PolyhedralFunctionBlock::set_conjugate_constraint(
                            "after generate_abstract_variables()" ) );
 
  const Index nv = PF().get_num_active_var();
- if( constraints.size() != nv )
+ if( ( ! rows ) && ( constraints.size() != nv ) )
   throw( std::invalid_argument( "set_conjugate_constraint(): the size of "
                                 "the provided constraint list does not "
                                 "match get_num_active_var()" ) );
@@ -478,6 +498,14 @@ void PolyhedralFunctionBlock::set_conjugate_constraint(
  // remember the list of coupling constraints so that the
  // add_Modification machinery can keep them in sync with PF()
  f_coupling = & constraints;
+ f_cpl_all = ! rows;
+ f_cpl.clear();
+ if( ! f_cpl_all ) {
+  if( rows->size() != nv )
+   throw( std::invalid_argument( "set_conjugate_constraint(): rows has not "
+                                 "one entry per active Variable" ) );
+  set_coupling_rows( *rows );
+  }
 
  const Index nr = PF().get_A().size();
  const auto & A = PF().get_A();
@@ -505,34 +533,68 @@ void PolyhedralFunctionBlock::set_conjugate_constraint(
  // therefore MILPSolver does not see the freshly-added Variables
  // (whereas set_function() does invalidate and rebuild the list).
  Index j = 0;
- for( auto cit = constraints.begin() ; cit != constraints.end() ;
-      ++cit , ++j ) {
-  if( contribs[ j ].empty() )
+ for( auto & c : cpl() ) {
+  auto & cj = contribs[ j++ ];
+  if( cj.empty() )
    continue;
 
   LinearFunction::v_coeff_pair merged;
 
   // preserve any pre-existing terms in the constraint
-  if( auto old_lf = static_cast< LinearFunction * >( cit->get_function() ) ) {
+  if( auto old_lf = static_cast< LinearFunction * >( c.get_function() ) ) {
    const auto & old_vp = old_lf->get_v_var();
-   merged.reserve( old_vp.size() + contribs[ j ].size() );
+   merged.reserve( old_vp.size() + cj.size() );
    merged.insert( merged.end() , old_vp.begin() , old_vp.end() );
    }
   else
-   merged.reserve( contribs[ j ].size() );
+   merged.reserve( cj.size() );
 
   // append our own contributions
   merged.insert( merged.end() ,
-                 std::make_move_iterator( contribs[ j ].begin() ) ,
-                 std::make_move_iterator( contribs[ j ].end() ) );
+                 std::make_move_iterator( cj.begin() ) ,
+                 std::make_move_iterator( cj.end() ) );
 
   // install the new LinearFunction in the constraint (this also takes
   // care of registering the active Variable through the constraint's
   // own machinery)
-  cit->set_function( new LinearFunction( std::move( merged ) ) , eNoMod );
+  c.set_function( new LinearFunction( std::move( merged ) ) , eNoMod );
   }
 
  }  // end( set_conjugate_constraint )
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunctionBlock::set_coupling_rows(
+                                          const std::vector< Index > & rows )
+{
+ if( ! f_coupling )
+  throw( std::logic_error( "PolyhedralFunctionBlock::set_coupling_rows: "
+                           "no coupling constraints" ) );
+ if( f_cpl_all )
+  throw( std::logic_error( "PolyhedralFunctionBlock::set_coupling_rows: "
+                           "the coupling constraints are the whole list" ) );
+
+ // one walk of the list, in the order of the positions asked
+ std::vector< Index > ord( rows.size() );
+ std::iota( ord.begin() , ord.end() , 0 );
+ std::sort( ord.begin() , ord.end() ,
+            [ & rows ]( Index a , Index b ) {
+             return( rows[ a ] < rows[ b ] );
+             } );
+
+ f_cpl.assign( rows.size() , nullptr );
+ auto it = f_coupling->begin();
+ Index pos = 0;
+ for( auto o : ord ) {
+  if( rows[ o ] >= f_coupling->size() )
+   throw( std::invalid_argument( "PolyhedralFunctionBlock::"
+                                 "set_coupling_rows: position out of "
+                                 "range" ) );
+  it = std::next( it , rows[ o ] - pos );
+  pos = rows[ o ];
+  f_cpl[ o ] = & *it;
+  }
+ }
 
 /*--------------------------------------------------------------------------*/
 /*------- Methods for reading the data of the PolyhedralFunctionBlock ------*/
@@ -1800,7 +1862,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
         "PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual: "
         "dual active Variables must be appended" ) );
 
-  if( f_coupling->size() != nv )
+  if( cpl_size() != nv )
    throw( std::logic_error(
         "PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual: "
         "coupling rows must be appended before "
@@ -1821,9 +1883,12 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
   std::vector< LinearFunction * > row_functions( nadd );
   std::vector< LinearFunction::v_coeff_pair > contributions( nadd );
   Index nmods = 0;
-  auto coupling = std::next( f_coupling->begin() , first );
+  auto coupling = cpl().begin();
+  for( Index h = 0 ; h < first ; ++h )
+   ++coupling;
   for( Index h = 0 ; h < nadd ; ++h , ++coupling ) {
-   auto * lf = memo_cast< LinearFunction * >( coupling->get_function() );
+   auto * lf =
+    memo_cast< LinearFunction * >( ( *coupling ).get_function() );
    if( ! lf || lf->get_num_active_var() == 0 ||
        lf->get_active_var( 0 ) != tmod->vars()[ h ] )
     throw( std::logic_error(
@@ -1869,7 +1934,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
  if( memo_cast< const C05FunctionModVarsRngd * >( mod ) ||
      memo_cast< const C05FunctionModVarsSbst * >( mod ) ) {
   const Index nv = PF().get_num_active_var();
-  if( f_coupling && f_coupling->size() != nv )
+  if( f_coupling && cpl_size() != nv )
    throw( std::logic_error(
         "PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual: "
         "coupling rows must be removed before "
@@ -2057,7 +2122,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
   //    (theta_new , a_{new,j}) contributions of the new rows
   if( f_coupling ) {
    Index j = 0;
-   for( auto & c : *f_coupling ) {
+   for( auto & c : cpl() ) {
     auto cf = static_cast< LinearFunction * >( c.get_function() );
     LinearFunction::v_coeff_pair to_cp;
     to_cp.reserve( nadd );
@@ -2131,7 +2196,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    // 3) each coupling[j]: lookup by pointer (entries are present only
    //    for non-zero a_{i,j})
    if( f_coupling )
-    for( auto & c : *f_coupling ) {
+    for( auto & c : cpl() ) {
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset to_rm;
      to_rm.reserve( rem_ptrs.size() );
@@ -2220,7 +2285,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    // 3) each coupling[j]: update a_{i,j} for rows i in [strt, stop)
    if( f_coupling ) {
     Index j = 0;
-    for( auto & c : *f_coupling ) {
+    for( auto & c : cpl() ) {
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset nms;
      LinearFunction::Vec_FunctionValue ncoef;
@@ -2312,7 +2377,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
 
    // 3) each coupling[j]: lookup by pointer
    if( f_coupling )
-    for( auto & c : *f_coupling ) {
+    for( auto & c : cpl() ) {
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset to_rm;
      to_rm.reserve( sub_ptrs.size() );
@@ -2378,7 +2443,7 @@ bool PolyhedralFunctionBlock::guts_of_add_Modification_PF_dual( c_p_Mod mod ,
    // 3) each coupling[j]: a_{rows[i], j} update per row in subset
    if( f_coupling ) {
     Index j = 0;
-    for( auto & c : *f_coupling ) {
+    for( auto & c : cpl() ) {
      auto cf = static_cast< LinearFunction * >( c.get_function() );
      Subset nms;
      LinearFunction::Vec_FunctionValue ncoef;
@@ -2806,7 +2871,7 @@ void PolyhedralFunctionBlock::UpdateLinearizedDualScale( ChnlName chnl )
 
  if( f_coupling ) {
   Index j = 0;
-  for( auto & c : *f_coupling ) {
+  for( auto & c : cpl() ) {
    auto cf = static_cast< LinearFunction * >( c.get_function() );
    Subset nms;
    LinearFunction::Vec_FunctionValue coeff;
@@ -2864,9 +2929,9 @@ void PolyhedralFunctionBlock::RebuildLinearizedDual( void )
 
  std::vector< LinearFunction::v_coeff_pair > cpl_kept;
  if( f_coupling ) {
-  cpl_kept.resize( f_coupling->size() );
+  cpl_kept.resize( cpl_size() );
   Index j = 0;
-  for( auto & c : *f_coupling ) {
+  for( auto & c : cpl() ) {
    auto cf = static_cast< LinearFunction * >( c.get_function() );
    if( cf )
     for( const auto & p : cf->get_v_var() )
@@ -2945,8 +3010,10 @@ void PolyhedralFunctionBlock::RebuildLinearizedDual( void )
  if( f_coupling ) {
   const Index nv = PF().get_num_active_var();
   Index j = 0;
-  auto cit = f_coupling->begin();
-  for( ; cit != f_coupling->end() && j < nv ; ++cit , ++j ) {
+  for( auto & c : cpl() ) {
+   if( j >= nv )
+    break;
+   auto cit = & c;
    LinearFunction::v_coeff_pair vp = std::move( cpl_kept[ j ] );
    for( Index i = 0 ; i < nr ; ++i ) {
     const double a = ScaledRowFactor( i ) * PF().get_A()[ i ][ j ];
@@ -2954,6 +3021,7 @@ void PolyhedralFunctionBlock::RebuildLinearizedDual( void )
      vp.emplace_back( new_ptrs[ i ] , a );
     }
    cit->set_function( new LinearFunction( std::move( vp ) ) , eNoMod );
+   ++j;
    }
   }
 

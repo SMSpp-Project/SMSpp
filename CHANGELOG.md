@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `set_par()` or `get_*_par()` has all of them, by index and by name, and
   that a double reaches the version of the double
 
+- the supports of the hard components of `MasterProblemBlock`: given to
+  `configure()`, they keep each cut of a component on the Variable that
+  the component depends on rather than on all of them, which
+  `get_hard_support()` and `has_hard_supports()` return; a dense cut given
+  to `add_cut()` is gathered on the support, out of which it must be 0, and
+  `add_vars()` takes the new Variable of the support of each component;
+  `PolyhedralFunctionBlock::set_conjugate_constraint()` takes the coupling
+  rows of the Variable of the dual master, which `set_coupling_rows()`
+  changes
+
 - `LagBFunction::computed_at_current_point()`, true if the last `compute()`
   was done at the current values of the active Variable, i.e., if what the
   inner Solver holds (e.g., its dual solution) belongs to the current

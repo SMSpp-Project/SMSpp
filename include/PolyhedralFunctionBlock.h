@@ -822,12 +822,20 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * a_i^B = z\f$, and each PolyhedralFunctionBlock adds its own
   * contribution to the parent's list.
   *
-  * The list passed as input is assumed to already exist (i.e. it contains
-  * one FRowConstraint per coordinate of z) and to be in 1:1
-  * correspondence with the active Variable of PF(), that is:
+  * The list passed as input is assumed to already exist, i.e., it contains
+  * one FRowConstraint per coordinate of z. Without \p rows, the list
+  * is in 1:1 correspondence with the active Variable of PF(), that is:
   * \p constraints.size() must equal PF().get_num_active_var(), and the
   * j-th constraint (0-based) is the one corresponding to the j-th active
-  * Variable of PF().
+  * Variable of PF(); the correspondence then follows the list when it grows
+  * or shrinks. With \p rows, possibly empty, PF() only depends on a subset
+  * \f$ S \f$ of the coordinates of z: \p rows has one entry per active
+  * Variable of PF(), \p rows[ j ] being the position in \p constraints of
+  * the constraint of the j-th active Variable, and only those constraints
+  * get the terms of this Block. Since the coupling constraint of a
+  * coordinate outside \f$ S \f$ would only get null terms, this leaves the
+  * dual exactly the same, while the rows of PF() have \f$ |S| \f$ entries
+  * rather than as many as the coordinates of z [see set_coupling_rows()].
   *
   * The method augments each constraint by adding to its LinearFunction
   * the term \f$\theta_i \, a_{i,j}\f$ for every row i of PF() for
@@ -846,13 +854,33 @@ class PolyhedralFunctionBlock : public AbstractBlock
   *   retained by reference and may subsequently grow; when it does, the
   *   owner must append the new constraints before adding the corresponding
   *   active Variable to the PolyhedralFunction, so that the dual Modification
-  *   handler can populate the new coupling rows.
+  *   handler can populate the new coupling rows; with \p rows,
+  *   the owner must also tell the new positions with set_coupling_rows()
+  *   before changing the active Variable of PF().
   *
   * - the LinearFunction of each provided FRowConstraint must already
   *   exist (so that this method can simply add the new coefficients to
   *   it) or be empty (so that this method creates it on the fly). */
 
  void set_conjugate_constraint( std::list< FRowConstraint > & constraints );
+
+ /// as above, PF() depending on the coordinates of z in \p rows only
+ void set_conjugate_constraint( std::list< FRowConstraint > & constraints ,
+                                const std::vector< Index > & rows );
+
+/*--------------------------------------------------------------------------*/
+ /// the positions of the coupling constraints of the active Variable
+ /** Only meaningful after set_conjugate_constraint() with a non-empty
+  * \p rows: replaces those positions, one per active Variable that PF()
+  * has *after* the change the owner is about to make. When Variable are
+  * added to PF(), it must be called after their coupling constraints have
+  * been put in the list and before PF() gets the Variable; when Variable
+  * are removed from PF(), after their coupling constraints have left the
+  * list (they may stay, if other Blocks need them) and before PF() loses
+  * the Variable. The constraints of the Variable that PF() keeps must be
+  * the same as before, possibly at another position. */
+
+ void set_coupling_rows( const std::vector< Index > & rows );
 
 /** @} ---------------------------------------------------------------------*/
 /*------- Methods for reading the data of the PolyhedralFunctionBlock ------*/
@@ -1660,6 +1688,63 @@ class PolyhedralFunctionBlock : public AbstractBlock
                          /// external multiplier lambda passed to
                          /// set_lambda()).
 
+ /// the coupling constraints of the active Variable of PF(), in their order:
+ /// the whole of *f_coupling when f_cpl_all, those in f_cpl otherwise; the
+ /// range is gone through once, as the loops over the active Variable do
+ class CplRange {
+  public:
+   class iterator {
+    public:
+     iterator( std::list< FRowConstraint >::iterator li ,
+               std::vector< FRowConstraint * >::iterator vi , bool all )
+      : f_li( li ) , f_vi( vi ) , f_all( all ) {}
+     FRowConstraint & operator*( void ) const {
+      return( f_all ? *f_li : **f_vi );
+      }
+     iterator & operator++( void ) {
+      if( f_all )
+       ++f_li;
+      else
+       ++f_vi;
+      return( *this );
+      }
+     bool operator!=( const iterator & o ) const {
+      return( f_all ? ( f_li != o.f_li ) : ( f_vi != o.f_vi ) );
+      }
+    private:
+     std::list< FRowConstraint >::iterator f_li;
+     std::vector< FRowConstraint * >::iterator f_vi;
+     bool f_all;
+    };
+   CplRange( PolyhedralFunctionBlock & b ) : f_b( b ) {}
+   iterator begin( void ) const {
+    return( f_b.f_cpl_all
+            ? iterator( f_b.f_coupling->begin() , f_b.f_cpl.begin() , true )
+            : iterator( {} , f_b.f_cpl.begin() , false ) );
+    }
+   iterator end( void ) const {
+    return( f_b.f_cpl_all
+            ? iterator( f_b.f_coupling->end() , f_b.f_cpl.end() , true )
+            : iterator( {} , f_b.f_cpl.end() , false ) );
+    }
+  private:
+   PolyhedralFunctionBlock & f_b;
+  };
+
+ /// the coupling constraints of the active Variable of PF() [see CplRange]
+ CplRange cpl( void ) { return( CplRange( *this ) ); }
+
+ /// how many coupling constraints the active Variable of PF() have
+ [[nodiscard]] Index cpl_size( void ) const {
+  return( f_cpl_all ? ( f_coupling ? Index( f_coupling->size() ) : 0 )
+                    : Index( f_cpl.size() ) );
+  }
+
+ /// the body of both set_conjugate_constraint(), rows == nullptr in the
+ /// first one
+ void conjugate_constraint( std::list< FRowConstraint > & constraints ,
+                            const std::vector< Index > * rows );
+
  std::list< FRowConstraint > * f_coupling = nullptr;
                          ///< pointer (non-owning) to the list of external
                          /// "coupling" constraints registered via
@@ -1669,6 +1754,16 @@ class PolyhedralFunctionBlock : public AbstractBlock
                          /// of PF() in the dual representation.
                          /// nullptr until set_conjugate_constraint() is
                          /// called (and remains nullptr if it never is).
+
+ std::vector< FRowConstraint * > f_cpl;
+                         ///< the coupling constraint of each active Variable
+                         /// of PF(), in their order, as set_coupling_rows()
+                         /// gives them; empty when f_cpl_all, since they are
+                         /// then the whole of *f_coupling
+
+ bool f_cpl_all = true;  ///< true if the coupling constraints are the whole
+                         /// of *f_coupling, which they follow when the list
+                         /// changes
 
  ColVariable * f_lambda = nullptr;
                          ///< shared normalization variable set by set_lambda
