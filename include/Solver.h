@@ -815,6 +815,7 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
 
  using ThinComputeInterface::set_par;  // restore the hidden overloaded methods
+ using ThinComputeInterface::get_str_par;
 
  /// move the string parameters of Solver
  /** Move in the string parameters specific of Solver, together with

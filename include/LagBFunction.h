@@ -939,6 +939,14 @@ class LagBFunction : public C05Function , public Block
  void set_variables( std::vector< ColVariable * > && y );
 
 /*--------------------------------------------------------------------------*/
+ using C05Function::set_par;  // restore the hidden overloaded methods
+ using C05Function::get_int_par;
+ using C05Function::get_dbl_par;
+ using C05Function::get_str_par;
+ using C05Function::get_vint_par;
+ using C05Function::get_vdbl_par;
+ using C05Function::get_vstr_par;
+
  /// set a given int numerical parameter (see set_ComputeConfig())
  /** Set the int numerical parameters of the LagBFunction, which mostly (but
   * not exclusively) means setting those of the inner Solver used to
@@ -1891,6 +1899,8 @@ class LagBFunction : public C05Function , public Block
 /*--------------------------------------------------------------------------*/
 /** @name Saving the data of the LagBFunction
  *  @{ */
+
+ using Block::print;  // restore the hidden overloaded methods
 
  /// printing very basic information about the LagBFunction
 
@@ -2931,6 +2941,9 @@ class LagBFunction : public C05Function , public Block
 /*--------------------------------------------------------------------------*/
 /** @name Protected methods for inserting and extracting
  *  @{ */
+
+ // the print() of C05Function, which the one of Block above hides
+ using C05Function::print;
 
 // delete all the Lagrangian terms (and the ColVariable with them)
 // the columns of CostMatrix stay, aligned with the Objective, but they no

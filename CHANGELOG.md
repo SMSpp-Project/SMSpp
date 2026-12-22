@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Misc_unit_test` checks that each class of the core that redefines some
+  `set_par()` or `get_*_par()` has all of them, by index and by name, and
+  that a double reaches the version of the double
+
 - `LagBFunction::computed_at_current_point()`, true if the last `compute()`
   was done at the current values of the active Variable, i.e., if what the
   inner Solver holds (e.g., its dual solution) belongs to the current
@@ -471,6 +475,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `BoxSolver`, `DQuadFunction`, `PolyhedralFunction`, `C05SumFunction`,
+  `LagBFunction`, `BendersBFunction`, `FRealObjective`, `FRowConstraint`,
+  `R3BSolver` and `Solver` keep in view all the `set_par()` and
+  `get_*_par()` of their base, by index and by name, which those they
+  redefine hid when the class is the static type of the call (e.g.,
+  `set_par( "intMaxIter" , 5 )` did not compile); a double given by index to
+  a `BoxSolver` or a `DQuadFunction`, which only redefine the int version,
+  was converted to int (e.g., `set_par( CDASolver::dblRelAcc , 1e-7 )`
+  passed 0 to it). `LagBFunction` and `BendersBFunction` also keep in view
+  the `Block::print()` they do not redefine
 
 - `LagBFunction::global_pool_to_block()` writes into the inner Block only
   the values of its Variable and keeps the dual values of its Constraint,

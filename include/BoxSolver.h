@@ -191,6 +191,9 @@ public:
   }
 
 /*--------------------------------------------------------------------------*/
+ using CDASolver::set_par;  // restore the hidden overloaded methods
+ using CDASolver::get_int_par;
+
  /// set the (unique) integer parameter of BoxSolver, see set_sol()
 
  void set_par( idx_type par , int value ) override {

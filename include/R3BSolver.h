@@ -225,6 +225,7 @@ public:
 
 /*--------------------------------------------------------------------------*/
  using Solver::set_par;
+ using Solver::get_int_par;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// set the integer parameters of R3BSolver, intR3BKind and intR3BDualSol

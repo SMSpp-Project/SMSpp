@@ -7,7 +7,8 @@
  * GroupChange, BoxSolver, UpdateSolver, R3BSolver (also on the LP dual of
  * an AbstractBlock), and what the base Solver class does by itself
  * (registration to a Block, the queue of Modification, the tables of the
- * parameters, the log file).
+ * parameters, the log file), together with the set_par() and get_*_par()
+ * that a class of the core which redefines some of them has to keep.
  *
  * BoxSolver is taken over box LPs and separable box QPs whose optimum is
  * known in closed form, in both senses, and over the two cases where there
@@ -31,7 +32,9 @@
 #include "AbstractBlock.h"
 #include "AbstractChange.h"
 #include "AbstractPath.h"
+#include "BendersBFunction.h"
 #include "BoxSolver.h"
+#include "C05SumFunction.h"
 #include "CDASolver.h"
 #include "Change.h"
 #include "DataMapping.h"
@@ -40,13 +43,16 @@
 #include "FRealObjective.h"
 #include "FRowConstraint.h"
 #include "GlobalInformation.h"
+#include "LagBFunction.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
+#include "PolyhedralFunction.h"
 #include "QuadFunction.h"
 #include "R3BSolver.h"
 #include "UpdateSolver.h"
 
 #include <algorithm>
+#include <concepts>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -1491,6 +1497,86 @@ static void test_Solver_parameters( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A class that redefines some of the set_par() or get_*_par() of its base
+ * hides all the others, by index and by name, when it is the static type of
+ * the call, and a double may then be converted to the int of the version it
+ * redefines; each class below has all of them, as ThinComputeInterface. */
+
+using vint = std::vector< int >;
+using vdbl = std::vector< double >;
+using vstr = std::vector< std::string >;
+
+template< class T , class V >
+concept has_set_par = requires {
+ static_cast< void ( T::* )( Solver::idx_type , V ) >( & T::set_par );
+ static_cast< bool ( T::* )( const std::string & , V ) >( & T::set_par );
+ };
+
+template< class T >
+concept has_get_par = requires( const T & t , Solver::idx_type i ,
+				const std::string & n ) {
+ { t.get_int_par( i ) } -> std::same_as< int >;
+ { t.get_int_par( n ) } -> std::same_as< int >;
+ { t.get_dbl_par( i ) } -> std::same_as< double >;
+ { t.get_dbl_par( n ) } -> std::same_as< double >;
+ { t.get_str_par( n ) } -> std::same_as< const std::string & >;
+ { t.get_vint_par( n ) } -> std::same_as< const vint & >;
+ { t.get_vdbl_par( n ) } -> std::same_as< const vdbl & >;
+ { t.get_vstr_par( n ) } -> std::same_as< const vstr & >;
+ };
+
+template< class T >
+concept has_all_pars =
+ has_set_par< T , int > && has_set_par< T , double > &&
+ has_set_par< T , std::string && > &&
+ has_set_par< T , const std::string & > &&
+ has_set_par< T , vint && > && has_set_par< T , const vint & > &&
+ has_set_par< T , vdbl && > && has_set_par< T , const vdbl & > &&
+ has_set_par< T , vstr && > && has_set_par< T , const vstr & > &&
+ has_get_par< T >;
+
+static_assert( has_all_pars< Solver > );
+static_assert( has_all_pars< BoxSolver > );
+static_assert( has_all_pars< R3BSolver > );
+static_assert( has_all_pars< DQuadFunction > );
+static_assert( has_all_pars< PolyhedralFunction > );
+static_assert( has_all_pars< C05SumFunction > );
+static_assert( has_all_pars< LagBFunction > );
+static_assert( has_all_pars< BendersBFunction > );
+static_assert( has_all_pars< FRealObjective > );
+static_assert( has_all_pars< FRowConstraint > );
+
+/* On objects: a double reaches the version of the double also when the
+ * index is that of an int parameter of the class, which the int version of
+ * the class would take, and the versions by name are there. */
+
+static void test_parameter_overloads( void )
+{
+ using idx_type = Solver::idx_type;
+
+ BoxSolver box;
+ assert( box.set_par( "intPDSol" , 0 ) );
+ const idx_type pds = BoxSolver::intPDSol;
+ assert( pds < box.get_num_dbl_par() );
+ box.set_par( pds , 5.0 );
+ expect( box.get_int_par( "intPDSol" ) == 0 ,
+	 "BoxSolver::set_par( idx , double ) goes to the int version" );
+ assert( box.set_par( "dblRelAcc" , 1e-7 ) );
+
+ // intGPMaxSz > 0 makes the int version of DQuadFunction throw
+ DQuadFunction dq;
+ const idx_type gp = C05Function::intGPMaxSz;
+ assert( gp < dq.get_num_dbl_par() );
+ expect( ! throws< std::invalid_argument >( [ & ]() {
+	  dq.set_par( gp , 2.5 ); } ) ,
+	 "DQuadFunction::set_par( idx , double ) goes to the int version" );
+ assert( dq.set_par( "intGPMaxSz" , 0 ) );
+ assert( dq.get_int_par( "intGPMaxSz" ) == 0 );
+
+ std::cout << "set_par() and get_*_par() overloads: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a FakeSolver that shows where it logs
 
 class LogProbe : public FakeSolver {
@@ -1560,6 +1646,7 @@ int main( int argc , char ** argv )
  test_Solver_registration();
  test_Solver_Modification_queue();
  test_Solver_parameters();
+ test_parameter_overloads();
  test_Solver_log_file();
 
  while( ! given.empty() )
