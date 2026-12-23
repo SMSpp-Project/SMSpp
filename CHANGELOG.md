@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FunctionMod::shift_of( mod , maximum )`, the shift of the optimal value
+  of a problem changed by `mod`, as its bits of region and objective say
+  (+INF, -INF or NaN), which `LagBFunction` used on its own and which the
+  Functions whose value is that of an inner Block can now share
+
 - `MasterProblemBlock::get_component_mass( k )`, the sum of the
   multipliers of the diagonal rows of the k-th hard component and of its
   lower bound, by which `get_aggregated_subgradient( k )`,

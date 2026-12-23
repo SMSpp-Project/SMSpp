@@ -1057,6 +1057,30 @@ class FunctionMod : public AModification
   return( f_shift );
   }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the shift() of the optimal value of a problem changed by \p mod
+ /** The optimal value of a problem moves as \p mod says of itself [see
+  * Modification::changes()]: a minimum can only increase if a lower bound
+  * on it stays valid, and only decrease if an upper one does [see
+  * Modification::lower_bound_stays_valid()]. A maximum, which \p maximum
+  * says, moves as a minimum does when the region moves the other way:
+  * shrinking the region lowers a maximum as growing it lowers a minimum.
+  * The result is INFshift if the value can only increase, - INFshift if it
+  * can only decrease, and NaNshift if the direction is not known; it is the
+  * shift() of a Function whose value is that optimal value, as one whose
+  * inner Block is solved by a Solver (e.g., LagBFunction). */
+
+ [[nodiscard]] static FunctionValue shift_of( const Modification & mod ,
+                                              bool maximum ) {
+  auto c = mod.changes();
+  if( maximum && ( mod.may_shrink_region() != mod.may_grow_region() ) )
+   c ^= Modification::eRegnShrink | Modification::eRegnGrow;
+  const bool up = Modification::lower_bound_stays_valid( c );
+  if( up == Modification::upper_bound_stays_valid( c ) )
+   return( NaNshift );
+  return( up ? INFshift : - INFshift );
+  }
+
 /*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
 
  protected:
