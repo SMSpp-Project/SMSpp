@@ -2158,12 +2158,13 @@ class MasterProblemBlock : public Block {
   * at \f$ \bar{x} \f$. The Objective at the point of the master is C plus
   * the predicted decrease of the model [see get_FiBLambda()] plus the
   * stabilization, which is nonnegative, hence a point whose value reaches
-  * the cutoff has a predicted decrease below - \p eps, and is different
-  * from the centre: a MIP Solver may stop there, with kCutOff and that
-  * point as its solution, rather than prove the optimality of the master
-  * [see MILPSolver::compute()], and solve_master() then reads it as a
-  * solution. An infinite \p eps, the default, sets no cutoff, which is what
-  * a master whose value is a bound has to have. Only the primal MP in raw
+  * the cutoff has a predicted decrease of at most - \p eps, and is
+  * different from the centre when \p eps > 0: a MIP Solver may stop
+  * there, with kCutOff and that point as its solution, rather than prove
+  * the optimality of the master [see MILPSolver::compute()], and
+  * solve_master() then reads it as a solution. An infinite \p eps, the
+  * default, sets no cutoff, which is what a master whose value is a bound
+  * has to have. Only the primal MP in raw
   * form [see set_v2_form()] with the proximal stabilization or the trust
   * region, with the values of the function at the centre [see
   * set_x_bar()] and no easy component, has C: otherwise no cutoff is set,
