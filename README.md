@@ -103,7 +103,7 @@ build, and left out with a generator that does not build modules (e.g.,
 Unix Makefiles). MSVC 19.34 or later passes that check, but then stops
 with an internal error (C1001) on the interfaces of the module, hence
 `INSTALL.ps1` configures with `-DSMSpp_BUILD_MODULE=OFF`, and so has to
-whoever configures with MSVC by hand:
+whoever configures with MSVC by hand. With Clang, e.g.:
 
 ```sh
 cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++ ..
