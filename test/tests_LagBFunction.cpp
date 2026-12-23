@@ -31,7 +31,9 @@
  * as a Solver that gives the inner Block back to its father hands them, is
  * checked not to throw, the fixing deleting the linearization. A Variable
  * fixed and then no longer fixed is checked to have the Solver above told
- * that the value of the function has changed, the region having grown.
+ * which way the value of the function has changed, the region having
+ * shrunk and then grown, for a minimization and a maximization inner
+ * Block, the fixing deleting the linearization of a point it cuts off.
  *
  * A change of the quadratic coefficients of a DQuadFunction Objective is
  * checked to update the constant of each linearization of the global pool
@@ -173,9 +175,10 @@ struct Fixture {
 
  /// the Block are built, the LagBFunction has no Lagrangian term yet
  /** The Objective of the inner Block is c x, or c x + \sum_j q_j x_j^2 if
-  * the quadratic coefficients q are given. */
+  * the quadratic coefficients q are given, with the given sense. */
 
- explicit Fixture( const std::vector< double > & q = {} ) {
+ explicit Fixture( const std::vector< double > & q = {} ,
+		   int sense = Objective::eMin ) {
   inner = new AbstractBlock();
   x = new std::vector< ColVariable >( c_cost.size() );
   inner->add_static_variable( *x , "x" );
@@ -197,7 +200,7 @@ struct Fixture {
   else
    inner_obj = new FRealObjective( inner ,
 				   new DQuadFunction( std::move( ct ) ) );
-  inner_obj->set_sense( Objective::eMin , eNoMod );
+  inner_obj->set_sense( sense , eNoMod );
   inner->set_objective( inner_obj , eNoMod );
 
   outer = new AbstractBlock();
@@ -225,7 +228,8 @@ struct Fixture {
 
  void observe( void ) {
   outer_obj = new FRealObjective( outer , lbf );
-  outer_obj->set_sense( Objective::eMax , eNoMod );
+  const bool max = ( inner_obj->get_sense() == Objective::eMax );
+  outer_obj->set_sense( max ? Objective::eMin : Objective::eMax , eNoMod );
   outer->set_objective( outer_obj , eNoMod );
   observed = true;
   }
@@ -1314,33 +1318,65 @@ static void test_fixed_after_cost_change( void )
 
 /*--------------------------------------------------------------------------*/
 /* A Variable of the inner Block fixed and then no longer fixed, as a Solver
- * above does when it goes back up a tree: the unfixing grows the feasible
- * region of the inner Block, which takes away no linearization of the
- * global pool but changes the value of the LagBFunction all the same, and
- * the Solver above has to be told so with a C05FunctionMod of shift NaN. */
+ * above does when it goes down and back up a tree: the fixing shrinks the
+ * feasible region of the inner Block, deleting the linearization of the
+ * global pool whose point it cuts off, and the unfixing grows it, which
+ * takes away no linearization but changes the value of the LagBFunction all
+ * the same. If the inner Block is a minimization one, the Solver above has
+ * to be told that the value does not decrease with C05FunctionMod of shift
+ * +INF, and then that it does not increase with one of shift -INF; the
+ * other way round if it is a maximization one. */
 
-static void test_unfixing_told( void )
+static void test_unfixing_told( bool max )
 {
- Fixture f;
+ Fixture f( {} , max ? Objective::eMax : Objective::eMin );
+ f.lbf->set_par( C05Function::intGPMaxSz , 1 );
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  f.observe();
 
- ( *f.x )[ 0 ].set_value( 0 );
+ // true if the Solver has been told, only with C05FunctionMod of that shift
+ const auto told = [ &f ]( double shift ) {
+  bool any = false;
+  for( const auto & mod : f.fake->get_Modification_list() )
+   if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) ) {
+    if( cm->shift() != shift )
+     return( false );
+    any = true;
+    }
+  return( any );
+  };
+
+ // the linearization of the point at y = ( -3 , -1 ) in the global pool,
+ // whose x_0 is then fixed at the other end of its box
+ f.set_y( { -3 , -1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ assert( f.lbf->has_linearization() );
+ std::vector< double > g( f.lbf->get_num_active_var() );
+ f.lbf->get_linearization_coefficients( g.data() );
+ f.lbf->store_linearization( 0 , eNoMod );
+ assert( f.lbf->is_linearization_there( 0 ) );
+ f.fake->get_Modification_list().clear();
+
+ const std::string sense = max ? "maximization" : "minimization";
+ const std::string var = " of a Variable of the " + sense + " inner Block";
+ const double up = max ? -Inf< double >() : Inf< double >();
+ const double x0 = ( *f.x )[ 0 ].get_value();
+ ( *f.x )[ 0 ].set_value( x0 == c_lb[ 0 ] ? c_ub[ 0 ] : c_lb[ 0 ] );
  ( *f.x )[ 0 ].is_fixed( true );
+ expect( told( up ) , "the fixing" + var + " is not told with shift " +
+		       std::to_string( up ) );
+ expect( ! f.lbf->is_linearization_there( 0 ) ,
+	 "the fixing" + var + " does not delete the linearization it cuts" );
  f.fake->get_Modification_list().clear();
 
  ( *f.x )[ 0 ].is_fixed( false );
- bool told = false;
- for( const auto & mod : f.fake->get_Modification_list() )
-  if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) )
-   if( std::isnan( cm->shift() ) )
-    told = true;
- expect( told , "the unfixing of a Variable of the inner Block is not told "
-	       "to the Solver" );
+ expect( told( -up ) , "the unfixing" + var + " is not told with shift " +
+			std::to_string( -up ) );
 
- check_at( f , { -3 , -1 } , { 0 , 1 } , "after the unfixing" );
+ if( ! max )
+  check_at( f , { -3 , -1 } , { 0 , 1 } , "after the unfixing" );
 
- std::cout << "Variable no longer fixed: done" << std::endl;
+ std::cout << "Variable no longer fixed, " << sense << ": done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1636,7 +1672,8 @@ int main( int argc , char ** argv )
  test_cutoffs_with_constant_terms();
  test_pool_sizes_and_no_Solver_estimates();
  test_fixed_after_cost_change();
- test_unfixing_told();
+ test_unfixing_told( false );
+ test_unfixing_told( true );
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );

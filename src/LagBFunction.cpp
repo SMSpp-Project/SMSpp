@@ -228,6 +228,28 @@ static std::vector< std::pair< const Variable * , double > > quad_removal(
  return( qd );
  }
 
+/*--------------------------------------------------------------------------*/
+/// the shift() of a LagBFunction for a Modification of its inner Block
+/** The value of a LagBFunction moves with the optimal value of its inner
+ * Block: a minimum can only increase if a lower bound on it stays valid and
+ * only decrease if an upper one does [see
+ * Modification::lower_bound_stays_valid()]. A maximum, which convex says,
+ * moves as a minimum does when the region moves the other way: shrinking
+ * the region lowers a maximum as growing it lowers a minimum. If the
+ * direction is not known the shift is NaN. */
+
+static Function::FunctionValue shift_of( const Modification & mod ,
+					 bool convex )
+{
+ auto c = mod.changes();
+ if( convex && ( mod.may_shrink_region() != mod.may_grow_region() ) )
+  c ^= Modification::eRegnShrink | Modification::eRegnGrow;
+ const bool up = Modification::lower_bound_stays_valid( c );
+ if( up == Modification::upper_bound_stays_valid( c ) )
+  return( NaN );
+ return( up ? INF : -INF );
+ }
+
 
 template< typename T >
 static void Compact( std::vector< T > & g , Function::c_Subset & B )
@@ -1504,18 +1526,20 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
    auto type = which.empty() ? C05FunctionMod::NothingChanged
                              : C05FunctionMod::GlobalPoolRemoved;
 
-   // in both cases it has shift() == NaN, since even if by chance none of the
-   // existing linearizations is affected (but this may simply be because
-   // there is none) the value of the function in general has changed
-   // unpredictably if all linearizations have been removed, then pass an
+   // in both cases it has the shift() that shift_of() gives, since even if
+   // by chance none of the existing linearizations is affected (but this may
+   // simply be because there is none) the value of the function in general
+   // has changed; if all linearizations have been removed, then pass an
    // empty Subset
    if( cnt == which.size() )
     which.clear();
 
-   f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-				     this , type , std::move( which ) , what ,
-				     C05FunctionMod::NaNshift , true ) ,
-				 chnl );
+   f_Observer->add_Modification(
+     std::make_shared< LagBFunctionMod >( this , type , std::move( which ) ,
+					  what ,
+					  shift_of( *mod , IsConvex ) ,
+					  true ) ,
+     chnl );
    }
 
   }  // end( if( checking is required ) )
@@ -4502,9 +4526,10 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // above. One that may only grow the region cannot take away the
  // feasibility of the pool, but it changes the value of the function all
  // the same (which does not increase if the inner Block is a minimization
- // one), and so a LagBFunctionMod with shift() == NaN is issued right away,
- // as it is for one that removes linearizations, lest the Solver of the
- // LagBFunction keep the value it had found; any other has nothing to do.
+ // one), and so a LagBFunctionMod with the shift() that shift_of() gives is
+ // issued right away, as it is for one that removes linearizations, lest
+ // the Solver of the LagBFunction keep the value it had found; any other
+ // has nothing to do.
 
  const bool shrink = mod->may_shrink_region();
  const bool grow = mod->may_grow_region();
@@ -4540,7 +4565,8 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   f_Observer->add_Modification(
     std::make_shared< LagBFunctionMod >( this ,
 					 C05FunctionMod::NothingChanged ,
-					 Subset() , what , NaN , true ) ,
+					 Subset() , what ,
+					 shift_of( *mod , IsConvex ) , true ) ,
     chnl );
  return( other );
 

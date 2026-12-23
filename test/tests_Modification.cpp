@@ -583,8 +583,9 @@ static void test_ColVariable( void )
 
 /*--------------------------------------------------------------------------*/
 /* set_lhs(), set_rhs(), set_both() and relax() of an FRowConstraint, and
- * set_function(): a RowConstraintMod with the type of the change, a
- * ConstraintMod telling relaxing from enforcing, an FRowConstraintMod. */
+ * set_function(): a RowConstraintMod with the type of the change and the
+ * way the region moves, a ConstraintMod telling relaxing from enforcing, an
+ * FRowConstraintMod. */
 
 static void test_RowConstraint( void )
 {
@@ -603,23 +604,22 @@ static void test_RowConstraint( void )
 
  auto make = [ & ]( RHSValue l0 , RHSValue u0 , RHSValue l1 , RHSValue u1 ,
 		    int type , std::function< void( ModParam ) > call ) {
-  return( Case{ [ = ]() {
-                 c->set_lhs( l0 , eNoMod );
-                 c->set_rhs( u0 , eNoMod );
-                 } ,
-		call ,
-		[ = ]() { return( bounds( l0 , u0 ) ); } ,
-		[ = ]() { return( bounds( l1 , u1 ) ); } ,
-		[ = ]( const sp_Mod & mod ) {
-		 auto cmod = std::dynamic_pointer_cast< RowConstraintMod >(
-									mod );
-		 assert( cmod && ( cmod->constraint() == c ) );
-		 assert( cmod->type() == type );
-		 assert( ! std::dynamic_pointer_cast< OneVarConstraintMod >(
-								       mod ) );
-		 assert( ! std::dynamic_pointer_cast< FRowConstraintMod >(
-								       mod ) );
-		 } } );
+  return( Case{
+    [ = ]() {
+     c->set_lhs( l0 , eNoMod );
+     c->set_rhs( u0 , eNoMod );
+     } ,
+    call , [ = ]() { return( bounds( l0 , u0 ) ); } ,
+    [ = ]() { return( bounds( l1 , u1 ) ); } ,
+    [ = ]( const sp_Mod & mod ) {
+     auto cmod = std::dynamic_pointer_cast< RowConstraintMod >( mod );
+     assert( cmod && ( cmod->constraint() == c ) );
+     assert( cmod->type() == type );
+     assert( cmod->may_shrink_region() == ( ( l1 > l0 ) || ( u1 < u0 ) ) );
+     assert( cmod->may_grow_region() == ( ( l1 < l0 ) || ( u1 > u0 ) ) );
+     assert( ! std::dynamic_pointer_cast< OneVarConstraintMod >( mod ) );
+     assert( ! std::dynamic_pointer_cast< FRowConstraintMod >( mod ) );
+     } } );
   };
 
  const auto LHS = RowConstraintMod::eChgLHS;
@@ -627,19 +627,26 @@ static void test_RowConstraint( void )
  const auto BTS = RowConstraintMod::eChgBTS;
 
  std::vector< Case > changes = {
-  make( 0 , 5 , -1 , 5 , LHS , [ = ]( ModParam iM ) {
-                                c->set_lhs( -1 , iM ); } ) ,
-  make( 0 , 5 , 0 , 7 , RHS , [ = ]( ModParam iM ) {
-                               c->set_rhs( 7 , iM ); } ) ,
-  make( 0 , 5 , 0 , INF , RHS , [ = ]( ModParam iM ) {
-                                 c->set_rhs( INF , iM ); } ) ,
-  make( 0 , 5 , -INF , 5 , LHS , [ = ]( ModParam iM ) {
-                                  c->set_lhs( -INF , iM ); } ) ,
-  make( -1 , 5 , 3 , 3 , BTS , [ = ]( ModParam iM ) {
-                                c->set_both( 3 , iM ); } ) ,
+  make( 0 , 5 , -1 , 5 , LHS ,
+	[ = ]( ModParam iM ) { c->set_lhs( -1 , iM ); } ) ,
+  make( 0 , 5 , 0 , 7 , RHS ,
+	[ = ]( ModParam iM ) { c->set_rhs( 7 , iM ); } ) ,
+  make( 0 , 5 , 0 , INF , RHS ,
+	[ = ]( ModParam iM ) { c->set_rhs( INF , iM ); } ) ,
+  make( 0 , 5 , -INF , 5 , LHS ,
+	[ = ]( ModParam iM ) { c->set_lhs( -INF , iM ); } ) ,
+  make( 0 , 5 , 2 , 5 , LHS ,
+	[ = ]( ModParam iM ) { c->set_lhs( 2 , iM ); } ) ,
+  make( 0 , INF , 0 , 5 , RHS ,
+	[ = ]( ModParam iM ) { c->set_rhs( 5 , iM ); } ) ,
+  make( -1 , 5 , 3 , 3 , BTS ,
+	[ = ]( ModParam iM ) { c->set_both( 3 , iM ); } ) ,
   // one of the two is already there, both are said to change
-  make( 0 , 3 , 3 , 3 , BTS , [ = ]( ModParam iM ) {
-                               c->set_both( 3 , iM ); } ) };
+  make( 0 , 3 , 3 , 3 , BTS ,
+	[ = ]( ModParam iM ) { c->set_both( 3 , iM ); } ) ,
+  // an equality moved, both ways
+  make( 3 , 3 , 4 , 4 , BTS , [ = ]( ModParam iM ) { c->set_both( 4 , iM ); } )
+  };
 
  std::vector< Case > noops = {
   make( 0 , 5 , 0 , 5 , LHS , [ = ]( ModParam iM ) {
@@ -706,8 +713,9 @@ static void test_RowConstraint( void )
 /* set_lhs(), set_rhs(), set_both() of BoxConstraint, LBConstraint,
  * UBConstraint and LB0Constraint, and set_variable() and remove_variable*()
  * of a OneVarConstraint: a OneVarConstraintMod with the RowConstraintMod
- * type of the change, or eVariableChanged; a bound that the class does not
- * have throws, changing and issuing nothing. */
+ * type of the change and the way the region moves, or eVariableChanged; a
+ * bound that the class does not have throws, changing and issuing nothing.
+ */
 
 static void test_OneVarConstraint( void )
 {
@@ -734,24 +742,29 @@ static void test_OneVarConstraint( void )
    } );
   };
 
- auto make = [ & ]( OneVarConstraint * cnst ,
-		    RHSValue l0 , RHSValue u0 , RHSValue l1 , RHSValue u1 ,
-		    int type , std::function< void( ModParam ) > call ) {
-  return( Case{ [ = ]() {
-                 // the bound a class does not have is left alone
-                 if( cnst->get_lhs() != l0 )
-                  cnst->set_lhs( l0 , eNoMod );
-                 if( cnst->get_rhs() != u0 )
-                  cnst->set_rhs( u0 , eNoMod );
-                 } ,
-		call ,
-		[ = ]() {
-		 return( ( cnst->get_lhs() == l0 ) &&
-			 ( cnst->get_rhs() == u0 ) ); } ,
-		[ = ]() {
-		 return( ( cnst->get_lhs() == l1 ) &&
-			 ( cnst->get_rhs() == u1 ) ); } ,
-		ovc_mod( cnst , type ) } );
+ auto make = [ & ]( OneVarConstraint * cnst , RHSValue l0 , RHSValue u0 ,
+		    RHSValue l1 , RHSValue u1 , int type ,
+		    std::function< void( ModParam ) > call ) {
+  return( Case{
+    [ = ]() {
+     // the bound a class does not have is left alone
+     if( cnst->get_lhs() != l0 )
+      cnst->set_lhs( l0 , eNoMod );
+     if( cnst->get_rhs() != u0 )
+      cnst->set_rhs( u0 , eNoMod );
+     } ,
+    call ,
+    [ = ]() {
+     return( ( cnst->get_lhs() == l0 ) && ( cnst->get_rhs() == u0 ) );
+     } ,
+    [ = ]() {
+     return( ( cnst->get_lhs() == l1 ) && ( cnst->get_rhs() == u1 ) );
+     } ,
+    [ = ]( const sp_Mod & mod ) {
+     ovc_mod( cnst , type )( mod );
+     assert( mod->may_shrink_region() == ( ( l1 > l0 ) || ( u1 < u0 ) ) );
+     assert( mod->may_grow_region() == ( ( l1 < l0 ) || ( u1 > u0 ) ) );
+     } } );
   };
 
  const auto LHS = RowConstraintMod::eChgLHS;
@@ -769,14 +782,18 @@ static void test_OneVarConstraint( void )
                                       box->set_both( 4 , iM ); } ) ,
   make( box , 0 , 4 , 4 , 4 , BTS , [ = ]( ModParam iM ) {
                                      box->set_both( 4 , iM ); } ) ,
-  make( lb , 0 , INF , 2 , INF , LHS , [ = ]( ModParam iM ) {
-                                        lb->set_lhs( 2 , iM ); } ) ,
-  make( lb , 0 , INF , -INF , INF , LHS , [ = ]( ModParam iM ) {
-                                           lb->set_lhs( -INF , iM ); } ) ,
-  make( ub , -INF , 10 , -INF , 8 , RHS , [ = ]( ModParam iM ) {
-                                           ub->set_rhs( 8 , iM ); } ) ,
-  make( lb0 , 0 , INF , 0 , 4 , RHS , [ = ]( ModParam iM ) {
-                                       lb0->set_rhs( 4 , iM ); } ) };
+  // an equality moved, both ways
+  make( box , 4 , 4 , 5 , 5 , BTS ,
+	[ = ]( ModParam iM ) { box->set_both( 5 , iM ); } ) ,
+  make( lb , 0 , INF , 2 , INF , LHS ,
+	[ = ]( ModParam iM ) { lb->set_lhs( 2 , iM ); } ) ,
+  make( lb , 0 , INF , -INF , INF , LHS ,
+	[ = ]( ModParam iM ) { lb->set_lhs( -INF , iM ); } ) ,
+  make( ub , -INF , 10 , -INF , 8 , RHS ,
+	[ = ]( ModParam iM ) { ub->set_rhs( 8 , iM ); } ) ,
+  make( lb0 , 0 , INF , 0 , 4 , RHS ,
+	[ = ]( ModParam iM ) { lb0->set_rhs( 4 , iM ); } )
+  };
 
  std::vector< Case > noops = {
   make( box , 0 , 10 , 0 , 10 , LHS , [ = ]( ModParam iM ) {
