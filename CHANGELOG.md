@@ -136,6 +136,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names, so that a solver can build from the pools of the members the
   largest linearization of the group at a point and store it
 
+- `Solution::follow_sides()`, which tells a `Solution` that a
+  Modification has changed only the sides of some Constraint of its
+  `Block` and asks it for a copy moved to the point that the same structure
+  (for a basic solution of a Linear Program, the basis) gives for the new
+  sides; the base class returns nullptr, i.e., the `Solution` does not
+  know how its point depends on the sides
+
+- `intPoolSides` of `LagBFunction` (default 0): with 1, a Modification
+  that changes only the sides of some Constraint of the inner `Block` moves
+  the `Solution` of each entry of the global pool by
+  `Solution::follow_sides()`, and an entry so moved and feasible stays in
+  the pool with its linearization recomputed (the dual values of the inner
+  `Block` being kept, as by `global_pool_to_block()`), instead of being
+  deleted if infeasible; the `LagBFunctionMod` of type
+  `AllLinearizationChanged` with shift() NaN names the moved entries, and
+  that of type `GlobalPoolRemoved` the deleted ones, the two in one
+  `GroupModification`; `get_pool_moved()` and `get_pool_purged()` count
+  the entries moved and those deleted by a change of the sides since the
+  construction. `LagBFunction_unit_test` checks it on a `Block` whose
+  `Solution` follows the sides, with `intPoolSides` read from
+  `LagBFCfg-sides.txt`, `Modification_test` that the base class moves
+  nothing, and `Misc_unit_test` the parameter by index and by name
+
 - `SMSpp_load_library()` and `SMSpp_library_symbol()` of `SMSFactory.h`,
   by which a class that wraps an external library opens it when it is
   used instead of linking it, so that the class is built and runs where
@@ -465,6 +488,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DQuadFunction::modify_terms()` instead of one `modify_term()` per
   coordinate, and the primal box in one channel; the master problem is the
   same, it reaches the Solver by fewer Modification
+
+- `intPoolSides` of `LagBFunction` comes after `intPoolQuadMem`, so that
+  `intLastLagBFPar` moves up by one, and with it the indices of the int
+  parameters of the inner `Solver` that `int_par_is()` gives through the
+  `LagBFunction`; the names are unchanged, and so is what happens by
+  default
 
 - `LagBFunction::is_active()` with more than 16 Lagrangian pairs reads the
   position of a Variable in a hash index that `set_dual_pairs()`,

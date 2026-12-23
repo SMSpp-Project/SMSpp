@@ -757,6 +757,37 @@ class LagBFunction : public C05Function , public Block
  * squares kept in each entry (gpool_el::quad_sq). The other entries are
  * updated exactly in both cases. Drives the internal flag f_quad_mem. */
 
+ intPoolSides ,    ///< whether the global pool follows a change of the sides
+ /**< What happens to the global pool when a Modification changes only the
+  * sides of some Constraint of the inner Block [see
+  * Modification::changes_only_sides()], e.g., the deficits of a MCFBlock.
+  * With 1, the Solution of each entry is asked for a copy moved to the
+  * point \f$ x^*( b' ) \f$ that the same structure gives for the new sides
+  * [see Solution::follow_sides()], which a Solution that does not know how
+  * does not make; if is_sol_feasible() of the inner Block (with the
+  * tolerance of strChkCfg) says the copy is feasible, it replaces the
+  * Solution of the entry, whose linearization
+  * \f$ ( g( x^*( b' ) ) , c x^*( b' ) ) \f$ is recomputed (valid since
+  * \f$ x^*( b' ) \f$ is in the new feasible region), and a LagBFunctionMod
+  * of type AllLinearizationChanged with shift() NaN names these entries,
+  * so that a bundle method keeps the other linearizations, all valid for
+  * the new function; the entries deleted, if any, are named by a
+  * LagBFunctionMod of type GlobalPoolRemoved with shift() NaN, which a
+  * bundle method takes as a reset of the component unless told otherwise
+  * (bit 2 of intFrcLstSS of BundleSolver), the two being sent in one
+  * GroupModification. Recomputing an entry writes it in the inner Block,
+  * so that the solution of the last compute() is no longer there and
+  * store_linearization() throws, as it should, that solution being one for
+  * the old sides. Any other entry is checked as it is, and deleted if it
+  * is infeasible, as it is with 0, the default. A LagBFunction gets 1
+  * from a file, e.g., through str_LagBF_CCfg of LagrangianDualSolver.
+  * Only the Solution of the inner Block itself is asked: with nested
+  * Blocks (e.g., the MCFBlock inside the inner Block) no entry follows.
+  * When the LagBFunction is a member of a C05SumFunction (e.g., with
+  * dblCmpAggr of BundleSolver), an entry deleted here deletes the entry
+  * with the same name of the whole sum. Drives the internal flag
+  * f_pool_sides. */
+
  intLastLagBFPar   ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
 		    * to extend the set of int algorithmic parameters. */
@@ -1037,6 +1068,14 @@ class LagBFunction : public C05Function , public Block
   *   at the price of one more value per Variable in each entry and of
   *   reading it when the entry is stored. The entries with a single point
   *   are updated exactly in both cases.
+  *
+  * - intPoolSides [default 0]: if nonzero, a Modification that changes
+  *                            only the sides of some Constraint of the
+  *   inner Block moves the Solution of each entry of the global pool to
+  *   the new sides, if it knows how [see Solution::follow_sides()], and
+  *   the entries so moved stay in the pool with their linearization
+  *   recomputed, instead of being deleted if infeasible [see the
+  *   intPoolSides value of int_par_type_LagBF].
   *
   * The second group comprises:
   *
@@ -1765,6 +1804,29 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the entries of the global pool moved to new sides, since construction
+ /** Returns how many times an entry of the global pool has been moved to
+  * the new sides of the inner Block and kept, its linearization recomputed
+  * [see intPoolSides], since the LagBFunction was constructed. */
+
+ [[nodiscard]] unsigned long get_pool_moved( void ) const {
+  return( f_pool_moved );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the entries of the global pool deleted by a change of the sides
+ /** Returns how many entries of the global pool have been deleted, since the
+  * LagBFunction was constructed, by a Modification that changes only the
+  * sides of some Constraint of the inner Block [see
+  * Modification::changes_only_sides()], whatever the value of intPoolSides:
+  * those that could not be moved [see intPoolSides] or, with 0, all those
+  * that the new sides make infeasible. */
+
+ [[nodiscard]] unsigned long get_pool_purged( void ) const {
+  return( f_pool_purged );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// stores the Solution in position i of the global pool to the Block
  /** Given a position \p i into the global pool, writes back the corresponding
   * Solution into the Block. Only the value of the Variable is the entry's:
@@ -2416,6 +2478,9 @@ class LagBFunction : public C05Function , public Block
   if( par == intPoolQuadMem )   // default: delete the convexified entries
    return( 0 );
 
+  if( par == intPoolSides )     // default: the pool does not follow sides
+   return( 0 );
+
   if( par < intLastLagBFPar )
    return( C05Function::get_dflt_int_par( par ) );
 
@@ -2533,6 +2598,7 @@ class LagBFunction : public C05Function , public Block
    case( intPushCostToOwner ): return( PushCostToOwner ? 1 : 0 );
    case( intPoolExtMem ):      return( f_lazy_eval ? 1 : 0 );
    case( intPoolQuadMem ):     return( f_quad_mem ? 1 : 0 );
+   case( intPoolSides ):       return( f_pool_sides ? 1 : 0 );
    }
 
   return( C05Function::get_dflt_int_par( par ) );
@@ -2679,6 +2745,8 @@ class LagBFunction : public C05Function , public Block
    return( intPoolExtMem );
   if( name == "intPoolQuadMem" )
    return( intPoolQuadMem );
+  if( name == "intPoolSides" )
+   return( intPoolSides );
 
   if( auto is = inner_Solver() )
    return( int_par_is( is->int_par_str2idx( name ) ) );
@@ -2745,11 +2813,11 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 6 > pars =
+  static const std::array< std::string , 7 > pars =
    { "intInnrSlvr", "intNoSol" , "intChkState" , "intPushCostToOwner" ,
-     "intPoolExtMem" , "intPoolQuadMem" };
+     "intPoolExtMem" , "intPoolQuadMem" , "intPoolSides" };
 
-  if( ( idx >= intInnrSlvr ) && ( idx <= intPoolQuadMem ) )
+  if( ( idx >= intInnrSlvr ) && ( idx <= intPoolSides ) )
    return( pars[ idx - intInnrSlvr ] );
 
   if( auto is = inner_Solver() )
@@ -3387,6 +3455,31 @@ class LagBFunction : public C05Function , public Block
 
  bool write_pool_entry( Index k );
 
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes entry i of the global pool in the inner Block, keeping the duals
+ /** Writes the Solution of entry i of the global pool in the inner Block,
+  * as global_pool_to_block() does: the dual values the Block holds are read
+  * in a RowConstraintSolution before the write and written back after it,
+  * and they are not kept if a Constraint of the Block cannot be read so.
+  * LastSolution is set to i. The exceptions of Solution::write() are let
+  * through. */
+
+ void write_keeping_duals( Index i );
+
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// recomputes the linearization of entry i after its Solution has changed
+ /** Called by add_Modification() after the Solution of entry i of the
+  * global pool has been replaced by the one that Solution::follow_sides()
+  * gives [see intPoolSides]: the entry becomes a genuine point (not
+  * convexified), is written in the inner Block with write_keeping_duals(),
+  * and its constant (under eager) and its subgradient cache are recomputed
+  * from there, as store_linearization() does for a fresh solution. Returns
+  * false if the write fails because of a fixed Variable (the
+  * std::domain_error of Solution::write()), the entry being left as moved
+  * and not recomputed. */
+
+ bool refresh_pool_entry( Index i );
+
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// EAGER subgradient: fill g from conv_active without writing the Solution
@@ -3725,6 +3818,18 @@ class LagBFunction : public C05Function , public Block
 			 * parameter: true if each entry of the global pool
   * keeps the convex combination of the squares of the values of the
   * Variable of the DQuadFunction in the Objective [see gpool_el::quad_sq]. */
+
+ bool f_pool_sides = false;
+                        ///< true if the pool follows a change of the sides
+                        /**< The internal form of the intPoolSides parameter:
+			 * true if the entries of the global pool are moved to
+  * the new sides of the inner Block [see Solution::follow_sides()]. */
+
+ unsigned long f_pool_moved = 0;
+                        ///< entries moved to new sides, since construction
+
+ unsigned long f_pool_purged = 0;
+                        ///< entries deleted by a change of the sides
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 

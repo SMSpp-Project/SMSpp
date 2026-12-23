@@ -42,6 +42,14 @@
  * another: the linearization is kept, and the Solution written back in the
  * inner Block gives each Variable that is left the value it had.
  *
+ * A change of the right-hand side of a row of the inner Block is checked to
+ * move the entries of the global pool whose Solution follows the sides with
+ * intPoolSides 1, read from LagBFCfg-sides.txt, recomputing their
+ * linearization, keeping the dual values of the inner Block and issuing
+ * AllLinearizationChanged for the moved entries and GlobalPoolRemoved for
+ * the deleted ones in one GroupModification, and with intPoolSides 0 to
+ * delete every entry the new side cuts off.
+ *
  * A change of the quadratic coefficients of a DQuadFunction Objective is
  * checked to update the constant of each linearization of the global pool
  * with a single point to its cost at the new coefficients, and to delete a
@@ -91,6 +99,7 @@
 #include "DQuadFunction.h"
 #include "FakeSolver.h"
 #include "FRealObjective.h"
+#include "FRowConstraint.h"
 #include "LagBFunction.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
@@ -876,6 +885,349 @@ static void test_no_inner_Solver( void )
 	 " Solver on the inner Block, expected the 1 of the fixture" );
 
  std::cout << "no inner Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/*--------------------------------------------------------------------------*/
+/*------------------ THE GLOBAL POOL FOLLOWING THE SIDES -------------------*/
+/*--------------------------------------------------------------------------*/
+
+/* The inner Block of these tests, a SideBlock, has x0 and x1 in [ 0 , 2 ],
+ * x2 >= 0 (an LB0Constraint) and the row r: x0 + x1 <= 4, which BoxSolver
+ * ignores and which no box vertex violates; the Objective is
+ * x0 + x1 + x2, and the Lagrangian term < y0 , x0 > + < y1 , x1 >. Its
+ * Solution, a SideSolution, holds x and the dual values of r and of the
+ * LB0Constraint, and writes all of them back, as a MCFSolution writes the
+ * potentials and the reduced costs; asked to follow the sides, it takes
+ * the excess of x0 + x1 over the right-hand side of r off x1, or off x0
+ * if x1 is 0, which is the point the test prescribes for the new side. */
+
+struct SideBlock;
+
+class SideSolution : public Solution {
+ public:
+ std::vector< double > x = std::vector< double >( 3 , 0 );
+ double dr = 0;  ///< the dual value of r
+ double dl = 0;  ///< the dual value of the LB0Constraint
+
+ void read( const Block * const block ) override;
+ void write( Block * const block ) override;
+
+ [[nodiscard]] SideSolution * clone( bool empty = false ) const override {
+  auto s = new SideSolution();
+  if( ! empty ) {
+   s->x = x;
+   s->dr = dr;
+   s->dl = dl;
+   }
+  s->is_direction( is_direction() );
+  return( s );
+  }
+
+ [[nodiscard]] Solution * follow_sides( const Block * const block ,
+					const Modification & mod )
+  const override;
+ };
+
+/*--------------------------------------------------------------------------*/
+
+struct SideBlock : public AbstractBlock {
+ std::vector< ColVariable > * x = nullptr;
+ std::vector< BoxConstraint > * box = nullptr;
+ LB0Constraint * lb = nullptr;
+ FRowConstraint * r = nullptr;
+
+ Solution * get_Solution( Configuration * solc = nullptr ,
+			  bool emptys = true ) override {
+  auto s = new SideSolution();
+  if( ! emptys )
+   s->read( this );
+  return( s );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+
+void SideSolution::read( const Block * const block )
+{
+ auto b = static_cast< const SideBlock * >( block );
+ for( Index j = 0 ; j < x.size() ; ++j )
+  x[ j ] = ( *b->x )[ j ].get_value();
+ dr = b->r->get_dual();
+ dl = b->lb->get_dual();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SideSolution::write( Block * const block )
+{
+ auto b = static_cast< SideBlock * >( block );
+ for( Index j = 0 ; j < x.size() ; ++j )
+  ( *b->x )[ j ].set_value( x[ j ] );
+ b->r->set_dual( dr );
+ b->lb->set_dual( dl );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solution * SideSolution::follow_sides( const Block * const block ,
+				       const Modification & mod ) const
+{
+ if( is_direction() )
+  return( nullptr );
+ auto b = static_cast< const SideBlock * >( block );
+ const double excess = x[ 0 ] + x[ 1 ] - b->r->get_rhs();
+ if( excess <= 0 )
+  return( nullptr );
+ auto s = clone();
+ s->x[ x[ 1 ] > 0 ? 1 : 0 ] -= excess;
+ return( s );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the SideBlock inside a LagBFunction, and the outer Block that observes it
+
+struct SideRig {
+ SideBlock * inner;
+ std::vector< ColVariable > x = std::vector< ColVariable >( 3 );
+ std::vector< BoxConstraint > box = std::vector< BoxConstraint >( 2 );
+ LB0Constraint lb;
+ FRowConstraint r;
+ FRealObjective * inner_obj;
+
+ AbstractBlock * outer;
+ std::vector< ColVariable > y = std::vector< ColVariable >( 2 );
+ FRealObjective * outer_obj;
+ LagBFunction * lbf;
+ FakeSolver * fake;
+
+ /// the ComputeConfig of the LagBFunction is read from cfg
+ explicit SideRig( const std::string & cfg ) {
+  inner = new SideBlock();
+  inner->x = & x;
+  inner->box = & box;
+  inner->lb = & lb;
+  inner->r = & r;
+  inner->add_static_variable( x , "x" );
+  inner->add_static_constraint( box , "box" );
+  inner->add_static_constraint( lb , "lb" );
+  inner->add_static_constraint( r , "r" );
+  for( Index j = 0 ; j < 2 ; ++j ) {
+   box[ j ].set_variable( & x[ j ] , eNoMod );
+   box[ j ].set_lhs( 0 , eNoMod );
+   box[ j ].set_rhs( 2 , eNoMod );
+   }
+  lb.set_variable( & x[ 2 ] , eNoMod );
+  r.set_function( new LinearFunction( { { & x[ 0 ] , 1 } , { & x[ 1 ] , 1 } } )
+		  , eNoMod );
+  r.set_lhs( -Inf< double >() , eNoMod );
+  r.set_rhs( 4 , eNoMod );
+  inner_obj = new FRealObjective( inner , new LinearFunction(
+		  { { & x[ 0 ] , 1 } , { & x[ 1 ] , 1 } , { & x[ 2 ] , 1 } } ) );
+  inner_obj->set_sense( Objective::eMin , eNoMod );
+  inner->set_objective( inner_obj , eNoMod );
+
+  outer = new AbstractBlock();
+  outer->add_static_variable( y , "y" );
+
+  lbf = new LagBFunction( inner );
+  auto c = Configuration::deserialize( cfg );
+  auto cc = dynamic_cast< ComputeConfig * >( c );
+  if( ! cc ) {
+   delete c;
+   throw( std::logic_error( cfg + " is not a ComputeConfig" ) );
+   }
+  lbf->set_ComputeConfig( cc );
+  delete cc;
+
+  v_dual_pair dp;
+  for( Index k = 0 ; k < 2 ; ++k )
+   dp.push_back( LagBFunction::dual_pair( & y[ k ] ,
+			    new LinearFunction( { { & x[ k ] , 1 } } ) ) );
+  lbf->set_dual_pairs( std::move( dp ) );
+  lbf->set_par( C05Function::intGPMaxSz , 3 );
+
+  outer_obj = new FRealObjective( outer , lbf );
+  outer_obj->set_sense( Objective::eMax , eNoMod );
+  outer->set_objective( outer_obj , eNoMod );
+  fake = new FakeSolver();
+  outer->register_Solver( fake );
+  }
+
+ /// the point that the inner Solver gives at y is stored as entry name
+ void store( Index name , const std::vector< double > & yv ) {
+  for( Index k = 0 ; k < 2 ; ++k )
+   y[ k ].set_value( yv[ k ] );
+  assert( lbf->compute() == Solver::kOK );
+  assert( lbf->has_linearization() );
+  double g[ 2 ];
+  lbf->get_linearization_coefficients( g );
+  lbf->get_linearization_constant();
+  lbf->store_linearization( name , eNoMod );
+  }
+
+ ~SideRig() {
+  outer->unregister_Solvers( true );
+  lbf->set_ComputeConfig( nullptr );
+  static_cast< FRealObjective * >( outer->get_objective() )->set_function(
+						       nullptr , eNoMod , true );
+  delete outer;
+  delete outer_obj;
+  delete inner_obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// the C05FunctionMod that the LagBFunction has issued, and the groups
+
+struct Issued {
+ std::vector< std::shared_ptr< C05FunctionMod > > alone;
+ std::vector< std::vector< std::shared_ptr< C05FunctionMod > > > groups;
+ };
+
+static Issued issued( SideRig & r )
+{
+ Issued is;
+ for( const auto & mod : r.fake->get_Modification_list() ) {
+  if( auto gm = std::dynamic_pointer_cast< GroupModification >( mod ) ) {
+   std::vector< std::shared_ptr< C05FunctionMod > > sub;
+   for( const auto & m : gm->sub_Modifications() )
+    if( auto cm = std::dynamic_pointer_cast< C05FunctionMod >( m ) )
+     sub.push_back( cm );
+   if( ! sub.empty() )
+    is.groups.push_back( std::move( sub ) );
+   }
+  else
+   if( auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) )
+    is.alone.push_back( cm );
+  }
+ return( is );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static bool is_mod( const std::shared_ptr< C05FunctionMod > & m , int type ,
+		    const Subset & which , bool inf = false )
+{
+ const auto w = m->which();
+ return( ( m->type() == type ) &&
+	 ( inf ? std::isinf( m->shift() ) : std::isnan( m->shift() ) ) &&
+	 ( Subset( w.begin() , w.end() ) == which ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/* With intPoolSides 1 (LagBFCfg-sides.txt), the global pool holds the
+ * points ( 2 , 0 , 0 ), ( 2 , 2 , 0 ) and ( 0 , 0 , 0 ) as entries 0, 1 and
+ * 2, and the right-hand side of r goes from 4 to 1: entry 0 is moved to
+ * ( 1 , 0 , 0 ), whose linearization is ( g , c x ) = ( ( 1 , 0 ) , 1 ),
+ * entry 1 is moved to ( 2 , -1 , 0 ), out of the box, and deleted, entry 2
+ * is feasible as it is. The LagBFunction issues one GroupModification with
+ * AllLinearizationChanged { 0 } and then GlobalPoolRemoved { 1 }, both
+ * with shift() NaN, and the dual values set in the inner Block before the
+ * change are there after it, which the write() of the SideSolution would
+ * otherwise overwrite. With entries 0 and 2 only, the same change issues
+ * AllLinearizationChanged { 0 } alone. With intPoolSides 0 (LagBFCfg-Box.txt)
+ * nothing is moved and GlobalPoolRemoved { 0 , 1 } is issued alone, with
+ * the infinite shift() of a value that the tighter side moves one way only
+ * [see shift_of() in LagBFunction.cpp]. */
+
+static void test_pool_follows_sides( void )
+{
+ // with intPoolSides 1, a move and a deletion
+ {
+  SideRig r( "LagBFCfg-sides.txt" );
+  expect( r.lbf->get_int_par( LagBFunction::intPoolSides ) == 1 ,
+	  "LagBFCfg-sides.txt does not give intPoolSides 1" );
+  r.store( 0 , { -2 , 0 } );
+  r.store( 1 , { -2 , -2 } );
+  r.store( 2 , { 0 , 0 } );
+  r.r.set_dual( 7 );
+  r.lb.set_dual( -5 );
+  r.fake->get_Modification_list().clear();
+  r.r.set_rhs( 1 , eModBlck );
+
+  const auto is = issued( r );
+  expect( is.alone.empty() , "intPoolSides 1: a C05FunctionMod is issued "
+	  "outside of the GroupModification" );
+  expect( ( is.groups.size() == 1 ) && ( is.groups[ 0 ].size() == 2 ) &&
+	  is_mod( is.groups[ 0 ][ 0 ] ,
+		  C05FunctionMod::AllLinearizationChanged , { 0 } ) &&
+	  is_mod( is.groups[ 0 ][ 1 ] , C05FunctionMod::GlobalPoolRemoved ,
+		  { 1 } ) ,
+	  "intPoolSides 1: not one GroupModification with "
+	  "AllLinearizationChanged { 0 } and GlobalPoolRemoved { 1 }, "
+	  "shift() NaN" );
+  expect( ( r.lbf->get_pool_moved() == 1 ) &&
+	  ( r.lbf->get_pool_purged() == 1 ) ,
+	  "intPoolSides 1: moved " + std::to_string( r.lbf->get_pool_moved() )
+	  + " and purged " + std::to_string( r.lbf->get_pool_purged() ) +
+	  ", expected 1 and 1" );
+  expect( ( r.r.get_dual() == 7 ) && ( r.lb.get_dual() == -5 ) ,
+	  "intPoolSides 1: the dual values of the inner Block are " +
+	  std::to_string( r.r.get_dual() ) + " and " +
+	  std::to_string( r.lb.get_dual() ) + ", not 7 and -5" );
+
+  std::vector< double > g( 2 );
+  r.lbf->get_linearization_coefficients( g.data() , Block::INFRange , 0 );
+  const double a0 = r.lbf->get_linearization_constant( 0 );
+  expect( equal( g[ 0 ] , 1 ) && equal( g[ 1 ] , 0 ) && equal( a0 , 1 ) ,
+	  "intPoolSides 1: the moved entry has g = ( " +
+	  std::to_string( g[ 0 ] ) + " , " + std::to_string( g[ 1 ] ) +
+	  " ) and constant " + std::to_string( a0 ) +
+	  ", expected ( 1 , 0 ) and 1" );
+  expect( std::isnan( r.lbf->get_linearization_constant( 1 ) ) ,
+	  "intPoolSides 1: the deleted entry is still there" );
+  expect( equal( r.lbf->get_linearization_constant( 2 ) , 0 ) ,
+	  "intPoolSides 1: the entry that stays has changed" );
+  }
+
+ // with intPoolSides 1, a move and no deletion
+ {
+  SideRig r( "LagBFCfg-sides.txt" );
+  r.store( 0 , { -2 , 0 } );
+  r.store( 2 , { 0 , 0 } );
+  r.fake->get_Modification_list().clear();
+  r.r.set_rhs( 1 , eModBlck );
+
+  const auto is = issued( r );
+  expect( is.groups.empty() && ( is.alone.size() == 1 ) &&
+	  is_mod( is.alone[ 0 ] , C05FunctionMod::AllLinearizationChanged ,
+		  { 0 } ) ,
+	  "intPoolSides 1 with no deletion: not AllLinearizationChanged "
+	  "{ 0 } alone" );
+  expect( ( r.lbf->get_pool_moved() == 1 ) &&
+	  ( r.lbf->get_pool_purged() == 0 ) ,
+	  "intPoolSides 1 with no deletion: moved " +
+	  std::to_string( r.lbf->get_pool_moved() ) + " and purged " +
+	  std::to_string( r.lbf->get_pool_purged() ) + ", expected 1 and 0" );
+  }
+
+ // with intPoolSides 0, the deletion of all that the new side cuts off
+ {
+  SideRig r( "LagBFCfg-Box.txt" );
+  expect( r.lbf->get_int_par( LagBFunction::intPoolSides ) == 0 ,
+	  "LagBFCfg-Box.txt does not leave intPoolSides at 0" );
+  r.store( 0 , { -2 , 0 } );
+  r.store( 1 , { -2 , -2 } );
+  r.store( 2 , { 0 , 0 } );
+  r.fake->get_Modification_list().clear();
+  r.r.set_rhs( 1 , eModBlck );
+
+  const auto is = issued( r );
+  expect( is.groups.empty() && ( is.alone.size() == 1 ) &&
+	  is_mod( is.alone[ 0 ] , C05FunctionMod::GlobalPoolRemoved ,
+		  { 0 , 1 } , true ) ,
+	  "intPoolSides 0: not GlobalPoolRemoved { 0 , 1 } alone, with "
+	  "the infinite shift of a value that moves one way only" );
+  expect( ( r.lbf->get_pool_moved() == 0 ) &&
+	  ( r.lbf->get_pool_purged() == 2 ) ,
+	  "intPoolSides 0: moved " + std::to_string( r.lbf->get_pool_moved() )
+	  + " and purged " + std::to_string( r.lbf->get_pool_purged() ) +
+	  ", expected 0 and 2" );
+  }
+
+ std::cout << "global pool following the sides: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2376,6 +2728,7 @@ int main( int argc , char ** argv )
  test_cost_cancellation();
  for( int how : { 0 , 1 , 2 } )
   test_pool_follows_removed_variables( how );
+ test_pool_follows_sides();
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );

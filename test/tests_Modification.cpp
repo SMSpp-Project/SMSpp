@@ -27,7 +27,8 @@
  * checks what changes() says of the Modification of the core and what the
  * static methods of Modification read from it, and that a Block passes a
  * Solver only the kinds of Modification it reads [see
- * Solver::concerned_by()], and what Solution::adapt() answers to them.
+ * Solver::concerned_by()], and what Solution::adapt() answers to them, and
+ * that Solution::follow_sides() of the base class moves nothing.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -3440,6 +3441,42 @@ static void test_adapt( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* What Solution::follow_sides() answers in the base class: nullptr, for a
+ * change of the sides of a row as for anything else, and for a
+ * ColVariableSolution as for a :Solution that says nothing of itself, the
+ * Solution being left as it was. */
+
+static void test_follow_sides( void )
+{
+ Rig r;
+ auto x = kept( new ColVariable );
+ r.block->add_static_variable( *x , "x" );
+ auto row = kept( new FRowConstraint );
+ r.block->add_static_constraint( *row , "r" );
+ row->set_function( new LinearFunction( { { x , 1 } } ) , eNoMod );
+ row->set_rhs( 2 , eNoMod );
+ x->set_value( 1 );
+
+ ColVariableSolution sol;
+ sol.read( r.block );
+ GenericSolution gen;
+
+ r.clear();
+ row->set_rhs( 0.5 , eModBlck );
+ assert( r.got().size() == 1 );
+ const auto & mod = *r.got().front();
+ assert( mod.changes_only_sides() );
+
+ assert( sol.follow_sides( r.block , mod ) == nullptr );
+ assert( gen.follow_sides( r.block , mod ) == nullptr );
+ assert( sol.follow_sides( r.block , NBModification( r.block ) ) ==
+	 nullptr );
+ x->set_value( 3 );
+ sol.write( r.block );
+ assert( x->get_value() == 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -3466,6 +3503,7 @@ int main( void )
  test_concern_global_LB();
  test_function_concerned();
  test_adapt();
+ test_follow_sides();
 
  while( ! given.empty() )
   given.pop_back();

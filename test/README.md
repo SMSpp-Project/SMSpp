@@ -101,7 +101,8 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   and on a channel, and the type and content of the `Modification`; and that
   under eDryRun the modifying methods of those classes and of
   `DQuadFunction`, `QuadFunction`, `PolyhedralFunction`, `LagBFunction`,
-  `BendersBFunction` and `C05SumFunction` change nothing and issue nothing.
+  `BendersBFunction` and `C05SumFunction` change nothing and issue nothing,
+  and that `Solution::follow_sides()` of the base class moves nothing.
 - `BlockModification_unit_test` covers the Modification a `Block` issues when
   dynamic `Variable` and `Constraint` are added and removed, the parameter
   that says if, how and where a Modification is issued, the channels that
@@ -127,8 +128,11 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   twice), added and removed (all of them, a `Range`, a `Subset`, a single
   one), and on the edge cases of those methods; `intPushCostToOwner`
   changed after `compute()` on an inner Block with a sub-Block, the
-  parameters of the inner Solver reaching a new one, and the cutoffs and
-  the accuracy after a NaN.
+  parameters of the inner Solver reaching a new one, the cutoffs and the
+  accuracy after a NaN, and the global pool that follows a change of the
+  sides with `intPoolSides` 1, read from `LagBFCfg-sides.txt` (the entries
+  moved and recomputed, the dual values of the inner Block kept, the
+  Modification issued), against `intPoolSides` 0.
 - `BendersBFunction_unit_test` covers `BendersBFunction` and `BendersBlock`:
   the rows added, modified and deleted with the Modification they issue, the
   small entries of the matrix set to 0 by `dblAZeroAbs` and `dblAZeroRel`,
@@ -151,7 +155,7 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   parameters; it also checks that every `set_par()` and `get_*_par()`, by
   index and by name, is there on the static type of each class of the core
   that redefines some of them, and that a double reaches the version of the
-  double.
+  double, and `intPoolSides` of `LagBFunction` by index and by name.
 - `NetCDF_test` covers the round trips through the netCDF format of the rows,
   the bounds and the `FRealObjective` of an `AbstractBlock`, of the
   `PolyhedralFunctionBlock`, of the `BendersBFunction` with its sub-Block and

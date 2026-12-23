@@ -456,6 +456,50 @@ class Solution
   }
 
 /*--------------------------------------------------------------------------*/
+ /// moves this Solution to the new sides of the Constraint of its Block
+ /** Tells this Solution that the Modification \p mod has changed only the
+  * sides of some Constraint of the given Block, which is the Block of this
+  * Solution [see Modification::changes_only_sides()], and that the Block
+  * already holds the new ones. A Solution that knows how its point depends
+  * on the sides through a structure that does not change with them returns
+  * a new Solution, owned by the caller, holding the point that the same
+  * structure gives for the new sides, this Solution being left as it is:
+  * for a basic solution of a Linear Program, with basis matrix B and the
+  * nonbasic columns N at their bounds \f$ x_N \f$, this is
+  * \f$ x_B = B^{-1} ( b' - N x_N ) \f$, which for the flow of a MCFBlock is
+  * the flow of the same spanning forest for the new deficits. Whether that
+  * point is feasible, i.e., within the bounds, is for is_sol_feasible() of
+  * the Block to say, not for this method. Any point of the new feasible
+  * region gives a valid linearization of a Lagrangian function of the
+  * Block, which is why the global pool of LagBFunction uses it [see
+  * LagBFunction::intPoolSides].
+  *
+  * The sides are read from \p block, not from \p mod, so that the method
+  * can be called once for each of the Modification that say the same
+  * change (the abstract and the physical one of a MCFBlock): the point is
+  * always recomputed, and a new Solution is returned only if some value
+  * changes, so that the second call finds the same point and returns
+  * nullptr. A direction is never moved, the recession cone not depending
+  * on the sides. Unlike adapt(), which keeps the values and only drops
+  * those of elements that are gone, this method gives another point, and
+  * it copies nothing when it returns nullptr.
+  *
+  * The method in the base class returns nullptr: the Solution does not
+  * know how its point depends on the sides.
+  *
+  * @param block the Block of this Solution, whose sides have changed
+  *
+  * @param mod the Modification that has changed them, which a Solution
+  *        may use to limit the work to the rows it says have changed; the
+  *        sides are read from \p block all the same */
+
+ [[nodiscard]] virtual Solution * follow_sides( const Block * const block ,
+						const Modification & mod )
+  const {
+  return( nullptr );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// what adapt() did to the Solution
  enum adapt_result {
   kUnchanged = 0 ,  ///< the Solution is as it was, and still fits the Block

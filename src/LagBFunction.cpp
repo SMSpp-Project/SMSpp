@@ -839,6 +839,9 @@ void LagBFunction::set_par( idx_type par , int value )
     for( auto & el : g_pool )
      el.quad_sq = {};
    break;
+  case( intPoolSides ):  // intPoolSides - - - - - - - - - - - - - - - - - - -
+   f_pool_sides = ( value != 0 );
+   break;
   case( intPushCostToOwner ): // intPushCostToOwner - - - - - - - - - - - - -
    if( const bool new_val = ( value != 0 ) ; PushCostToOwner != new_val ) {
     if( get_inner_block() && ( ! v_Obj.empty() ) )
@@ -1602,6 +1605,9 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
    f_Lc = -1;     // the Lipschitz constant must be computed
   Index cnt = 0;  // how many linearizations are there
   Subset which;   // which ones get eliminated
+  Subset moved;   // which ones are moved to the new sides [see intPoolSides]
+  const bool sides = mod->changes_only_sides();
+  const bool follow = f_pool_sides && sides;
 
   // only run the elimination loop if Solution are there, otherwise assume
   // the worst and remove everything, which the Solver above has to be told
@@ -1628,6 +1634,25 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
       feas = ( adapt_to_structure( g_pool[ i ].sol , v_Block.front() ,
 				   mod.get() ) != Solution::kInvalid );
 
+     // with intPoolSides, the Solution is asked for a copy moved to the new
+     // sides; if feasible it replaces the original, which is deleted only
+     // once the entry is recomputed, and is put back otherwise, so that the
+     // handlers of eColumnPurged below always get the original point
+     if( feas && follow )
+      if( auto moved_sol = g_pool[ i ].sol->follow_sides( v_Block.front() ,
+							   *mod ) ) {
+       if( check_Solution( moved_sol ) ) {
+	std::swap( g_pool[ i ].sol , moved_sol );  // moved_sol is the original
+	if( refresh_pool_entry( i ) ) {
+	 delete moved_sol;
+	 moved.push_back( i );
+	 continue;
+	 }
+	std::swap( g_pool[ i ].sol , moved_sol );  // the original back
+	}
+       delete moved_sol;
+       }
+
      // check it's still a feasible solution/direction: the Solution says
      // which of the two it is and the Block answers with one method
      if( feas && what )
@@ -1651,15 +1676,40 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
    update_f_max_glob();
    }
 
-  // if somebody is listening (assuming issueMod == eModBlck), issue a
-  // LagBFunctionMod; the Modification is forwarded to the father anyway.
-  // If the Modification did not require the check, what it changes has
-  // already been told [see guts_of_guts_of_add_Modification()], and only
-  // the entries that could not be adapted, if any, are: the LagBFunctionMod
-  // says that the structure of the inner Block has changed (32), with no
-  // shift
-  if( f_Observer && f_Observer->issue_mod( eModBlck ) &&
-      ( what || ( ! which.empty() ) ) ) {
+  f_pool_moved += moved.size();
+  if( sides )
+   f_pool_purged += which.size();
+
+  // if some entries have been moved, issue a LagBFunctionMod of type
+  // AllLinearizationChanged naming them, with shift() NaN since the value of
+  // the function has changed, and, if some entries have been deleted, the
+  // GlobalPoolRemoved naming them, the two in one GroupModification
+  if( ( ! moved.empty() ) && f_Observer &&
+      f_Observer->issue_mod( eModBlck ) ) {
+   const bool removed = ! which.empty();
+   auto nchnl = removed ? f_Observer->open_channel( chnl ) : chnl;
+   f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
+		     this , C05FunctionMod::AllLinearizationChanged ,
+		     std::move( moved ) , what , C05FunctionMod::NaNshift ,
+		     true ) , nchnl );
+   if( removed ) {
+    f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
+		      this , C05FunctionMod::GlobalPoolRemoved ,
+		      std::move( which ) , what , C05FunctionMod::NaNshift ,
+		      true ) , nchnl );
+    f_Observer->close_channel( nchnl );
+    }
+   }
+  else
+   // otherwise, if somebody is listening (assuming issueMod == eModBlck),
+   // issue a LagBFunctionMod; the Modification is forwarded to the father
+   // anyway. If the Modification did not require the check, what it
+   // changes has already been told [see guts_of_guts_of_add_Modification()],
+   // and only the entries that could not be adapted, if any, are: the
+   // LagBFunctionMod says that the structure of the inner Block has changed
+   // (32), with no shift
+   if( f_Observer && f_Observer->issue_mod( eModBlck ) &&
+       ( what || ( ! which.empty() ) ) ) {
    // issue a LagBFunctionMod: if some linearizations have been removed it has
    // type() == GlobalPoolRemoved, otherwise it has type() == NothingChanged
    // note: the explicit definition of type here was originally avoided by
@@ -5708,6 +5758,14 @@ void LagBFunction::global_pool_to_block( Index i )
  // point that is not the one asked for, and a caller reconstructing a
  // solution out of the components gets a mixture of two
 
+ write_keeping_duals( i );
+
+ }  // end( LagBFunction::global_pool_to_block )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::write_keeping_duals( Index i )
+{
  // the dual values the Block holds are kept [see the comments in the .h]
  auto blck = v_Block.front();
  RowConstraintSolution duals;
@@ -5725,7 +5783,38 @@ void LagBFunction::global_pool_to_block( Index i )
  if( keep )
   duals.write( blck );
 
- }  // end( LagBFunction::global_pool_to_block )
+ }  // end( LagBFunction::write_keeping_duals )
+
+/*--------------------------------------------------------------------------*/
+
+bool LagBFunction::refresh_pool_entry( Index i )
+{
+ auto & el = g_pool[ i ];
+ el.convexified = false;  // the moved point is a genuine one
+ el.value = 0;
+ el.conv_active.clear();
+ el.quad_sq.clear();
+
+ // the point is written with the dual values of the Block kept, which may
+ // be those a Solver attached to an ancestor has left there; a fixed
+ // Variable at another value stops the write, as in write_pool_entry()
+ try {
+  write_keeping_duals( i );
+  }
+ catch( const std::domain_error & ) {
+  LastSolution = g_pool.size();  // what the Block holds is nobody's
+  return( false );
+  }
+
+ // the Block holds the point of entry i: the constant (c x' with the
+ // original costs) and the subgradient cache are read from there
+ if( ! f_lazy_eval )
+  el.value = get_linearization_constant( i );
+ populate_conv_active( i );
+ populate_quad_sq( i );
+ return( true );
+
+ }  // end( LagBFunction::refresh_pool_entry )
 
 /*--------------------------------------------------------------------------*/
 

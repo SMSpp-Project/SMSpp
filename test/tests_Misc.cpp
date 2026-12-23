@@ -1577,6 +1577,33 @@ static void test_parameter_overloads( void )
  assert( dq.set_par( "intGPMaxSz" , 0 ) );
  assert( dq.get_int_par( "intGPMaxSz" ) == 0 );
 
+ // intPoolSides of LagBFunction, by index and by name, after the others
+ // and before intLastLagBFPar
+ LagBFunction lbf;
+ const idx_type ps = LagBFunction::intPoolSides;
+ static_assert( LagBFunction::intPoolSides ==
+		LagBFunction::intPoolQuadMem + 1 );
+ static_assert( LagBFunction::intLastLagBFPar ==
+		LagBFunction::intPoolSides + 1 );
+ expect( lbf.get_dflt_int_par( ps ) == 0 ,
+	 "LagBFunction: intPoolSides is not 0 by default" );
+ expect( lbf.get_int_par( ps ) == 0 ,
+	 "LagBFunction: intPoolSides does not start at its default" );
+ lbf.set_par( ps , 1 );
+ expect( lbf.get_int_par( ps ) == 1 ,
+	 "LagBFunction: intPoolSides is not kept by index" );
+ expect( lbf.get_int_par( "intPoolSides" ) == 1 ,
+	 "LagBFunction: intPoolSides is not read by name" );
+ expect( lbf.int_par_str2idx( "intPoolSides" ) == ps ,
+	 "LagBFunction: the name intPoolSides has a wrong index" );
+ expect( lbf.int_par_idx2str( ps ) == "intPoolSides" ,
+	 "LagBFunction: the index of intPoolSides has a wrong name" );
+ expect( lbf.int_par_idx2str( LagBFunction::intPoolQuadMem ) ==
+	 "intPoolQuadMem" , "LagBFunction: intPoolQuadMem has moved" );
+ assert( lbf.set_par( "intPoolSides" , 0 ) );
+ expect( lbf.get_int_par( ps ) == 0 ,
+	 "LagBFunction: intPoolSides is not kept by name" );
+
  std::cout << "set_par() and get_*_par() overloads: done" << std::endl;
  }
 
