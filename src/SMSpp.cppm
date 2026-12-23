@@ -335,6 +335,11 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::SMSpp_classname_normalise;
  using SMSpp_di_unipi_it::SMSpp_factory_mutex;
  using SMSpp_di_unipi_it::SMSpp_load_plugin;
+ using SMSpp_di_unipi_it::SMSpp_load_library;
+ using SMSpp_di_unipi_it::SMSpp_library_function;
+ using SMSpp_di_unipi_it::SMSpp_library_symbol;
+ using SMSpp_di_unipi_it::SMSpp_set_usable;
+ using SMSpp_di_unipi_it::SMSpp_is_usable;
 
  // SMSStreams.h
  using SMSpp_di_unipi_it::eatcomments;

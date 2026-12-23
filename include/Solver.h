@@ -629,7 +629,10 @@ class Solver : public ThinComputeInterface
   * The name is normalised as new_Solver() normalises it, hence the same
   * spellings work here. As new_Solver(), it loads the plugin that registers
   * the :Solver if the program is not linked to it, and a plugin that cannot
-  * be loaded does not hold it [see SMSpp_load_plugin()].
+  * be loaded does not hold it [see SMSpp_load_plugin()]. A :Solver that
+  * opens an external library when it is used, and has told the factory how
+  * to know whether that library is there, is held only if it is [see
+  * SMSpp_set_usable()].
   *
   * @param classname The name of the :Solver class asked about. */
 
@@ -637,7 +640,7 @@ class Solver : public ThinComputeInterface
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
   if( find_in_factory( classname_ ) )
-   return( true );
+   return( SMSpp_is_usable( classname_ ) );
   // not linked: the plugin that registers it, if any [see SMSFactory.h]
   try {
    SMSpp_load_plugin( classname_ );
@@ -645,7 +648,7 @@ class Solver : public ThinComputeInterface
   catch( const std::runtime_error & ) {
    return( false );
    }
-  return( bool( find_in_factory( classname_ ) ) );
+  return( find_in_factory( classname_ ) && SMSpp_is_usable( classname_ ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -815,6 +818,7 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
 
  using ThinComputeInterface::set_par;  // restore the hidden overloaded methods
+ using ThinComputeInterface::get_str_par;
 
  /// move the string parameters of Solver
  /** Move in the string parameters specific of Solver, together with

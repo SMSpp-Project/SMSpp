@@ -355,6 +355,10 @@ class C05SumFunction : public C05Function , public Observer
 /*--------------- METHODS FOR HANDLING THE PARAMETERS ----------------------*/
 /*--------------------------------------------------------------------------*/
 
+ using C05Function::set_par;  // restore the hidden overloaded methods
+ using C05Function::get_int_par;
+ using C05Function::get_dbl_par;
+
  void set_par( idx_type par , int value ) override;
 
  void set_par( idx_type par , double value ) override;

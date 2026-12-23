@@ -134,7 +134,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   `AbstractBlock`, read from `R3BSCfg-dual.txt`, whose primal solution comes
   back with `intR3BDualSol`), and what the base `Solver` does by itself:
   registration, the queue of Modification and the tables of the
-  parameters.
+  parameters; it also checks that every `set_par()` and `get_*_par()`, by
+  index and by name, is there on the static type of each class of the core
+  that redefines some of them, and that a double reaches the version of the
+  double.
 - `NetCDF_test` covers the round trips through the netCDF format of the rows,
   the bounds and the `FRealObjective` of an `AbstractBlock`, of the
   `PolyhedralFunctionBlock`, of the `BendersBFunction` with its sub-Block and

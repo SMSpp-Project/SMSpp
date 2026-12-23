@@ -46,7 +46,9 @@
  * twice), added and removed (all of them, a Range, an ordered and an
  * unordered Subset, a single one), and on the edge cases of those methods
  * (empty Range and Subset, a Range past the end, a wrong index, no pair at
- * all).
+ * all). With more than 16 pairs, the position that is_active() gives for
+ * each multiplier is checked after each of these changes, with an Observer
+ * and without.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -1525,8 +1527,98 @@ static void test_quad_var_removal( int extmem , int quadmem , bool sbst )
 
 /*--------------------------------------------------------------------------*/
 
+/*--------------------------------------------------------------------------*/
+/* With more than 16 Lagrangian pairs is_active() reads the position of a
+ * multiplier in an index that the methods changing the pairs keep: after
+ * each of set_dual_pairs(), add_dual_pairs(), remove_variable() and
+ * remove_variables() (a Range, an ordered and an unordered Subset), both
+ * with an Observer and without, the position it gives for each multiplier
+ * is checked against the one found by looking through get_active_var(),
+ * also when the pairs go under 16 and over again. */
+
+static void test_is_active_index( bool observed )
+{
+ const Index m = 40;
+ std::vector< ColVariable > ym( m );  // outlives the Block of f
+ Fixture f;
+ f.outer->add_static_variable( ym , "ym" );
+
+ auto pair = [ & ]( Index k ) {
+  LinearFunction::v_coeff_pair cp;
+  for( Index j = 0 ; j < c_cost.size() ; ++j )
+   cp.push_back( { & ( *f.x )[ j ] , c_A[ k % 2 ][ j ] } );
+  return( LagBFunction::dual_pair( & ym[ k ] ,
+			 new LinearFunction( std::move( cp ) , c_b[ k % 2 ] ) ) );
+  };
+
+ const std::string who = observed ? " (with an Observer)" : "";
+ auto check = [ & ]( const std::string & when ) {
+  for( Index k = 0 ; k < m ; ++k ) {
+   Index pos = Inf< Index >();
+   for( Index i = 0 ; i < f.lbf->get_num_active_var() ; ++i )
+    if( f.lbf->get_active_var( i ) == & ym[ k ] ) {
+     pos = i;
+     break;
+     }
+   const Index got = f.lbf->is_active( & ym[ k ] );
+   if( got != pos ) {
+    expect( false , "is_active( ym[ " + std::to_string( k ) + " ] ) = " +
+	    std::to_string( got ) + " " + when + who + ", expected " +
+	    std::to_string( pos ) );
+    return;
+    }
+   }
+  };
+
+ v_dual_pair dp;
+ for( Index k = 0 ; k < 20 ; ++k )
+  dp.push_back( pair( k ) );
+ f.lbf->set_dual_pairs( std::move( dp ) );
+ if( observed )
+  f.observe();
+ check( "after set_dual_pairs()" );
+
+ dp.clear();
+ for( Index k = 20 ; k < m ; ++k )
+  dp.push_back( pair( k ) );
+ f.lbf->add_dual_pairs( std::move( dp ) );
+ check( "after add_dual_pairs()" );
+
+ f.lbf->remove_variable( 5 );
+ check( "after remove_variable( 5 )" );
+
+ f.lbf->remove_variables( Range( 3 , 10 ) );
+ check( "after remove_variables( Range( 3 , 10 ) )" );
+
+ f.lbf->remove_variables( Subset( { 0 , 7 , 8 , 20 } ) , true );
+ check( "after remove_variables() of an ordered Subset" );
+
+ f.lbf->remove_variables( Subset( { 15 , 1 , 12 } ) , false );
+ check( "after remove_variables() of an unordered Subset" );
+
+ // under 16 pairs and then over again
+ f.lbf->remove_variables( Range( 0 , 12 ) );
+ check( "after going under 16 pairs" );
+
+ dp.clear();
+ for( Index k : { 0 , 3 , 4 , 6 , 7 , 8 , 9 , 10 , 11 , 12 } )
+  dp.push_back( pair( k ) );
+ f.lbf->add_dual_pairs( std::move( dp ) );
+ check( "after going over 16 pairs again" );
+
+ f.lbf->remove_variables( Subset( { 2 , 9 } ) , true );
+ check( "after the last remove_variables()" );
+
+ std::cout << "is_active() with more than 16 pairs" << who << ": done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
+ test_is_active_index( false );
+ test_is_active_index( true );
  test_empty_dual_pairs();
  test_add_then_remove_all();
  test_set_dual_pairs_twice();

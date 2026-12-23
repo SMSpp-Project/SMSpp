@@ -1240,10 +1240,13 @@ class MasterProblemBlock : public Block {
   * while pure level uses d* = -eta z* because the level row multiplier carries
   * the aggregate mass. \p k is the index of the component among all of them,
   * the easy ones included [see the is_easy of configure()], which is the
-  * index among the hard ones when there are no easy ones; for an easy
-  * component the value at x_bar + d* is returned, which the master knows
-  * exactly, rather than a predicted decrease. Meaningful only after
-  * solve_master(). */
+  * index among the hard ones when there are no easy ones. For an easy
+  * component of the dual MP it is instead the value of the component at the
+  * tentative point x_bar + d*, which the master knows exactly: the Objective
+  * of its inner Block and of the sub-Block of the latter, each multiplied by
+  * its weight as seen from the master [see Block::get_objective_weight()],
+  * as the Solver of the master does, plus the Lagrangian term. Meaningful
+  * only after solve_master(). */
 
  [[nodiscard]] double get_FiBLambda( int k = -1 ) const;
 

@@ -680,6 +680,10 @@ class BendersBFunction : public C05Function , public Block {
   }
 
 /*--------------------------------------------------------------------------*/
+ using C05Function::set_par;  // restore the hidden overloaded methods
+ using C05Function::get_int_par;
+ using C05Function::get_dbl_par;
+
  /// set a given integer (int) numerical parameter
  /** Set a given integer (int) numerical parameter. BendersBFunction takes
   * care of the following parameters:
@@ -2045,6 +2049,8 @@ class BendersBFunction : public C05Function , public Block {
 /*--------------------------------------------------------------------------*/
 /** @name Saving the data of the BendersBFunction
  *  @{ */
+
+ using Block::print;  // restore the hidden overloaded methods
 
  /// print information about the BendersBFunction on an ostream
  /** Prints some very basuc information about the BendersBFunction; vlvl is

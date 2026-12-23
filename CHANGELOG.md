@@ -35,6 +35,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names, so that a solver can build from the pools of the members the
   largest linearization of the group at a point and store it
 
+- `SMSpp_load_library()` and `SMSpp_library_symbol()` of `SMSFactory.h`,
+  by which a class that wraps an external library opens it when it is
+  used instead of linking it, so that the class is built and runs where
+  the library is not there: the names of the library are tried in the
+  directories given and then where the system looks for libraries, with
+  the decorations of the system, and the library stays loaded until the
+  end
+
+- `SMSpp_set_usable()` and `SMSpp_is_usable()` of `SMSFactory.h`, by which
+  a class that opens an external library when it is used tells the
+  factories how to know whether the library is there, and
+  `Solver::has_Solver()` answers false for a `:Solver` whose library is
+  not there, so that who picks the first `:Solver` of a configuration that
+  can be used (e.g., `MMCFMaxMinSolver`, and the tests) passes over it
+
+- `Misc_unit_test` checks that each class of the core that redefines some
+  `set_par()` or `get_*_par()` has all of them, by index and by name, and
+  that a double reaches the version of the double
+
 - `LagBFunction::computed_at_current_point()`, true if the last `compute()`
   was done at the current values of the active Variable, i.e., if what the
   inner Solver holds (e.g., its dual solution) belongs to the current
@@ -330,6 +349,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coordinate, and the primal box in one channel; the master problem is the
   same, it reaches the Solver by fewer Modification
 
+- `LagBFunction::is_active()` with more than 16 Lagrangian pairs reads the
+  position of a Variable in a hash index that `set_dual_pairs()`,
+  `add_dual_pairs()` and the `remove_variable[s]()` keep, rather than
+  walking the pairs, so that a batch of k queries over m pairs costs O( k )
+  rather than O( k m ); as it only reads, any number of threads can query
+  the same `LagBFunction` at once
+
 - The Doxygen of `CDASolver::has_dual_solution()`, of `kStopIter` and of
   `kStopTime` gives the contract of a stop: a CDASolver that has a dual
   solution after kStopIter or kStopTime gives it at the dual point of its
@@ -561,6 +587,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   active Variable, `set_mapping()` included, which kept the constants of the
   old mapping; the no-good cuts, stored with their coefficients alone, keep
   them until they are deleted
+
+- `MasterProblemBlock::get_FiBLambda()` and `get_aggregated_alpha()` give
+  the value of an easy component with the weight of each `Objective` of its
+  inner `Block` as seen from the master [see `Block::get_objective_weight()`],
+  as its `:Solver` does, while they ignored the weights (since SMS++ 0.9.0)
+
+- `BoxSolver`, `DQuadFunction`, `PolyhedralFunction`, `C05SumFunction`,
+  `LagBFunction`, `BendersBFunction`, `FRealObjective`, `FRowConstraint`,
+  `R3BSolver` and `Solver` keep in view all the `set_par()` and
+  `get_*_par()` of their base, by index and by name, which those they
+  redefine hid when the class is the static type of the call (e.g.,
+  `set_par( "intMaxIter" , 5 )` did not compile); a double given by index to
+  a `BoxSolver` or a `DQuadFunction`, which only redefine the int version,
+  was converted to int (e.g., `set_par( CDASolver::dblRelAcc , 1e-7 )`
+  passed 0 to it). `LagBFunction` and `BendersBFunction` also keep in view
+  the `Block::print()` they do not redefine
 
 - `LagBFunction::global_pool_to_block()` writes into the inner Block only
   the values of its Variable and keeps the dual values of its Constraint,
