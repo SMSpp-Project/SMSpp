@@ -3060,6 +3060,60 @@ double MasterProblemBlock::get_component_mass( int k ) const
 
 /*--------------------------------------------------------------------------*/
 
+bool MasterProblemBlock::get_aggregate_combination(
+                    int k , std::vector< std::pair< int , double > > & comb ,
+                    double eps , bool all_rows ) const
+{
+ comb.clear();
+ if( k < 0 || k >= int( HardCmps.size() ) )
+  return( false );
+
+ const auto * pfb =
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ if( ! pfb )
+  return( false );
+
+ auto & poly =
+  const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
+
+ // the rows with a positive multiplier, by slot, and the masses of the
+ // diagonal and of the vertical ones
+ std::vector< bool > vert;
+ double diag_mass = 0.0;
+ double vert_mass = 0.0;
+ for( int s = 0 ; s < int( slot_owner.size() ) ; ++s ) {
+  if( slot_owner[ s ] != k )
+   continue;
+  const auto loc = PolyhedralFunction::Index( slot_local[ s ] );
+  const double th = pfb->get_row_multiplier( loc );
+  if( ! ( th > 0.0 ) )
+   continue;
+  const bool v = poly.is_row_vertical( loc );
+  ( v ? vert_mass : diag_mass ) += th;
+  comb.emplace_back( s , th );
+  vert.push_back( v );
+  }
+
+ // a convex combination of the diagonal rows, with the vertical ones on the
+ // same scale if all_rows; else a convex one of the vertical rows
+ const bool vertical = ! ( diag_mass > eps );
+ const double mass = vertical ? vert_mass : diag_mass;
+ if( ! ( mass > eps ) ) {
+  comb.clear();
+  return( vertical );
+  }
+
+ std::size_t j = 0;
+ for( std::size_t i = 0 ; i < comb.size() ; ++i )
+  if( vertical ? vert[ i ] : ( all_rows || ! vert[ i ] ) )
+   comb[ j++ ] = { comb[ i ].first , comb[ i ].second / mass };
+ comb.resize( j );
+
+ return( vertical );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 double MasterProblemBlock::get_alpha( int k , int slot ) const
 {
  if( k < 0 || k >= int( HardCmps.size() ) )

@@ -1196,13 +1196,16 @@ class MasterProblemBlock : public Block {
   *
   * \p k in [0, NoHardCmps) gives Sigma_k divided by the mass of the rows of
   * component k [see get_component_mass()], as
-  * get_aggregated_subgradient( k ) is, in both forms. \p k == -1 (default)
-  * gives the total: in the dual MP it adds to the sum over the hard
-  * components the error F( x_bar ) - LB of the global lower bound row with
-  * its multiplier r, the slacks at x_bar of the box and of the linear
-  * constraints with their multipliers and the part of the easy components,
-  * and divides by aggregate_mass(), save under
-  * #kProximal, where it is read from the objective of the master; in the
+  * get_aggregated_subgradient( k ) is, in both forms, i.e., the Sigma*_k
+  * of z*[k], all the rows of the component and its lower bound, not the
+  * error of the aggregate row that replaces rows of a full bundle [see
+  * get_aggregate_combination()]. \p k == -1 (default) gives the total:
+  * in the dual MP it adds to the sum over the hard components the error
+  * F( x_bar ) - LB of the global lower bound row with its multiplier r, the
+  * slacks at x_bar of the box and of the linear constraints with their
+  * multipliers and the part of the easy components, and divides by
+  * aggregate_mass(), save under #kProximal, where it is read from the
+  * objective of the master; in the
   * primal MP it is < z* , d* > - lambda v* - r ( LB - F( x_bar ) ), which is
   * not divided by any mass. Meaningful only after solve_master(). */
 
@@ -1217,15 +1220,22 @@ class MasterProblemBlock : public Block {
   * aggregate (e.g. diagnostics). The sum is over all the rows of B^k, the
   * vertical ones included, whose multipliers also enter
   * get_aggregated_subgradient(), and it is not divided by any mass; it is
-  * given in both forms. \p k == -1 sums over every hard component. */
+  * given in both forms. It is the constant of z*[k], not that of the
+  * aggregate row that replaces rows of a full bundle [see
+  * get_aggregate_combination()]. \p k == -1 sums over every hard
+  * component. */
 
  [[nodiscard]] double get_raw_aggregated_alpha( int k = -1 ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns sum_i theta_i alpha_i + gamma LB for the k-th hard component
- /** This is the raw constant of the aggregate cut of component k, which
-  * divided by get_component_mass( k ) is the constant of the cut whose
-  * subgradient is get_aggregated_subgradient( k ), in both forms. The theta
+ /** This is the raw constant of z*[k], the part of component k in the
+  * stationarity of the master, which divided by get_component_mass( k ) is
+  * the constant of the linearization whose subgradient is
+  * get_aggregated_subgradient( k ), in both forms, i.e., the combination of
+  * all the rows of the component and of its lower bound; the aggregate row
+  * that replaces rows of a full bundle is that of
+  * get_aggregate_combination(). The theta
   * part is the same raw aggregate returned by get_raw_aggregated_alpha(k);
   * the gamma contribution is the horizontal lower-bound cut, if a genuine
   * finite LB^k is installed. */
@@ -1296,11 +1306,41 @@ class MasterProblemBlock : public Block {
   * aggregated subgradient of the k-th hard component, i.e., the combination
   * of all the rows g^k_i of B^k, the vertical ones included, weighted by
   * their optimal multipliers theta^k_i and divided by the mass of the rows
-  * of the component [see get_component_mass()], in both forms. Meaningful
-  * only after solve_master(); returns an all-zero vector when \p k is out
-  * of range. */
+  * of the component [see get_component_mass()], in both forms: this is
+  * z*[k], the part of the component in the stationarity of the master (all
+  * its rows and its lower bound), not the aggregate row that replaces rows
+  * of a full bundle [see get_aggregate_combination()]. Meaningful only
+  * after solve_master(); returns an all-zero vector when \p k is out of
+  * range. */
 
  [[nodiscard]] std::vector< double > get_aggregated_subgradient( int k ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the combination of the rows of B^k that the aggregate is made of
+ /** Fills \p comb with the pairs ( slot , coefficient ) of the rows of the
+  * k-th hard component with a positive multiplier theta_i, in increasing
+  * order of slot. If the diagonal ones have mass
+  * \f$ m_D = \sum_{d \in D} \theta_d \f$ larger than \p eps, these are the
+  * diagonal rows with coefficient \f$ \theta_d / m_D \f$ (and, if
+  * \p all_rows, also the vertical ones with \f$ \theta_v / m_D \f$), and
+  * false is returned: the combination
+  * \f[
+  *   \sum_{d \in D} \frac{ \theta_d }{ m_D } ( g_d , \alpha_d )
+  * \f]
+  * of the diagonal rows is convex, hence a linearization below the
+  * function, and with \p all_rows the vertical rows are conic on the same
+  * scale. Otherwise these are the vertical rows with coefficient
+  * \f$ \theta_v / m_V \f$, \f$ m_V = \sum_{v \in V} \theta_v \f$, and true
+  * is returned (a vertical combination); \p comb is empty if \f$ m_V \f$ is
+  * not larger than \p eps either. The horizontal row \f$ v_k \geq LB_k \f$
+  * never enters. This is the aggregate that replaces rows of a full bundle;
+  * z*[k] [see get_aggregated_subgradient()] also has the vertical rows and
+  * the lower bound. Meaningful only after solve_master(). */
+
+ bool get_aggregate_combination( int k ,
+                                 std::vector< std::pair< int , double > > &
+                                 comb , double eps ,
+                                 bool all_rows = false ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns the primal direction d in a fresh std::vector
@@ -2202,12 +2242,15 @@ class MasterProblemBlock : public Block {
  /** The sum of the multipliers of the diagonal rows of the k-th hard
   * component and of gamma^k [see get_gamma()], which is lambda [see
   * get_lambda()], or the multiplier of the level row less r in pure level,
-  * up to the errors of the multipliers: the aggregate of the component
-  * [see get_aggregated_subgradient() and get_aggregated_alpha()] is divided
-  * by it, as it has to be to be a convex combination of its rows, i.e., a
+  * up to the errors of the multipliers: z*[k], the part of the component
+  * in the stationarity of the master [see get_aggregated_subgradient() and
+  * get_aggregated_alpha()], is divided by it, as it has to be to be a
+  * convex combination of its rows and of its lower bound, i.e., a
   * linearization below the function, also where lambda is small and the
-  * errors are not. 0 if \p k is out of range. Meaningful only after
-  * solve_master(). */
+  * errors are not; the aggregate row that replaces rows of a full bundle is
+  * divided by the mass of the diagonal rows alone [see
+  * get_aggregate_combination()]. 0 if \p k is out of range. Meaningful only
+  * after solve_master(). */
 
  [[nodiscard]] double get_component_mass( int k ) const;
 

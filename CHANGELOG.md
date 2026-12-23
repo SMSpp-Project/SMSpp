@@ -14,12 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (+INF, -INF or NaN), which `LagBFunction` used on its own and which the
   Functions whose value is that of an inner Block can now share
 
+- `MasterProblemBlock::get_aggregate_combination( k , comb , eps ,
+  all_rows )`, the combination of the rows of the k-th hard component that
+  replaces them in a full bundle: the diagonal rows with their multipliers
+  divided by their sum (with `all_rows`, also the vertical ones on the same
+  scale), or the vertical rows divided by theirs if the diagonal ones have
+  no mass, the lower bound of the component never entering
+
 - `MasterProblemBlock::get_component_mass( k )`, the sum of the
   multipliers of the diagonal rows of the k-th hard component and of its
-  lower bound, by which `get_aggregated_subgradient( k )`,
-  `get_aggregated_alpha( k )` and the aggregate of `BundleSolver` divide,
-  so that the aggregate is a convex combination of the rows also where the
-  errors of the multipliers are not small with respect to lambda
+  lower bound, by which `get_aggregated_subgradient( k )` and
+  `get_aggregated_alpha( k )` divide, so that z*[k], the part of the
+  component in the stationarity of the master, is a convex combination of
+  its rows and of its lower bound also where the errors of the multipliers
+  are not small with respect to lambda
 
 - `MasterProblemBlock::set_alpha_refresh( r )`: at every r-th move of the
   reference the constants of the rows are recomputed from the raw constants
