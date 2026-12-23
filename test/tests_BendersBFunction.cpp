@@ -21,7 +21,9 @@
  * Solver of the inner Block, which a linearization asks for once; over the
  * sides of the RowConstraint, which are only written by compute(); and over
  * the serialization of a BendersBlock, with the matrix A in both the dense
- * and the sparse format.
+ * and the sparse format; and over compute( false ), which solves the
+ * sub-Block again when a parameter of its Solver or the sub-Block has
+ * changed, and only then.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -1185,6 +1187,72 @@ static void test_cone_refused( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a BoxSolver that counts the calls to compute()
+
+class CountingComputeBoxSolver : public BoxSolver
+{
+ public:
+
+ int compute( bool changedvars = true ) override {
+  ++f_calls;
+  return( BoxSolver::compute( changedvars ) );
+  }
+
+ int f_calls = 0;
+ };
+
+/*--------------------------------------------------------------------------*/
+/* compute( false ) at the same point solves the sub-Block again when a
+ * parameter has been given to its Solver (an accuracy, a cutoff or a time,
+ * as a BundleSolver gives before evaluating again the same point) or the
+ * sub-Block has changed, and only when nothing has it returns the status
+ * of the last solve without asking the Solver. */
+
+static void test_compute_false_resolves( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ auto cs = new CountingComputeBoxSolver();
+ cs->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( cs );
+ f.set_x( { 1 , 1 } );
+
+ assert( f.bbf->compute() == Solver::kOK );
+ expect( cs->f_calls == 1 , "compute() did not solve the sub-Block" );
+
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( cs->f_calls == 1 , "compute( false ) solved again with nothing "
+	 "changed" );
+
+ using idx = BBF::idx_type;
+ for( idx par : { idx( BBF::dblRelAcc ) , idx( BBF::dblAbsAcc ) ,
+		  idx( BBF::dblUpCutOff ) , idx( BBF::dblMaxTime ) } ) {
+  const int before = cs->f_calls;
+  f.bbf->set_par( par , 1e-3 );
+  assert( f.bbf->compute( false ) == Solver::kOK );
+  expect( cs->f_calls == before + 1 , "compute( false ) did not solve "
+	  "again after parameter " + f.bbf->dbl_par_idx2str( par ) );
+  }
+ f.bbf->set_par( BBF::dblUpCutOff , Inf< double >() );
+ f.bbf->set_par( BBF::dblMaxTime , Inf< double >() );
+
+ // a Modification of the sub-Block that is not one of those that the
+ // BendersBFunction writes itself
+ const int before = cs->f_calls;
+ auto obj = static_cast< FRealObjective * >( f.inner->get_objective() );
+ static_cast< LinearFunction * >( obj->get_function() )->
+                                               set_constant_term( 1 );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( cs->f_calls == before + 1 , "compute( false ) did not solve "
+	 "again after a Modification of the sub-Block" );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( cs->f_calls == before + 1 , "compute( false ) solved again with "
+	 "nothing changed after a Modification" );
+
+ std::cout << "compute( false ) solves again: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* intLPMaxSz has to be positive and intGPMaxSz not negative, and the
  * message of a refused value says so [see BendersBFunction::set_par()]. */
 
@@ -1233,6 +1301,7 @@ int main( int argc , char ** argv )
  test_sparse_round_trip();
  test_cone_refused();
  test_pool_sizes_refused();
+ test_compute_false_resolves();
 
  while( ! given.empty() )
   given.pop_back();

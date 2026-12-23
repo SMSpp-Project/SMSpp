@@ -120,8 +120,9 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   the rows added, modified and deleted with the Modification they issue, the
   small entries of the matrix set to 0 by `dblAZeroAbs` and `dblAZeroRel`,
   the sides written by `compute()` over a box inner Block solved by
-  `BoxSolver`, and the serialization with the matrix in dense and sparse
-  form.
+  `BoxSolver`, the serialization with the matrix in dense and sparse
+  form, and `compute( false )`, which solves the sub-Block again only when a
+  parameter of its Solver or the sub-Block has changed.
 - `BranchingRule_unit_test` covers the components of `BranchingRule.h`
   against values computed by hand: the features of the candidates, the
   product score of strong branching (ties, empty children, both senses, its

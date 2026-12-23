@@ -556,6 +556,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BendersBFunction::compute( false )` at the same point solves the
+  sub-Block again when a parameter has been given to its Solver (an
+  accuracy, a cutoff or a time, as a `BundleSolver` does before evaluating
+  a point again), when the sub-Block has changed or when its Solver is
+  another one, and it does also after a stop on a limit or an error; it
+  returned the status of the last solve whenever the point had not
+  changed, so that the tighter accuracy never reached the Solver
+
 - `MasterProblemBlock::get_FiBLambda( k )` takes k as the index among all
   the components, as `BundleSolver` gives it, where it took it as the
   index among the hard ones: with an easy component before a hard one the

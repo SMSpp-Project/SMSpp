@@ -923,6 +923,10 @@ class BendersBFunction : public C05Function , public Block {
   // CDASolver does not give
   const auto cda = dynamic_cast< CDASolver * >( solver );
 
+  // a parameter of the Solver makes the next compute( false ) solve again
+  if( par != dblAAccMlt )
+   f_solver_changed = true;
+
   switch( par ) {
    case( dblAAccMlt ):
     AAccMlt = value;
@@ -2622,6 +2626,17 @@ void print( std::ostream & output ) override {
  int f_solver_status = 0;
  ///< the most recent status returned by the Solver of the sub-Block
 
+ bool f_solver_changed = true;
+ ///< whether the sub-Block or its Solver changed since the last solve
+ /**< Set by any Modification of the sub-Block that is not ignored and by
+  * any parameter given to the Solver of the sub-Block [see set_par()];
+  * compute( false ) returns the status of the last solve without solving
+  * again only if this is false, the Solver is the same [see
+  * f_last_solver] and the status is final [see compute()]. */
+
+ Solver * f_last_solver = nullptr;
+ ///< the Solver of the sub-Block at the last solve
+
  bool f_diagonal_linearization_required = false;
  ///< indicates whether a diagonal linearization is required
 
@@ -3312,6 +3327,7 @@ void print( std::ostream & output ) override {
                                  "Block must have a Solver attached "
                                  "to it." ) );
   solver->set_par( par , value );
+  f_solver_changed = true;
   }
 
 /*--------------------------------------------------------------------------*/
@@ -3330,6 +3346,7 @@ void print( std::ostream & output ) override {
                                  "Block must have a Solver attached "
                                  "to it." ) );
   solver->set_par( par , value );
+  f_solver_changed = true;
   }
 
 /*--------------------------------------------------------------------------*/

@@ -469,6 +469,7 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
   case( intSolverIndex ):
    f_inner_solver_index = value;
    forget_dual_solution();  // the dual solution is that of another Solver
+   f_solver_changed = true;
    break;
 
   case( intNoGood ):
@@ -1725,6 +1726,9 @@ void BendersBFunction::set_ComputeConfig( const ComputeConfig * scfg )
 {
  ThinComputeInterface::set_ComputeConfig( scfg );
 
+ // the Solver of the sub-Block, or its parameters, may be changed here
+ f_solver_changed = true;
+
  // what the dual values in the sub-Block are depends on the Configuration
  // they have been asked with, which may be changed here
  forget_dual_solution();
@@ -1847,9 +1851,10 @@ void BendersBFunction::add_Modification( sp_Mod mod ,
 
  // whatever changes, what the sub-Block holds is no longer known to be the
  // linearization of the global pool that was written in it, nor the dual
- // solution of the last compute()
+ // solution of the last compute(), and the next compute() solves it again
  f_last_solution = Inf< Index >();
  forget_dual_solution();
+ f_solver_changed = true;
 
  // GroupModification - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -2084,11 +2089,6 @@ int BendersBFunction::compute( bool changedvars ) {
  f_last_solution = Inf< Index >();
  forget_dual_solution();
 
- if( ( ! changedvars ) && f_constraints_are_updated )
-  // TODO We need another flag telling whether the sub-Block has changed since
-  // the last call.
-  return( f_solver_status ); //  nothing changed since last call, nothing to do
-
  if( v_Block.size() != 1 )
   throw( std::logic_error( "BendersBFunction::compute: there must be exactly "
                            "one sub-Block, but there is (are) " +
@@ -2099,6 +2099,18 @@ int BendersBFunction::compute( bool changedvars ) {
  if( ! solver )
   throw( std::logic_error(
              "BendersBFunction::compute: no Solver attached to sub-Block" ) );
+
+ // with nothing changed since the last solve, neither the point, nor the
+ // sub-Block, nor its Solver or the parameters of the latter (an accuracy,
+ // a cutoff, a time), the status of the last solve is the answer only if
+ // it is a final one: after a stop on a limit, or an error, the Solver is
+ // asked again, so that it can go on from where it stopped
+ if( ( ! changedvars ) && f_constraints_are_updated && ( ! f_solver_changed )
+     && ( solver == f_last_solver ) &&
+     ( ( f_solver_status == Solver::kOK ) ||
+       ( f_solver_status == Solver::kUnbounded ) ||
+       ( f_solver_status == Solver::kInfeasible ) ) )
+  return( f_solver_status );
 
  if( changedvars || ( ! f_constraints_are_updated ) ) {
   // update the constraints
@@ -2125,6 +2137,8 @@ int BendersBFunction::compute( bool changedvars ) {
 
  // TODO can we assume that the variables of the sub-Block haven't changed?
  f_solver_status = solver->compute( true );
+ f_last_solver = solver;
+ f_solver_changed = false;
 
  // an "unbounded" inner Block that the phase one finds infeasible is so
  if( ( f_solver_status == Solver::kUnbounded ) && f_phase_one &&
