@@ -1529,7 +1529,13 @@ class MasterProblemBlock : public Block {
   * is the left-hand side of the value row LB <= b*d + sum_k v^k, whose
   * right-hand side is the level, if any [see set_f_lev()]; the row is there
   * whatever the stabilization, with infinite sides as long as they are not
-  * given. A non-finite \p LB means that there is no global lower bound. */
+  * given. A non-finite \p LB means that there is no global lower bound.
+  *
+  * The row has no quadratic 0-th component [see set_zeroth_quadratic()],
+  * and with it the row would not be convex; hence the two do not go
+  * together, and with that component there a finite \p LB is valid only
+  * if it is a lower bound on b*d + sum_k v^k alone, which a bound on the
+  * whole function is not. */
 
  void set_global_LB( double LB );
 
@@ -1939,7 +1945,9 @@ class MasterProblemBlock : public Block {
   * supports it: the dual MP would need the term dualized, and the level ones
   * would need the level row, which is linear in the model, to carry it. Any
   * other stabilization throws std::logic_error, and so does CreatePrimalMP()
-  * with any of them once the term is there. */
+  * with any of them once the term is there. Nor does the term go into
+  * the row of the global lower bound [see set_global_LB()], which a bound
+  * on the whole function would make too strong. */
 
  void set_zeroth_quadratic( const std::vector< double > & rho );
 
