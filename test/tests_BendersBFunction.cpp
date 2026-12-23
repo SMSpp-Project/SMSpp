@@ -470,12 +470,13 @@ static void test_sides_of_other_rows( void )
  f.attach_BoxSolver();
  f.fake->get_Modification_list().clear();
 
- // the RHS of the third row of the inner Block, which is not a row of A
+ // the RHS of the third row of the inner Block, which is not a row of A,
+ // from 1 to 3: the region grows, and the value of a min can only decrease
  f.c[ 2 ]->set_rhs( 3 , eModBlck );
  {
   auto mod = the_mod< C05FunctionMod >( f.fake );
   assert( mod->type() == C05FunctionMod::AlphaChanged );
-  assert( std::isnan( mod->shift() ) );
+  assert( mod->shift() == -Inf< double >() );
   }
 
  // a physical Modification of the inner Block saying that it only changes

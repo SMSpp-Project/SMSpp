@@ -526,6 +526,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intLPMaxSz`, `dblRAccLin` and `dblAAccLin` do nothing on a Solver that
   is not a `CDASolver` [see `intNoGood`]
 
+- `LagBFunction` gives the `LagBFunctionMod` of a `Modification` that moves
+  the optimal value of the inner Block one way only, as
+  `lower_bound_stays_valid()` and `upper_bound_stays_valid()` say, the
+  infinite shift that says which way the value changes, as
+  `BendersBFunction` does, rather than NaN; the shift is still NaN when the
+  direction is not known
+
+- the setters of the sides of `FRowConstraint` and of the `OneVarConstraint`
+  say in their `RowConstraintMod` which way the feasible region moves, one
+  way only when the sides only get tighter or only looser [see
+  `RowConstraintMod::regn_of()`], rather than both: a bound tightened in the
+  inner Block of a `LagBFunction` or of a `BendersBFunction` gave shift NaN,
+  and `BranchAndXSolver` dropped the bounds of all its nodes and its
+  incumbent, where it now takes a bound of a `OneVarConstraint` only
+  tightened as a restriction, which keeps the bounds and drops only the
+  solutions found in the nodes that the bound may cut
+
 ### Removed
 
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
@@ -841,7 +858,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a deleted pointer; a replaced function is deleted only after the
   replacement
 
-- `LagBFunction` issues a `LagBFunctionMod` with shift NaN also for a
+- `LagBFunction` issues a `LagBFunctionMod` also for a
   `Modification` of the inner Block that only grows its feasible region (say,
   a variable no longer fixed), whose value changes even if no linearization
   is removed: its Solver kept the value found before the change, and a
