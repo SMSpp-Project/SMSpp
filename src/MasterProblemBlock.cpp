@@ -3019,11 +3019,7 @@ double MasterProblemBlock::get_gamma( int k ) const
   // the mass of the rows of each component is lambda, i.e., that of the
   // proximal term and of the level row less the multiplier r of the global
   // lower bound row, and in pure level that of the level row less r
-  const double rhs_mass =
-   ( ( StblType == kLevel ) && ( ! has_initial_level_objective() ) )
-   ? get_level_multiplier() - get_r() : get_lambda();
-
-  const double gamma = rhs_mass - diagonal_mass;
+  const double gamma = get_lambda() - diagonal_mass;
   return( gamma > 0.0 ? gamma : 0.0 );
   }
 
@@ -3549,17 +3545,19 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
     sum += f_rho[ j ] * ( f_x_bar[ j ] * d[ j ] + d[ j ] * d[ j ] / 2.0 );
    }
 
+  // the model is max{ f_B , LB }: a Solver of the master that gives the
+  // v^k of the pieces alone, with the global lower bound row active above
+  // them, leaves the value of the model at that of the row
+  if( IsConvex && std::isfinite( f_global_LB_xbar ) )
+   sum = std::max( sum , global_LB_displacement() );
+
   return( sum );
   }
 
  // dual MP: v*[k] is the cutting-plane model's *predicted decrease*,
- // not the aggregated linearization error Sigma_k. In the proximal case
- // d* = -t z*, while in the pure-level case Var_z stores eta z* and hence
- // d* = -eta z*. The scalar below is therefore the displacement mass that
- // converts the normalized aggregate z* into the actual step [see
- // aggregate_mass()].
- const double step_scale = uses_pure_level_aggregation()
-                           ? aggregate_mass() : t_stab * aggregate_mass();
+ // not the aggregated linearization error Sigma_k; d* = - t~ z*, with z*
+ // the normalized aggregate [see get_step_scale()]
+ const double step_scale = get_step_scale();
  auto has_model_row = [ this ]( int kk ) -> bool {
   if( kk < 0 || kk >= int( HardCmps.size() ) )
    return( false );
@@ -3603,13 +3601,11 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
   if( ! has_model_row( kk ) )
    return( Inf< double >() );
 
- // total v* = -( Sigma + step_scale ||z*||^2 ), with step_scale equal to
- // t in proximal mode and eta in pure-level mode; with the trust region the
- // stabilization contributes t || z* ||_1 instead [see
- // get_conjugate_stabilization()]
+ // total v* = -( Sigma + t~ ||z*||^2 ); with the trust region d* is not a
+ // multiple of z*, and v* = < z* , d* > - Sigma, i.e., - ( Sigma +
+ // t || z* ||_1 ) at the optimum [see get_conjugate_stabilization()]
  if( has_trust_region() )
-  return( - ( get_aggregated_alpha( -1 ) +
-              get_lambda() * get_conjugate_stabilization( t_stab ) ) );
+  return( get_Gid_aggregate() - get_aggregated_alpha( -1 ) );
 
  return( - ( get_aggregated_alpha( -1 ) +
              step_scale * get_dual_norm_squared() ) );
@@ -3665,8 +3661,9 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
 
  if( IsPrimal ) {
   // In primal form, stationarity of the stabilized master gives
-  // z* + d*/t = 0. This recovers the complete essential subgradient,
-  // including the linear part and active-domain/box multipliers.
+  // z* + d* / t~ = 0 [see get_step_scale()]. This recovers the complete
+  // essential subgradient, including the linear part and active-domain/box
+  // multipliers.
   out = get_d_vector();
 
   if( StblType == kLevel && ! has_initial_level_objective() ) {
@@ -3681,11 +3678,14 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
    return( out );
    }
 
-  if( t_stab > 0.0 &&
+  // with the level row too the rows have the mass 1 + eta, and z* is
+  // normalized as in the dual form [see get_step_scale()]
+  const double scale = get_step_scale();
+  if( ( scale > 0.0 ) &&
       ( StblType == kProximal || StblType == kDoublyStabilized ||
         StblType == kLevel ) )
    for( auto & zj : out )
-    zj = - zj / t_stab;
+    zj = - zj / scale;
   else
    std::fill( out.begin() , out.end() , 0.0 );
   return( out );
@@ -3729,13 +3729,14 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
 
 std::vector< double > MasterProblemBlock::primal_rows_aggregate( void ) const
 {
- // the raw combination of the rows of the primal MP, with the mass of
- // z* = - d* / t: b and rho with the mass lambda of the rows of each
- // component (less than one when the global lower bound row takes some of
- // it), the aggregates of the B^k (which get_aggregated_subgradient()
- // divides by the mass of the rows of the component [see
- // get_component_mass()]), the absorbed rows of the BendersBFunction, the
- // linear constraints and the rows binding the hosted Block
+ // the raw combination of the rows of the primal MP, i.e., aggregate_mass()
+ // times z* = - d* / t~ [see get_step_scale()]: b and rho with the mass
+ // lambda of the rows of each component (less than one when the global
+ // lower bound row takes some of it), the aggregates of the B^k (which
+ // get_aggregated_subgradient() divides by the mass of the rows of the
+ // component [see get_component_mass()]), the absorbed rows of the
+ // BendersBFunction, the linear constraints and the rows binding the hosted
+ // Block
  const auto d = get_d_vector();
  std::vector< double > agg( NumVars , 0.0 );
  const double lambda = get_lambda();
@@ -3822,9 +3823,9 @@ bool MasterProblemBlock::get_box_multipliers( std::vector< double > & lo ,
   return( true );
   }
 
- // primal form: z* = - d* / t has the mass lambda + r = 1 under the
- // proximal stabilization, and so has the aggregate under the trust region;
- // with a level row it has not, and z* is not normalized
+ // primal form: the raw aggregate of the rows has the mass lambda + r = 1
+ // under the proximal stabilization and under the trust region, and they
+ // are the only cases done
  if( ! ( ( StblType == kTrustRegion ) ||
          ( ( StblType == kProximal ) && ( t_stab > 0.0 ) &&
            std::isfinite( t_stab ) ) ) )
@@ -4181,14 +4182,18 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
    return( zd - get_FiBLambda( k ) );
    }
 
-  // the total is not divided by the mass: < z* , d* > = mu v* + Sigma* with
-  // z* = - d* / t the combination of the rows with their multipliers
-
-  // the global lower bound row, LB <= b*d + sum_k v^k, is the horizontal
-  // linearization at LB: no subgradient, the linearization error
-  // F( x_bar ) - LB, i.e., minus LB in the frame of the stability centre
-  return( get_Gid_aggregate() - mu * get_FiBLambda() -
-          get_r() * global_LB_displacement() );
+  // the total is that of the combination of the rows with their
+  // multipliers, < mass z* , d* > = lambda v* + r ( LB - F( x_bar ) ) +
+  // mass Sigma*, divided by the mass of all of them as z* is [see
+  // get_z_vector()]; the global lower bound row, LB <= b*d + sum_k v^k, is
+  // the horizontal linearization at LB: no subgradient, the linearization
+  // error F( x_bar ) - LB, i.e., minus LB in the frame of the stability
+  // centre
+  const double mass = aggregate_mass();
+  if( ! ( mass > 0.0 ) )
+   return( 0.0 );
+  return( get_Gid_aggregate() - mu * get_FiBLambda() / mass -
+          get_r() * global_LB_displacement() / mass );
   }
 
  // b[i] is stored in the physical PolyhedralFunction units. The multiplier

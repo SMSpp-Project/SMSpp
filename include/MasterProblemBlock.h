@@ -921,6 +921,10 @@ class MasterProblemBlock : public Block {
   *    whose term is (or, under the level ones, is measured as) the
   *    quadratic one.
   *
+  * The \f$ \Delta^* \f$ of the master is \f$ \Sigma^* \f$ plus the value
+  * at t = get_step_scale(), t~, since d* solves the proximal master with
+  * t~ [see get_step_scale()], and t under #kTrustRegion.
+  *
   * \p t needs not be the current parameter of the master, e.g., a solver
   * may ask it for a larger "optimality" t to build its stopping test.
   * Meaningful only after solve_master(). */
@@ -1205,9 +1209,9 @@ class MasterProblemBlock : public Block {
   * slacks at x_bar of the box and of the linear constraints with their
   * multipliers and the part of the easy components, and divides by
   * aggregate_mass(), save under #kProximal, where it is read from the
-  * objective of the master; in the
-  * primal MP it is < z* , d* > - lambda v* - r ( LB - F( x_bar ) ), which is
-  * not divided by any mass. Meaningful only after solve_master(). */
+  * objective of the master; in the primal MP it is < z* , d* > - ( lambda
+  * v* + r ( LB - F( x_bar ) ) ) / aggregate_mass(), the same normalized
+  * error as z* of get_z_vector(). Meaningful only after solve_master(). */
 
  [[nodiscard]] double get_aggregated_alpha( int k = -1 ) const;
 
@@ -1245,12 +1249,16 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// returns the model value v*[k] of the cutting-plane model at the step
  /** In the primal MP this is just Var_v_hard[k].get_value() (per-cmp, \p k >=
-  * 0) or the sum over every k (\p k == -1). In the dual MP the same quantity
-  * is read from the dual optimality identities: proximal uses d* = -t z*,
-  * while pure level uses d* = -eta z* because the level row multiplier carries
-  * the aggregate mass. \p k is the index of the component among all of them,
-  * the easy ones included [see the is_easy of configure()], which is the
-  * index among the hard ones when there are no easy ones. For an easy
+  * 0) or the sum over every k (\p k == -1), the latter not below the
+  * global lower bound, the model being the maximum of the two, whatever the
+  * Solver of the MP gives to the v^k. In the dual MP the same quantity
+  * is read from the dual optimality identities, d* = - t~ z* with t~ of
+  * get_step_scale(), i.e., v* = - ( Sigma* + t~ || z* ||^2 ), and under
+  * #kTrustRegion, where d* is not a multiple of z*, v* = < z* , d* > -
+  * Sigma*, i.e., - ( Sigma* + t || z* ||_1 ) at the optimum. \p k is the
+  * index of the component among all of them, the easy ones included [see
+  * the is_easy of configure()], which is the index among the hard ones when
+  * there are no easy ones. For an easy
   * component of the dual MP it is instead the value of the component at the
   * tentative point x_bar + d*, which the master knows exactly: the Objective
   * of its inner Block and of the sub-Block of the latter, each multiplied by
@@ -1265,9 +1273,8 @@ class MasterProblemBlock : public Block {
  /** Returns the dense, global aggregate. In the dual MP it is Var_z divided
   * by aggregate_mass(), i.e., lambda + r, or the multiplier of the level row
   * in pure level, so that it is a convex combination. In the primal MP z*
-  * is reconstructed from the solved displacement and the active
-  * stabilization, z* = - d* / t, which is not divided by the mass, and
-  * z* = - d* / eta in pure level. Under
+  * is reconstructed from the solved displacement as z* = - d* /
+  * get_step_scale(), which is the same normalized aggregate. Under
   * #kTrustRegion the master has no term in z, and z* is the part of the
   * multipliers of the box that belongs to the trust region rather than to
   * the box [ L , U ]: on coordinate j it is the aggregate of the cuts if
@@ -1346,8 +1353,9 @@ class MasterProblemBlock : public Block {
  /// returns the primal direction d in a fresh std::vector
  /** In the translated primal MP the step d is stored directly in Var_d. In
   * the raw primal MP Var_d stores absolute x and the call returns
-  * x - x_bar. In the dual MP the proximal identity is
-  * d* = -t z*; in pure level Var_z stores eta z*, so d* = -Var_z. Under
+  * x - x_bar. In the dual MP the identity is d* = - t~ z* [see
+  * get_step_scale()]; in pure level Var_z stores eta z*, so d* = -Var_z.
+  * Under
   * #kTrustRegion there is no such identity, and d* is the dual value of the
   * coupling rows. Meaningful only after solve_master(). */
 
@@ -1752,9 +1760,10 @@ class MasterProblemBlock : public Block {
   *
   * with the sides following the stability centre [see set_x_bar()]. Their
   * multipliers belong to the normal cone of the feasible set, hence to the
-  * aggregate z* = - d* / t, and by complementary slackness their part of
-  * < z* , d* > is their linearization error at x_bar, which therefore gets
-  * into the aggregated one [see get_aggregated_alpha()].
+  * aggregate z* = - d* / t~ [see get_step_scale()], and by complementary
+  * slackness their part of < z* , d* > is their linearization error at
+  * x_bar, which therefore gets into the aggregated one [see
+  * get_aggregated_alpha()].
   *
   * The dual MP has their multipliers instead, as it has those of the box:
   * row i gets two non-negative Variable mu^+_i and mu^-_i, which enter the
@@ -2214,14 +2223,16 @@ class MasterProblemBlock : public Block {
   * component (cf. PolyhedralFunctionBlock::set_lambda). In the primal form
   * it is 1 plus the multiplier of the level row, if any, that the rows of
   * each component share with the proximal term, less the multiplier r of
-  * the global lower bound row [see get_r()]. Meaningful only after
-  * solve_master(). */
+  * the global lower bound row [see get_r()], and in pure level, in both
+  * forms, the multiplier eta of the level row less r [see
+  * uses_pure_level_aggregation()]. Meaningful only after solve_master(). */
 
  [[nodiscard]] double get_lambda( void ) const {
   if( ! IsPrimal )
    return( Var_lambda.get_value() );
-  if( ( StblType == kDoublyStabilized ) ||
-      ( ( StblType == kLevel ) && has_initial_level_objective() ) )
+  if( uses_pure_level_aggregation() )
+   return( get_level_multiplier() - get_r() );
+  if( ( StblType == kDoublyStabilized ) || ( StblType == kLevel ) )
    return( 1.0 + get_level_multiplier() - get_r() );
   return( 1.0 - get_r() );
   }
@@ -2278,8 +2289,43 @@ class MasterProblemBlock : public Block {
  [[nodiscard]] double aggregate_mass( void ) const {
   if( uses_pure_level_aggregation() )
    return( get_level_multiplier() );
-  return( get_lambda() + ( ( IsPrimal || ! Var_r.is_fixed() ) ? get_r()
-                                                             : 0.0 ) );
+  // in the primal form lambda + r is 1 plus the multiplier of the level
+  // row, if any [see get_lambda()], here without the roundings of the sum
+  if( IsPrimal )
+   return( ( ( StblType == kDoublyStabilized ) || ( StblType == kLevel ) )
+           ? 1.0 + get_level_multiplier() : 1.0 );
+  return( get_lambda() + ( Var_r.is_fixed() ? 0.0 : get_r() ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// returns the step scale, the t of the proximal master with the same d*
+ /** By the KKT conditions of the quadratic master problems the step d* is
+  * that of the proximal master with the parameter
+  * \f[
+  *   \tilde{t} = t \, \mu \; ,
+  * \f]
+  * with \f$ \mu \f$ the mass of all the rows [see aggregate_mass()],
+  * i.e., \f$ \tilde{t} = t \f$ under #kProximal and
+  * \f$ \tilde{t} = t ( 1 + \eta^* ) \f$ under #kDoublyStabilized, while
+  * in pure level, whose master has no t, \f$ \tilde{t} = \mu = \eta^*
+  * \f$, \f$ \eta^* \f$ the multiplier of the level row [see
+  * uses_pure_level_aggregation()]: \f$ d^* = - \tilde{t} z^* \f$, z* the
+  * normalized aggregate of get_z_vector(), and
+  * \f[
+  *   - v^* = \Sigma^* + \tilde{t} \| z^* \|_2^2 \; , \quad
+  *   \Delta^* = \Sigma^* + D^*_{\tilde{t}}( z^* ) \; ,
+  * \f]
+  * with \f$ \Sigma^* \f$ of get_aggregated_alpha() and \f$ D^* \f$ of
+  * get_conjugate_stabilization(), are those of that proximal master. It
+  * is t under #kTrustRegion and #kNone. The same value in both forms;
+  * meaningful only after solve_master(). */
+
+ [[nodiscard]] double get_step_scale( void ) const {
+  if( uses_pure_level_aggregation() )
+   return( get_level_multiplier() );
+  if( ( StblType == kTrustRegion ) || ( StblType == kNone ) )
+   return( t_stab );
+  return( t_stab * aggregate_mass() );
   }
 
 /*--------------------------------------------------------------------------*/

@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scale), or the vertical rows divided by theirs if the diagonal ones have
   no mass, the lower bound of the component never entering
 
+- `MasterProblemBlock::get_step_scale()`, the parameter t~ of the proximal
+  master problem whose step is that of the master: t mu under the proximal
+  and doubly stabilized ones, mu the mass of the rows, the multiplier of
+  the level row in pure level and t under the trust region, so that d* = -
+  t~ z* in both forms and the Delta* of the master is Sigma* + D*_{t~}( z* )
+
 - `MasterProblemBlock::get_component_mass( k )`, the sum of the
   multipliers of the diagonal rows of the k-th hard component and of its
   lower bound, by which `get_aggregated_subgradient( k )` and
@@ -587,6 +593,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another one, and it does also after a stop on a limit or an error; it
   returned the status of the last solve whenever the point had not
   changed, so that the tighter accuracy never reached the Solver
+
+- In the primal doubly stabilized `MasterProblemBlock`, `get_z_vector()`
+  and `get_aggregated_alpha()` were not divided by the mass 1 + eta of the
+  rows, as they are in the dual form: they are now - d* / t~ and the
+  normalized error [see `get_step_scale()`]
+
+- `get_FiBLambda()` of the dual `MasterProblemBlock` with the trust region
+  was off by r t || z* ||_1 with a global lower bound whose row has mass r:
+  it is now < z* , d* > - Sigma*, as v*[k] of each component
+
+- `get_FiBLambda()` of the primal `MasterProblemBlock` is not below the
+  global lower bound: a Solver of the master that gives the v^k of the
+  pieces alone, with the row of the bound active above them, as
+  `BDMinQuadSolver` does, made v* smaller than the model and Sigma* off
+  by r times the difference
+
+- `get_lambda()` of the primal `MasterProblemBlock` in pure level was
+  1 - r, while the mass of the rows of each component is eta - r, which the
+  dual form gives: `get_gamma()` and the aggregate of the rows read it
 
 - `MasterProblemBlock::get_FiBLambda( k )` takes k as the index among all
   the components, as `BundleSolver` gives it, where it took it as the
