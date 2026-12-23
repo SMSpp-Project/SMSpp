@@ -608,7 +608,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MasterProblemBlock::get_FiBLambda()` and `get_aggregated_alpha()` give
   the value of an easy component with the weight of each `Objective` of its
   inner `Block` as seen from the master [see `Block::get_objective_weight()`],
-  as its `:Solver` does, while they ignored the weights (since SMS++ 0.9.0)
+  as its `:Solver` does, while they ignored the weights (since SMS++ 0.9.0);
+  the weights are read from the inner `Block` down, so that they do not
+  throw when the inner `Block` has been registered by the master of another
+  `Solver` after this one, which is then its father
 
 - `BoxSolver`, `DQuadFunction`, `PolyhedralFunction`, `C05SumFunction`,
   `LagBFunction`, `BendersBFunction`, `FRealObjective`, `FRowConstraint`,
