@@ -1929,6 +1929,55 @@ static void test_unlock_keeps_owned_sub_block( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A Block that is a sub-Block of two fathers, as the inner Block of an easy
+ * component in the master problem [see MasterProblemBlock], is locked once,
+ * by the first father that the lock() of the root reaches, and the unlock()
+ * of the root gives it back once [see Block::unlock()]. The second father
+ * does not own it: it lists it among its sub-Block, and forgets it before it
+ * is deleted. */
+
+struct SharingBlock : public AbstractBlock {
+ explicit SharingBlock( Block * father ) : AbstractBlock( father ) {}
+ void share( Block * block ) { v_Block.push_back( block ); }
+ ~SharingBlock() override { v_Block.clear(); }
+ };
+
+static void test_lock_of_a_dag( void )
+{
+ auto root = new AbstractBlock;
+ auto first = new AbstractBlock( root );
+ auto second = new SharingBlock( root );
+ auto shared = new AbstractBlock( first );
+ root->add_nested_Block( first );
+ root->add_nested_Block( second );
+ first->add_nested_Block( shared );
+ second->share( shared );
+ const int owner = 0;
+
+ for( int round = 0 ; round < 2 ; ++round ) {
+  assert( root->lock( & owner ) );
+  assert( first->is_owned_by( & owner ) &&
+	  second->is_owned_by( & owner ) &&
+	  shared->is_owned_by( & owner ) );
+  root->unlock( & owner );  // does not throw on the second visit
+  assert( ( ! root->is_owned_by( & owner ) ) &&
+	  ( ! first->is_owned_by( & owner ) ) &&
+	  ( ! second->is_owned_by( & owner ) ) &&
+	  ( ! shared->is_owned_by( & owner ) ) );
+  }
+
+ // and the read-lock, which is counted, is taken and given back twice
+ assert( root->read_lock() );
+ root->read_unlock();
+ assert( shared->lock( & owner ) );  // nothing is left read-locked
+ shared->unlock( & owner );
+
+ delete root;
+ std::cout << "lock() and unlock() of a DAG of Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* The lock of a Block can be given back by another thread than the one that
  * has taken it: a read-write lock by unlock(), which is thread-independent,
  * and a read-only one by the last reader, which need not be the first [see
@@ -3811,6 +3860,7 @@ int main( int argc , char ** argv )
  test_lock_that_throws();
  test_unlock_from_another_thread();
  test_unlock_keeps_owned_sub_block();
+ test_lock_of_a_dag();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
  test_dual_of_an_LP( Objective::eMin );
