@@ -176,7 +176,8 @@ add_executable(BendersBFunction_unit_test tests_BendersBFunction.cpp)
 target_link_libraries(BendersBFunction_unit_test PRIVATE SMS++::SMS++)
 smspp_install(BendersBFunction_unit_test)
 add_test(NAME BendersBFunction_unit_test
-         COMMAND BendersBFunction_unit_test)
+         COMMAND BendersBFunction_unit_test
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(BranchingRule_unit_test tests_BranchingRule.cpp)
 target_link_libraries(BranchingRule_unit_test PRIVATE SMS++::SMS++)

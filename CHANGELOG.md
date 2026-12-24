@@ -132,6 +132,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BendersBFunction_test` check that it serves one `compute()` and reaches
   the inner `Solver` in its units
 
+- the parameters of the `Solver` of the inner `Block` behave as those of
+  `BendersBFunction`, as in `LagBFunction` and `InvestmentFunction`:
+  `intMaxThread`, `intEverykIt` and `dblEveryTTm` (those of
+  `ThinComputeInterface`) are given to it by their name, and those of the
+  `:Solver` itself are reached by name and by an index past
+  `intLastBendersBFPar` (`dblLastBendersBFPar`, and past the last of
+  `C05Function` for the other types), with `set_par()` and `get_*_par()`
+  of all the six types
+
 - `FunctionMod::shift_of( mod , maximum )`, the shift of the optimal value
   of a problem changed by `mod`, as its bits of region and objective say
   (+INF, -INF or NaN), which `LagBFunction` used on its own and which the
@@ -524,6 +533,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issued inside a `VariableGroupMod`, as that of a range already was
 
 ### Changed
+
+- the parameters of `BendersBFunction` for the `Solver` of its inner `Block`
+  are kept in a differential `ComputeConfig` that `compute()` gives to the
+  `Solver`, whole to a new one and only what has changed to the same one,
+  as in `LagBFunction` and `InvestmentFunction`, and in
+  `set_ComputeConfig()` they are set after the `BlockConfig` and the
+  `BlockSolverConfig` of the extra Configuration; a reset of the parameters
+  forgets them, leaving the `Solver` with those of its `BlockSolverConfig`
+
+- `BendersBFunction::compute()` asks a `CDASolver` of the inner `Block` for
+  its dual solution (or its dual direction, at an infeasible point) right
+  after solving, in the thread that solved, with NaN written before in all
+  the dual values of the inner `Block`
+
+- a changed constant of an `Objective` of the inner `Block` makes
+  `BendersBFunction` issue the exact shift, moving by it the constants of
+  the diagonal linearizations of the global pool, which it keeps; it
+  issued the NaN shift and emptied the pool. The shift of
+  `FunctionMod::shift_of()` for any other `Modification`, which would keep
+  the pool when it is +INF (convex), is written but switched off
+  (`c_INF_shift_keeps_pool`), until the meaning of a non-finite shift for
+  `BundleSolver` is settled: those still give the NaN shift
 
 - `MasterProblemBlock::set_reference()` writes the new constants of the
   rows of a component by one `PolyhedralFunction::modify_constants()`,
@@ -1037,6 +1068,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LagBFunction::set_par()` of a NaN `dblUpCutOff`, `dblLwCutOff` or
   `dblAbsAcc` after a value gives the inner Solver back no cutoff and no
   absolute accuracy, and left it the old ones
+
+- `BendersBFunction` writes NaN as all the dual values of the inner `Block`
+  before asking them, and a dual value that the `Solver` has not written
+  makes `compute()` return `kError` with no diagonal linearization if the
+  linearization reads it (a row of the mapping, or any `Constraint` when
+  the constant is computed out of the dual values, bit 0 of `intLinComp`
+  off): with a `LagrangianDualSolver` whose component is solved by a
+  `Solver` that gives no dual values (a DP, an integer MILP) the constant
+  of the cut, and the dual directions of the feasibility cuts, were made of
+  the dual values of another evaluation; NaN was written, and checked, only
+  in the rows of the mapping. A linearization whose constant comes from the
+  bound and whose other dual values are not all there is stored in the
+  global pool with its coefficients, as the no-good cuts are; a dual
+  direction with a NaN left is no dual direction, and the vertical
+  linearization comes from the rows with lhs > rhs, the phase one or the
+  no-good cuts (`kError` if none can be there); the cut of the rows with
+  lhs > rhs takes 0 as the dual value of the other rows, rather than what
+  the inner `Block` held
+
+- a parameter given to `BendersBFunction` for the `Solver` of its inner
+  `Block` (`intMaxIter`, `dblMaxTime`, the accuracies, the cutoffs) before
+  the inner `Block` has a `Solver`, or before a `BlockSolverConfig`
+  replaces it, reaches the `Solver`, and is read back as it was given;
+  `set_par()` threw with no `Solver`, `set_ComputeConfig()` gave the
+  parameters to the `Solver` that its `BlockSolverConfig` then replaced,
+  a reset of the parameters with no `Solver` threw, and so did
+  `get_int_par()`, `get_dbl_par()` and `get_ComputeConfig()`; the
+  parameters are kept when `intSolverIndex` changes, and the `Solver` it
+  chooses gets them all
+
+- `BendersBFunction::set_par( dblUpCutOff , NaN )` (or `dblLwCutOff`) is no
+  cutoff, which the `Solver` of the inner `Block` is given as +INF (-INF):
+  it was given NaN divided by the weight
 
 - `BendersBFunction::compute( false )` at the same point solves the
   sub-Block again when a parameter has been given to its Solver (an
