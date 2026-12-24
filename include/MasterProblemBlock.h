@@ -2249,6 +2249,22 @@ class MasterProblemBlock : public Block {
   }
 
 /*--------------------------------------------------------------------------*/
+ /// tells whether lambda is fixed to 1 in the dual MP
+ /** In the dual MP lambda is fixed to 1 when some easy component is not
+  * scaled by it [see use_easy_size_variables() and use_easy_mirrors()].
+  * Then lambda + r - omega = 0 gives omega = 1 + r under #kLevel, and
+  * lambda + r - omega = 1 gives omega = r under #kDoublyStabilized: the
+  * level f_lev only shifts the objective by - f_lev omega, and the MP is
+  * the proximal one with the step scale omega [see get_step_scale()],
+  * whose solution does not depend on f_lev and which no level makes
+  * empty. The aggregate of get_z_vector() is then divided by a mass of at
+  * least 1 under #kLevel. Always false in the primal MP; meaningful after
+  * the abstract Variable of the MP have been generated. */
+
+ [[nodiscard]] bool is_lambda_fixed( void ) const
+  { return( ( ! IsPrimal ) && Var_lambda.is_fixed() ); }
+
+/*--------------------------------------------------------------------------*/
  /// returns the physical gamma multiplier of the k-th hard component
  /** The PFB stores gamma in the same locally-scaled units as its internal
   * normalization row. Multiplying it by get_v_scale() maps it back to the
@@ -2722,12 +2738,12 @@ class MasterProblemBlock : public Block {
  ///< true if the duals of the easy components are saved at each solve
 
  bool f_use_easy_size = true;
+ ///< true if the easy components are scaled by a size Variable when they
+ ///< can be [see use_easy_size_variables()]
 
  bool f_use_easy_mirror = false;
  ///< true if an easy component may be scaled through a copy of its inner
  ///< Block [see use_easy_mirrors()]
- ///< true if the easy components are scaled by a size Variable when they
- ///< can be [see use_easy_size_variables()]
 
  std::vector< std::unique_ptr< ColVariableSolution > > EasyPrimal;
  ///< the values of the ColVariable of each easy component at the last

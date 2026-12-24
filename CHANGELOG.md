@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the level row in pure level and t under the trust region, so that d* = -
   t~ z* in both forms and the Delta* of the master is Sigma* + D*_{t~}( z* )
 
+- `MasterProblemBlock::is_lambda_fixed()`, true if the master is in the
+  dual form with lambda fixed to 1, as some easy component is not scaled by
+  it: then the pure level master is the proximal one with the step scale
+  1 + r, which no level makes empty
+
 - `MasterProblemBlock::get_component_mass( k )`, the sum of the
   multipliers of the diagonal rows of the k-th hard component and of its
   lower bound, by which `get_aggregated_subgradient( k )` and
