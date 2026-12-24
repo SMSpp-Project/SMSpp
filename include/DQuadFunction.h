@@ -321,7 +321,10 @@ class DQuadFunction : public C15Function {
   * them. Not that the LinearFunction would have, but the Observer may.
   * By not having any Variable, the Observer can no longer do that. */
 
- void clear( void ) override { v_triples.clear(); f_dirty = true; }
+ void clear( void ) override {
+  v_triples.clear();
+  f_dirty = f_quad_changed = true;
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
@@ -987,6 +990,15 @@ class DQuadFunction : public C15Function {
  /**< Set by every method modifying the DQuadFunction and cleared by
   * compute(), so that compute( false ) computes the value anew if the data
   * has changed even if the Variable have not. */
+
+ bool f_quad_changed = true;
+ ///< true if the quadratic part may have changed
+ /**< Set, together with f_dirty, by every method that changes a quadratic
+  * coefficient or the set of the "active" Variable, and never cleared by
+  * DQuadFunction: a derived class that keeps something computed out of the
+  * quadratic part (as the convexity of QuadFunction) computes it anew, and
+  * clears the flag, when it finds it set. Being a field and not a virtual
+  * method, it costs DQuadFunction nothing but the store. */
 
  FunctionValue f_constant_term = 0;
  ///< the value of the constant term of this function

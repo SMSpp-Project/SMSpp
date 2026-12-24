@@ -650,6 +650,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `QuadFunction::is_convex()` and `is_concave()` follow the changes of the
+  diagonal made by `modify_term()`, `modify_terms()` and `add_variable[s]()`
+  of `DQuadFunction`, and by `clear()`, which once left the convexity found
+  before the change (a QuadFunction made nonconvex by a negative diagonal
+  term still said convex), and those of `add_variables()` and
+  `add_nd_term()` of `QuadFunction` with no `Observer`; a zero Hessian is
+  both convex and concave; `DQuadFunction` has the protected field
+  `f_quad_changed`, set by every method that changes the quadratic part,
+  for a derived class that keeps something computed out of it
+
+- `QuadFunction::modify_term( i , j , ... )` and
+  `get_quadratic_coefficient( i , j )` on a Variable added by the
+  `add_variable[s]()` of `DQuadFunction`, which read and wrote past the
+  matrix of the off-diagonal terms
+
 - `smspp_plugin()` installs the table of a plugin as `OPTIONAL`, since a
   cross build writes none and its install failed
 

@@ -284,6 +284,7 @@ void DQuadFunction::add_variables( v_coeff_triple && vars ,
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  if( vars.empty() )  // actually nothing to add
   return;            // cowardly (and silently) return
@@ -328,6 +329,7 @@ void DQuadFunction::add_variable( ColVariable * var , Coefficient lin_coeff ,
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  if( var == nullptr )  // actually nothing to add
   return;              // cowardly (and silently) return
@@ -360,6 +362,7 @@ void DQuadFunction::modify_term( Index i , Coefficient lin_coeff ,
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  if( i >= v_triples.size() )
   throw( std::invalid_argument( "DQuadFunction::modify_term: invalid "
@@ -436,6 +439,7 @@ void DQuadFunction::modify_terms( c_v_coeff_it NQuadCoef ,
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  if( nms.empty() )
   return;
@@ -551,6 +555,7 @@ void DQuadFunction::modify_terms( c_v_coeff_it NQuadCoef ,
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  range.second = std::min( range.second , c_Index( v_triples.size() ) );
  if( range.second <= range.first )
@@ -657,6 +662,7 @@ void DQuadFunction::remove_variable( Index i , ModParam issueMod )
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  if( v_triples.size() <= i )
   throw( std::logic_error( "less than i Variable are active" ) );
@@ -689,6 +695,7 @@ void DQuadFunction::remove_variables( Range range, ModParam issueMod )
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  range.second = std::min( range.second , Index( v_triples.size() ) );
  if( range.second <= range.first )
@@ -766,6 +773,7 @@ void DQuadFunction::remove_variables( Subset && nms , bool ordered ,
   return;
 
  f_dirty = true;  // the value has to be computed anew
+ f_quad_changed = true;  // and so may the quadratic part
 
  if( nms.empty() ) {      // removing *all* variable
   if( f_Observer && f_Observer->issue_mod( issueMod , eModFVars ) ) {

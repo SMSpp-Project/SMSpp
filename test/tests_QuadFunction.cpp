@@ -238,13 +238,8 @@ static void test_edge_cases( void )
     /* ---- a function that is linear ---------------------------------
      *
      * A linear function is convex AND concave, its Hessian being the zero
-     * matrix, which is both positive and negative semidefinite. The class
-     * keeps ONE state out of Convex, Concave and NotConvex, and decides it
-     * by asking Eigen for positive semidefiniteness first, so a linear
-     * QuadFunction comes out Convex and is_concave() answers false. That is
-     * what it does today and it is pinned here so that nobody changes it by
-     * accident; a caller that has to tell this case apart asks is_linear(),
-     * which is what it is for. */
+     * matrix, which is both positive and negative semidefinite: so says a
+     * linear QuadFunction, as DQuadFunction and LinearFunction do. */
 
     DQuadFunction::v_coeff_triple flat;
     flat.emplace_back( &a , 2.0 , 0.0 );
@@ -252,7 +247,7 @@ static void test_edge_cases( void )
     QuadFunction line( std::move( flat ) , QuadFunction::v_off_diag_term() );
     assert( line.is_linear() );
     assert( line.is_convex() );
-    assert( ! line.is_concave() );
+    assert( line.is_concave() );
 
     // and one that curves downwards is concave and not convex
     DQuadFunction::v_coeff_triple down;
@@ -1204,6 +1199,77 @@ static void test_Quad_remove_Modification( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* The convexity follows every change of the quadratic part, whichever class
+ * makes it: the diagonal changed by modify_term() and modify_terms() of
+ * DQuadFunction, a Variable added by add_variable() of DQuadFunction, and
+ * the off-diagonal terms changed by QuadFunction with no Observer, which
+ * once kept the convexity found before the change. */
+
+static void test_Quad_convexity_after_change( void )
+{
+ std::vector< ColVariable > x( 3 );
+ DQuadFunction::v_coeff_triple t = { { & x[ 0 ] , 0 , 1 } ,
+				     { & x[ 1 ] , 0 , 1 } };
+ auto f = new QuadFunction( std::move( t ) , { { 1 , 0 , 0.5 } } );
+ auto d = static_cast< DQuadFunction * >( f );
+
+ // H = [ 2 0.5 ; 0.5 2 ]
+ check( f->is_convex() && ( ! f->is_concave() ) ,
+	"QuadFunction: convex at the start" );
+
+ d->modify_term( 1 , 0 , -1 );                       // H = [ 2 0.5 ; 0.5 -2 ]
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not convex after the modify_term() of DQuadFunction" );
+
+ std::vector< double > neg{ -1 , -1 } , lin{ 0 , 0 };
+ d->modify_terms( neg.cbegin() , lin.cbegin() , DRange( 0 , 2 ) );
+ check( ( ! f->is_convex() ) && f->is_concave() ,   // H = [ -2 0.5 ; 0.5 -2 ]
+	"QuadFunction: concave after the modify_terms( Range ) of "
+	"DQuadFunction" );
+
+ std::vector< double > zero{ 0 , 0 };
+ d->modify_terms( zero.cbegin() , lin.cbegin() , DSubset( { 0 , 1 } ) );
+ f->modify_term( 1 , 0 , 0 );                        // H = 0
+ check( f->is_convex() && f->is_concave() ,
+	"QuadFunction: both convex and concave with a zero Hessian" );
+
+ f->modify_term( 1 , 0 , 1 );                        // H = [ 0 1 ; 1 0 ]
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not convex after modify_term( i , j )" );
+
+ d->modify_terms( neg.cbegin() , lin.cbegin() , DSubset( { 0 , 1 } ) );
+ check( f->is_concave() ,                            // H = [ -2 1 ; 1 -2 ]
+	"QuadFunction: concave after the modify_terms( Subset ) of "
+	"DQuadFunction" );
+
+ // a Variable added by DQuadFunction, which has no off-diagonal term yet
+ d->add_variable( & x[ 2 ] , 0 , 1 );                // H_22 = 2
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not convex after the add_variable() of DQuadFunction" );
+ check( f->get_quadratic_coefficient( 2 , 0 ) == 0 ,
+	"QuadFunction: no off-diagonal term for a Variable added by "
+	"DQuadFunction" );
+
+ f->modify_term( 2 , 1 , 3 );                        // H_21 = 3
+ check( f->get_quadratic_coefficient( 1 , 2 ) == 3 ,
+	"QuadFunction::modify_term() on a Variable added by DQuadFunction" );
+
+ d->modify_term( 2 , 0 , -1 );                       // H_22 = -2
+ f->modify_term( 2 , 1 , 0 );                        // H_21 = 0
+ check( f->is_concave() , "QuadFunction: concave again" );
+
+ f->add_nd_term( & x[ 0 ] , & x[ 2 ] , 5 );          // H_20 = 5
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not concave after add_nd_term() with no Observer" );
+
+ d->clear();
+ check( f->is_convex() && f->is_concave() ,
+	"QuadFunction: both convex and concave after clear()" );
+
+ delete f;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1221,6 +1287,7 @@ int main( int argc , char ** argv )
     test_Quad_Modification();
     test_Quad_compute_after_change();
     test_Quad_remove_Modification();
+    test_Quad_convexity_after_change();
 
     if( n_failed ) {
      std::cerr << "QuadFunction_test: " << n_failed << " check(s) failed"

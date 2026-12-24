@@ -152,7 +152,7 @@ class QuadFunction : public DQuadFunction {
 			const FunctionValue ct = 0 ,
 			Observer * const observer = nullptr )
   : DQuadFunction( std::move( v_var ) , ct , observer ) ,
-  my_convexity( Unknown )
+  my_convexity( NotConvex )
  { 
   /** Copy the all the off diagonal terms in an Eigen::SparseMatrix.
    *  For this we must copy the information to appropriate Eigen triplets. */
@@ -265,6 +265,9 @@ class QuadFunction : public DQuadFunction {
           std::to_string( j ) ) );
       }
     #endif
+    // a Variable added by the methods of DQuadFunction has no row yet
+    if( ( i != j ) && ( std::max( i , j ) >= Index( mat_nd.rows() ) ) )
+      return( 0 );
     if( i < j ) {
       return( mat_nd.coeff( j , i) );
     }
@@ -292,10 +295,18 @@ class QuadFunction : public DQuadFunction {
  int compute( bool changedvars ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// tells if the QuadFunction is convex, i.e., its Hessian is PSD
+ /** The answer comes from an LDL^T factorization of the dense Hessian, done
+  * only the first time after the quadratic part has changed, by a method of
+  * QuadFunction or of DQuadFunction alike (the modify_term() and
+  * modify_terms() of DQuadFunction change the diagonal); the other calls
+  * cost nothing. A zero Hessian is convex and concave at the same time. */
 
  bool is_convex( void ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// tells if the QuadFunction is concave, i.e., its Hessian is NSD
+ /** Like is_convex(), whose factorization it shares. */
 
  bool is_concave( void ) override;
 
@@ -602,7 +613,12 @@ class QuadFunction : public DQuadFunction {
 /*--------------------------- PROTECTED FIELDS  ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
- Qmat mat_nd; ///< Matrix with the off diagonal terms
+ Qmat mat_nd;
+ ///< the off-diagonal terms, in the strictly lower triangle
+ /**< It may have fewer rows and columns than the active Variable, if some
+  * were added by the add_variable[s]() of DQuadFunction, which do not know
+  * of it: the missing ones are zero, and the methods that write a term
+  * enlarge it first. */
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
@@ -617,23 +633,22 @@ class QuadFunction : public DQuadFunction {
 
  std::vector< FunctionValue > offdiagonal_gradient( void );
 
-  /**
-  * The following are internal flags to remember what kind of function we are
-  * dealing with ; The flag NotConvex means that the function is neither convex
-  * nor concave and that this is known with certainty ; This evidently means
-  * that the Hessian is indefinite ; Unkown is we do not know yet or some
-  * modification has ruined our former knowledge 
-  *
-  */
-  enum fctType { Convex, Concave, NotConvex, Unknown};
-  fctType my_convexity;
+ /// the convexity of the QuadFunction, as identify_convexity() found it
+ /** Convex if the Hessian is positive semidefinite, Concave if it is
+  * negative semidefinite, Affine if it is both (i.e., it is zero), and
+  * NotConvex if it is indefinite. It is valid only while f_quad_changed is
+  * false: every method that changes the quadratic part, of QuadFunction or
+  * of DQuadFunction, sets f_quad_changed, and is_convex() and is_concave()
+  * have it computed anew. */
 
-  /**
-   * 
-   * Identify the convexity type of this function ;
-   * 
-  */
-  void identify_convexity();
+ enum fctType { Convex , Concave , Affine , NotConvex };
+ fctType my_convexity;
+
+ /// computes my_convexity, if f_quad_changed says it may have changed
+ /** It factorizes the dense Hessian with an LDL^T, which costs
+  * O( n^3 ) for n active Variable, and clears f_quad_changed. */
+
+ void identify_convexity( void );
 
 /*--------------------------------------------------------------------------*/
 
