@@ -886,27 +886,35 @@ static void test_dual_solution_fetched_once( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// a BoxSolver that records the estimate that each compute() consumes
+/// a BoxSolver that keeps the estimate, and records what compute() consumes
 
 class EstimateBoxSolver : public BoxSolver
 {
  public:
 
+ void set_value_estimate( double lo , double up ) override {
+  f_pending = { lo , up };
+  }
+
  int compute( bool changedvars = true ) override {
-  f_last = take_value_estimate();
+  f_last = std::exchange( f_pending , std::make_pair( - Inf< double >() ,
+						      Inf< double >() ) );
   return( BoxSolver::compute( changedvars ) );
   }
 
+ std::pair< OFValue , OFValue > f_pending{ - Inf< double >() ,
+					   Inf< double >() };
  std::pair< OFValue , OFValue > f_last{
   std::numeric_limits< double >::quiet_NaN() ,
   std::numeric_limits< double >::quiet_NaN() };
  };
 
 /*--------------------------------------------------------------------------*/
-/* The estimate [ lo , up ] given to the BendersBFunction goes to the Solver
- * of the inner Block divided by the weight w of its Objective, as the
- * cutoffs do, i.e., as [ lo / w , up / w ], at the next compute() only [see
- * BendersBFunction::set_value_estimate()]. */
+/* The estimate [ lo , up ] given to the BendersBFunction goes at once to
+ * the Solver of the inner Block divided by the weight w of its Objective,
+ * as the cutoffs do, i.e., as [ lo / w , up / w ], for the next compute()
+ * only; a compute() that does not solve the sub-Block again takes it back
+ * from the Solver [see BendersBFunction::set_value_estimate()]. */
 
 static void test_value_estimate_forwarded( void )
 {
@@ -936,6 +944,15 @@ static void test_value_estimate_forwarded( void )
   expect( ( es->f_last.first == - inf ) && ( es->f_last.second == inf ) ,
 	  "w = " + std::to_string( w ) + ": the estimate serves two "
 	  "compute()" );
+
+  // a compute() with nothing changed does not solve the sub-Block, and
+  // leaves its Solver with no estimate
+  f.bbf->set_value_estimate( lo , up );
+  f.bbf->compute( false );
+  expect( ( es->f_pending.first == - inf ) &&
+	  ( es->f_pending.second == inf ) ,
+	  "w = " + std::to_string( w ) + ": a compute() that does not solve "
+	  "leaves the estimate to the Solver" );
   }
 
  std::cout << "value estimate forwarded: done" << std::endl;

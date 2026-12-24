@@ -1333,9 +1333,17 @@ class ThinComputeInterface
   *
   * The object can use the estimate as it sees fit (a cutoff, an initial
   * bound, the level of a level method, a target), or ignore it. The method
-  * of the base class does the latter; Solver keeps the values for its
-  * derived classes [see Solver::take_value_estimate()], and the Function
-  * that compute() via a Solver give them to it. */
+  * of the base class does the latter, and so does any :ThinComputeInterface
+  * that does not redefine it, which therefore keeps nothing. One that uses
+  * the estimate keeps only the end of it that it uses, until its next
+  * compute(), and a :Function that computes via a Solver gives it to that
+  * Solver at once, in its units, keeping nothing.
+  *
+  * This concept is somewhat slanted towards :ThinComputeInterface whose
+  * compute() is expected to produce a single real-valued outcome, such as
+  * a real-valued function or a single-objective optimization problem.
+  * Although :ThinComputeInterface can be more general than that, these are
+  * important enough as to warrant this special treatment. */
 
  virtual void set_value_estimate( double lo = - Inf< double >() ,
 				  double up = Inf< double >() ) {}

@@ -822,6 +822,33 @@ void LagBFunction::set_par( idx_type par , double value )
 
 /*--------------------------------------------------------------------------*/
 
+void LagBFunction::set_value_estimate( double lo , double up )
+{
+ // the inner Solver may yet change, or there is none, or the inner Block
+ // counts for nothing: the estimate is dropped
+ if( lazy_inner_BlockSolverConfig_pending() )
+  return;
+ auto is = inner_Solver();
+ const double w = inner_weight();
+ if( ( ! is ) || ( ! ( w > 0 ) ) )
+  return;
+
+ // y b at the current value of the multipliers, as compute() makes it
+ double yb = 0;
+ if( f_yb != -INF )  // b may have nonzeros (f_yb may be NaN or INF)
+  for( const auto & lp : LagPairs )
+   yb += static_cast< p_LF >( lp.second )->get_constant_term() *
+         lp.first->get_value();
+
+ const auto to_inner = [ w , yb ]( double c ) {
+  return( ( std::abs( c ) < INF ) ? ( c - yb ) / w : c );
+  };
+ is->set_value_estimate( to_inner( lo ) , to_inner( up ) );
+
+ }  // end( LagBFunction::set_value_estimate )
+
+/*--------------------------------------------------------------------------*/
+
 void LagBFunction::deserialize( const netCDF::NcGroup & group )
 {
  guts_of_destructor();  // cleanup whatever is there now
@@ -2481,14 +2508,14 @@ int LagBFunction::compute( bool changedvars )
    set_par( intInnrSlvr , int( nslv ) );
   }
 
- // the estimate of the value serves this compute() only, whatever happens
- // [see set_value_estimate()]
- const double est_lo = std::exchange( f_est_lo , - Inf< double >() );
- const double est_up = std::exchange( f_est_up , Inf< double >() );
-
  auto is = inner_Solver();
  if( ! is )  // there is no inner Solver [see intInnrSlvr]
   throw( std::logic_error( "LagBFunction::compute: no inner Solver" ) );
+
+ // the estimate given to the inner Solver [see set_value_estimate()]
+ // serves this compute() only: whatever way out it takes, the inner Solver
+ // is left with none, which changes nothing after its compute()
+ OnExit forget_estimate( [ is ]() { is->set_value_estimate(); } );
 
  // if required, check if b == 0 or not- - - - - - - - - - - - - - - - - - - -
  if( f_yb == INF ) {
@@ -2743,7 +2770,6 @@ int LagBFunction::compute( bool changedvars )
     add_par( "dblLwCutOff" , to_inner( f_lw_cut ) );
    if( ! std::isnan( f_abs_acc ) )
     add_par( "dblAbsAcc" , f_abs_acc / w );
-   is->set_value_estimate( to_inner( est_lo ) , to_inner( est_up ) );
    }
   }
 

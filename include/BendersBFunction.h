@@ -868,20 +868,20 @@ class BendersBFunction : public C05Function , public Block {
  void set_par( idx_type par , int value ) override;
 
 /*--------------------------------------------------------------------------*/
- /// keeps the estimate [ lo , up ] of the value for the next compute()
- /** Keeps the estimate [ \p lo , \p up ] of the value of the
+ /// gives the estimate [ lo , up ] of the value to the Solver
+ /** Gives the estimate [ \p lo , \p up ] of the value of the
   * BendersBFunction at the current point [see
-  * ThinComputeInterface::set_value_estimate()], which the next compute()
-  * gives to the Solver of the sub-Block divided by inner_weight(), as it
-  * does with dblUpCutOff and dblLwCutOff: [ lo / w , up / w ] for a
-  * positive weight w, [ up / w , lo / w ] for a negative one, nothing for a
-  * zero one. Either way, compute() consumes the estimate. */
+  * ThinComputeInterface::set_value_estimate()] at once to the Solver of
+  * the sub-Block, divided by inner_weight() as dblUpCutOff and dblLwCutOff
+  * are: [ lo / w , up / w ] for a positive weight w, [ up / w , lo / w ]
+  * for a negative one. The BendersBFunction keeps nothing: the estimate is
+  * dropped for a zero weight, or if the sub-Block has no Solver yet. A
+  * compute() that does not reach the one of the Solver (say, because
+  * nothing has changed since the last one) takes the estimate back from
+  * it, so that it serves that compute() only. */
 
  void set_value_estimate( double lo = - Inf< double >() ,
-			  double up = Inf< double >() ) override {
-  f_est_lo = lo;
-  f_est_up = up;
-  }
+			  double up = Inf< double >() ) override;
 
 /*--------------------------------------------------------------------------*/
  /// set a given float (double) numerical parameter
@@ -2699,12 +2699,6 @@ void print( std::ostream & output ) override {
 
  FunctionValue f_global_LB = - Inf< FunctionValue >();
  ///< the global lower bound given by set_global_lower_bound()
-
- FunctionValue f_est_lo = - Inf< FunctionValue >();
- ///< the lower end of the estimate given by set_value_estimate()
-
- FunctionValue f_est_up = Inf< FunctionValue >();
- ///< the upper end of the estimate given by set_value_estimate()
 
  BendersBFunction * f_phase_one = nullptr;
  ///< the phase one given by set_phase_one()

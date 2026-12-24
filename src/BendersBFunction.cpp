@@ -37,7 +37,6 @@
 #include <cmath>
 #include <functional>
 #include <queue>
-#include <utility>
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -483,6 +482,23 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
   default: C05Function::set_par( par , value );
  }
 }  // end( BendersBFunction::set_par )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::set_value_estimate( double lo , double up )
+{
+ // in the units of the Solver, as the cutoffs [see set_par()]; with no
+ // Solver, or a weight of 0, the estimate is dropped
+ auto solver = get_solver();
+ const auto w = inner_weight();
+ if( ( ! solver ) || ( ! w ) )
+  return;
+ if( w > 0 )
+  solver->set_value_estimate( lo / w , up / w );
+ else
+  solver->set_value_estimate( up / w , lo / w );
+
+ }  // end( BendersBFunction::set_value_estimate )
 
 /*--------------------------------------------------------------------------*/
 /*--------- METHODS FOR HANDLING THE State OF THE BendersBFunction ---------*/
@@ -2084,11 +2100,6 @@ void BendersBFunction::serialize( netCDF::NcGroup & group ) const {
 
 int BendersBFunction::compute( bool changedvars ) {
 
- // the estimate of the value serves this compute() only, whatever happens
- // [see set_value_estimate()]
- const auto est_lo = std::exchange( f_est_lo , - Inf< FunctionValue >() );
- const auto est_up = std::exchange( f_est_up , Inf< FunctionValue >() );
-
  // solving the sub-Block changes what it holds without any Modification
  // being issued, hence whatever linearization of the global pool was written
  // in it is no longer what it holds, and neither is any dual solution
@@ -2105,6 +2116,14 @@ int BendersBFunction::compute( bool changedvars ) {
  if( ! solver )
   throw( std::logic_error(
              "BendersBFunction::compute: no Solver attached to sub-Block" ) );
+
+ // the estimate given to the Solver [see set_value_estimate()] serves this
+ // compute() only: whatever way out it takes, the Solver is left with none,
+ // which changes nothing after its compute()
+ struct Forget {
+  Solver * s;
+  ~Forget() { s->set_value_estimate(); }
+  } forget_estimate{ solver };
 
  // with nothing changed since the last solve, neither the point, nor the
  // sub-Block, nor its Solver or the parameters of the latter (an accuracy,
@@ -2140,14 +2159,6 @@ int BendersBFunction::compute( bool changedvars ) {
  f_par_tried = false;
  f_ng_cut = false;
  f_ng_given = 0;
-
- // the estimate in the units of the Solver, as the cutoffs [see set_par()]
- if( const auto w = inner_weight() ) {
-  if( w > 0 )
-   solver->set_value_estimate( est_lo / w , est_up / w );
-  else
-   solver->set_value_estimate( est_up / w , est_lo / w );
-  }
 
  // TODO can we assume that the variables of the sub-Block haven't changed?
  f_solver_status = solver->compute( true );

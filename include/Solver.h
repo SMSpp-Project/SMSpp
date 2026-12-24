@@ -33,7 +33,6 @@
 
 #include <atomic>
 #include <unordered_set>
-#include <utility>
 
 #include "Modification.h"
 
@@ -1034,39 +1033,6 @@ class Solver : public ThinComputeInterface
   * propagated downwards" along a chain of sub-Solver. */
 
  void set_id( void * id = nullptr ) override { f_id = id ? id : this; }
-
-/** @} ---------------------------------------------------------------------*/
-/*----------------- METHODS FOR THE ESTIMATE OF THE VALUE ------------------*/
-/*--------------------------------------------------------------------------*/
-/** @name The estimate of the optimal value for the next compute()
- *
- * Actually implement ThinComputeInterface::set_value_estimate() by keeping
- * the two values, which a derived class that honours them reads (and
- * forgets) with take_value_estimate() in its compute().
- *
- *  @{ */
-
- /// keeps the estimate [ lo , up ] of the optimal value for the next compute()
- /** Keeps the estimate [ \p lo , \p up ] of the optimal value of the
-  * Objective of the Block [see ThinComputeInterface::set_value_estimate()]
-  * for the next call to compute(), replacing the one given before, if
-  * any, which has not been used yet. A :Solver that does not honour the
-  * estimate never reads it. */
-
- void set_value_estimate( double lo = - Inf< double >() ,
-			  double up = Inf< double >() ) override {
-  f_est_lo = lo;
-  f_est_up = up;
-  }
-
-/*--------------------------------------------------------------------------*/
- /// returns the estimate that the next compute() has to consume
- /** Returns the estimate [ lo , up ] given by set_value_estimate() and not
-  * yet consumed by a compute() [see take_value_estimate()], [ -INF , +INF ]
-  * if none. */
-
- [[nodiscard]] std::pair< OFValue , OFValue > get_value_estimate( void )
-  const { return( std::make_pair( f_est_lo , f_est_up ) ); }
 
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR EVENTS HANDLING -----------------------*/
@@ -2513,21 +2479,6 @@ class Solver : public ThinComputeInterface
  static void static_initialization( void ) {}
 
 /** @} ---------------------------------------------------------------------*/
-/** @name Protected method for the estimate of the optimal value
- *  @{ */
-
- /// returns the estimate of the optimal value, and forgets it
- /** Returns the estimate [ lo , up ] given by set_value_estimate(), and
-  * resets it to [ -INF , +INF ]: a :Solver that honours the estimate calls
-  * it once at the start of its compute(), so that the estimate serves that
-  * compute() only. */
-
- std::pair< OFValue , OFValue > take_value_estimate( void ) {
-  return( std::make_pair( std::exchange( f_est_lo , - Inf< OFValue >() ) ,
-			  std::exchange( f_est_up , Inf< OFValue >() ) ) );
-  }
-
-/** @} ---------------------------------------------------------------------*/
 /*---------------------------- PROTECTED FIELDS  ---------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -2577,14 +2528,6 @@ class Solver : public ThinComputeInterface
  std::unordered_set< Block * > f_excluded_obj;
  ///< the Block whose Objective the Solver must ignore, their Variable and
  ///< Constraint being loaded [see set_excluded_objectives()]
-
- OFValue f_est_lo = - Inf< OFValue >();
- ///< the lower end of the estimate of the optimal value for the next
- ///< compute() [see set_value_estimate()]
-
- OFValue f_est_up = Inf< OFValue >();
- ///< the upper end of the estimate of the optimal value for the next
- ///< compute() [see set_value_estimate()]
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/

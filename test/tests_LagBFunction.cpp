@@ -53,8 +53,8 @@
  * and without.
  *
  * The estimate of the value given by set_value_estimate() is checked to
- * serve the next compute() of a Solver only, and to reach the inner Solver
- * of the LagBFunction in its units, for the next compute() only.
+ * reach the inner Solver of the LagBFunction in its units, for the next
+ * compute() only.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -1227,16 +1227,23 @@ static void test_cutoffs_with_constant_terms( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/// a BoxSolver that records the estimate that each compute() consumes
+/// a BoxSolver that keeps the estimate, and records what compute() consumes
 
 class EstimateBoxSolver : public BoxSolver {
  public:
+ void set_value_estimate( double lo , double up ) override {
+  pending = { lo , up };
+  }
+
  int compute( bool changedvars = true ) override {
-  last = take_value_estimate();
+  last = std::exchange( pending , std::make_pair( - Inf< double >() ,
+						  Inf< double >() ) );
   ++calls;
   return( BoxSolver::compute( changedvars ) );
   }
 
+ std::pair< OFValue , OFValue > pending{ - Inf< double >() ,
+					 Inf< double >() };
  std::pair< OFValue , OFValue > last{
   std::numeric_limits< double >::quiet_NaN() ,
   std::numeric_limits< double >::quiet_NaN() };
@@ -1244,48 +1251,10 @@ class EstimateBoxSolver : public BoxSolver {
  };
 
 /*--------------------------------------------------------------------------*/
-/* The estimate given by set_value_estimate() to a Solver serves its next
- * compute() only: the one after that finds [ -INF , +INF ], and so does one
- * that was given none; get_value_estimate() gives the pending one, and a
- * second set_value_estimate() before compute() replaces the first [see
- * Solver::take_value_estimate()]. */
-
-static void test_value_estimate_once( void )
-{
- Fixture f;
- f.inner->unregister_Solvers( true );
- auto is = new EstimateBoxSolver;
- f.inner->register_Solver( is );
- const double inf = Inf< double >();
-
- auto pend = is->get_value_estimate();
- expect( ( pend.first == - inf ) && ( pend.second == inf ) ,
-	 "a Solver given no estimate has one pending" );
-
- is->set_value_estimate( -1 , 4 );
- is->set_value_estimate( -2 , 3 );
- pend = is->get_value_estimate();
- expect( ( pend.first == -2 ) && ( pend.second == 3 ) ,
-	 "the pending estimate is not the last one given" );
-
- is->compute();
- expect( ( is->last.first == -2 ) && ( is->last.second == 3 ) ,
-	 "compute() does not find the estimate given" );
- pend = is->get_value_estimate();
- expect( ( pend.first == - inf ) && ( pend.second == inf ) ,
-	 "the estimate is still pending after compute()" );
-
- is->compute();
- expect( ( is->last.first == - inf ) && ( is->last.second == inf ) ,
-	 "the second compute() finds the estimate of the first" );
-
- std::cout << "value estimate once: done" << std::endl;
- }
-
-/*--------------------------------------------------------------------------*/
-/* The estimate [ lo , up ] given to the LagBFunction goes to its inner
- * Solver as [ ( lo - y b ) / W , ( up - y b ) / W ], as the cutoffs do, at
- * the next compute() only; with W = 0 the inner Solver gets none [see
+/* The estimate [ lo , up ] given to the LagBFunction goes at once to its
+ * inner Solver as [ ( lo - y b ) / W , ( up - y b ) / W ], as the cutoffs
+ * do, and a second one replaces it; it serves the next compute() only, and
+ * the inner Solver is left with none after it [see
  * LagBFunction::set_value_estimate()]. */
 
 static void test_value_estimate_forwarded( void )
@@ -1308,7 +1277,15 @@ static void test_value_estimate_forwarded( void )
 
  const double lo = -5;
  const double up = 10;
+ f.lbf->set_value_estimate( lo + 1 , up + 1 );
  f.lbf->set_value_estimate( lo , up );
+ expect( equal( is->pending.first , ( lo - yb ) / w ) &&
+	 equal( is->pending.second , ( up - yb ) / w ) ,
+	 "the inner Solver is given the estimate [ " +
+	 std::to_string( is->pending.first ) + " , " +
+	 std::to_string( is->pending.second ) + " ], expected [ " +
+	 std::to_string( ( lo - yb ) / w ) + " , " +
+	 std::to_string( ( up - yb ) / w ) + " ]" );
  f.lbf->compute();
  expect( equal( is->last.first , ( lo - yb ) / w ) &&
 	 equal( is->last.second , ( up - yb ) / w ) ,
@@ -1329,6 +1306,8 @@ static void test_value_estimate_forwarded( void )
  f.lbf->compute();
  expect( ( is->last.first == - inf ) && ( is->last.second == inf ) ,
 	 "the estimate of the LagBFunction serves two compute()" );
+ expect( ( is->pending.first == - inf ) && ( is->pending.second == inf ) ,
+	 "the inner Solver has an estimate pending after compute()" );
 
  std::cout << "value estimate forwarded: done" << std::endl;
  }
@@ -1782,7 +1761,6 @@ int main( int argc , char ** argv )
  test_columns_edge_cases();
  test_weight_change();
  test_cutoffs_with_constant_terms();
- test_value_estimate_once();
  test_value_estimate_forwarded();
  test_pool_sizes_and_no_Solver_estimates();
  test_fixed_after_cost_change();

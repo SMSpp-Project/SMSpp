@@ -1099,20 +1099,22 @@ class LagBFunction : public C05Function , public Block
  void set_par( idx_type par , double value ) override;
 
 /*--------------------------------------------------------------------------*/
- /// keeps the estimate [ lo , up ] of the value for the next compute()
- /** Keeps the estimate [ \p lo , \p up ] of the value of the LagBFunction
-  * at the current point [see ThinComputeInterface::set_value_estimate()],
-  * which the next compute() gives to the Solver of the inner Block as
-  * [ ( lo - y b ) / W , ( up - y b ) / W ], the value of the LagBFunction
-  * being W v + y b with v that of the Solver, as it does with dblUpCutOff
-  * and dblLwCutOff; with W not positive it gives nothing [see
-  * inner_weight()]. Either way, compute() consumes the estimate. */
+ /// gives the estimate [ lo , up ] of the value to the inner Solver
+ /** Gives the estimate [ \p lo , \p up ] of the value of the LagBFunction
+  * at the current point [see ThinComputeInterface::set_value_estimate()]
+  * at once to the Solver of the inner Block, as [ ( lo - y b ) / W ,
+  * ( up - y b ) / W ] with y the current value of the Lagrangian
+  * multipliers, the value of the LagBFunction being W v + y b with v that
+  * of the Solver, as compute() does with dblUpCutOff and dblLwCutOff. The
+  * LagBFunction keeps nothing: the estimate is dropped if W is not
+  * positive [see inner_weight()], if there is no inner Solver, or if the
+  * BlockSolverConfig of set_lazy_inner_BlockSolverConfig() is still to be
+  * applied, which may change the inner Solver. A compute() that does not
+  * reach the one of the inner Solver takes the estimate back from it, so
+  * that it serves that compute() only. */
 
  void set_value_estimate( double lo = - Inf< double >() ,
-			  double up = Inf< double >() ) override {
-  f_est_lo = lo;
-  f_est_up = up;
-  }
+			  double up = Inf< double >() ) override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// set a given string parameter (see set_ComputeConfig())
@@ -3432,11 +3434,6 @@ class LagBFunction : public C05Function , public Block
  double f_up_cut = std::numeric_limits< double >::quiet_NaN();
  double f_lw_cut = std::numeric_limits< double >::quiet_NaN();
  double f_abs_acc = std::numeric_limits< double >::quiet_NaN();
-
- /// the estimate of the value for the next compute(), in the units of the
- /// LagBFunction [see set_value_estimate()]
- double f_est_lo = - Inf< double >();
- double f_est_up = Inf< double >();
 
  std::string f_chk_cfg_name;           ///< the file of strChkCfg
  Configuration * f_chk_cfg = nullptr;  ///< the Configuration it holds

@@ -15,14 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   point, for a `Function`) is in [ `lo` , `up` ], [ -INF , +INF ] meaning
   nothing known; the estimate serves that `compute()` only, and the object
   uses it (a cutoff that keeps the optimum, a global bound, the level of a
-  level method) or ignores it, as the base class does. `Solver` keeps it,
-  `get_value_estimate()` gives it and the protected `take_value_estimate()`
-  gives it to the `compute()` of a derived class and forgets it;
-  `LagBFunction` gives it to its inner `Solver` as ( c - y b ) / W and
-  `BendersBFunction` to the `Solver` of its sub-`Block` divided by the
-  weight (the two ends exchanged for a negative one), as their cutoffs;
-  `LagBFunction_test` and `BendersBFunction_test` check that it serves one
-  `compute()` and reaches the inner `Solver` in its units
+  level method) or ignores it, as the base class does. Only the objects
+  that use it keep it, and only the end they use: `Solver` keeps nothing.
+  `LagBFunction` gives it at once to its inner `Solver` as ( c - y b ) / W
+  and `BendersBFunction` to the `Solver` of its sub-`Block` divided by the
+  weight (the two ends exchanged for a negative one), as their cutoffs,
+  keeping nothing, and a `compute()` of theirs that does not reach the one
+  of the `Solver` takes it back; `LagBFunction_test` and
+  `BendersBFunction_test` check that it serves one `compute()` and reaches
+  the inner `Solver` in its units
 
 - `FunctionMod::shift_of( mod , maximum )`, the shift of the optimal value
   of a problem changed by `mod`, as its bits of region and objective say
