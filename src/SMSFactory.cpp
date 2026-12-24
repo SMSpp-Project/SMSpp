@@ -37,6 +37,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -320,7 +321,24 @@ ClassMap & class_map( void ) {
  }
 
 /*--------------------------------------------------------------------------*/
-/// reads the map in the first directory of the tables that has it
+/// whether a field of the map, which goes into a command, has only letters,
+/// digits and "_+-" (and ',' if it is a list): the map may come from any
+/// directory of SMSpp_PLUGIN_PATH
+
+bool safe( const std::string & field , bool list ) {
+ if( field.empty() )
+  return( false );
+ for( const char c : field )
+  if( ! ( std::isalnum( static_cast< unsigned char >( c ) ) ||
+	  ( c == '_' ) || ( c == '+' ) || ( c == '-' ) ||
+	  ( list && ( c == ',' ) ) ) )
+   return( false );
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// reads the map in the first directory of the tables that has it, without
+/// the records whose fields are not safe()
 
 void read_map( ClassMap & m ) {
  for( const auto & d : plugin_dirs() ) {
@@ -344,8 +362,11 @@ void read_map( ClassMap & m ) {
    rec.clear();
    std::string name;
    Record r;
-   if( ls >> name >> r.module >> r.target >> r.acronym >> r.needs
-          >> r.externals >> r.access )
+   if( ( ls >> name >> r.module >> r.target >> r.acronym >> r.needs
+	   >> r.externals >> r.access ) &&
+       safe( r.module , false ) && safe( r.target , false ) &&
+       safe( r.acronym , false ) && safe( r.needs , true ) &&
+       safe( r.externals , true ) )
     m.records.emplace( name , std::move( r ) );
    }
   return;
@@ -388,13 +409,47 @@ std::string quoted( const fs::path & p ) {
 /// the channel the core comes from: "static" for a program that a static
 /// core is linked into, then the environment variable SMSpp_CHANNEL if it
 /// is set, "install" for the installation of INSTALL.sh, "tree" for its
-/// build tree if it is one of the umbrella, "conda" for an environment of
-/// conda (a directory conda-meta above that of the library), the
+/// build tree if it is one of the umbrella, "conda" for the package of
+/// conda (a record of a package smspp in the conda-meta above the directory
+/// of the library, which lists the library: a core installed by cmake in
+/// an environment of conda is not that package), the
 /// SMSpp_CHANNEL of its build (e.g., "apt"), or "" if none of these
 
 #ifndef SMSpp_CHANNEL
  #define SMSpp_CHANNEL ""
 #endif
+
+/// whether a record of a package smspp in prefix/conda-meta lists the file
+/// self (as it is reached, or its real path), relative to prefix
+
+bool in_conda_meta( const fs::path & self , const fs::path & prefix ) {
+ std::error_code ec;
+ const auto meta = prefix / "conda-meta";
+ if( ! fs::is_directory( meta , ec ) )
+  return( false );
+ std::vector< std::string > names;
+ for( const auto & f : { self , fs::canonical( self , ec ) } )
+  if( ( ! f.empty() ) && is_within( f.lexically_normal() ,
+				    prefix.lexically_normal() ) )
+   names.push_back( "\"" + f.lexically_normal().lexically_relative(
+			  prefix.lexically_normal() ).generic_string() + "\"" );
+ if( names.empty() )
+  return( false );
+ for( fs::directory_iterator it( meta , ec ) , end ; ( ! ec ) && it != end ;
+      it.increment( ec ) ) {
+  const auto file = it->path().filename().string();
+  if( ( file.find( "smspp" ) == std::string::npos ) ||
+      ( it->path().extension() != ".json" ) )
+   continue;
+  std::ifstream in( it->path() );
+  const std::string text( ( std::istreambuf_iterator< char >( in ) ) ,
+			  std::istreambuf_iterator< char >() );
+  for( const auto & n : names )
+   if( text.find( n ) != std::string::npos )
+    return( true );
+  }
+ return( false );
+ }
 
 std::string channel( const Place & pl ) {
  if( pl.fixed )
@@ -414,7 +469,7 @@ std::string channel( const Place & pl ) {
   auto d = pl.self.parent_path().parent_path();
   for( int i = 0 ; ( i < 2 ) && ( ! d.empty() ) ;
        ++i , d = d.parent_path() )
-   if( fs::is_directory( d / "conda-meta" , ec ) )
+   if( in_conda_meta( pl.self , d ) )
     return( "conda" );
   }
  return( SMSpp_CHANNEL );
@@ -422,10 +477,13 @@ std::string channel( const Place & pl ) {
 
 /*--------------------------------------------------------------------------*/
 /// what the core of a channel is, and what gets a module there, where
-/// {module}, {target}, {acronym}, {tree}, {installer} and {url} are
-/// replaced; a channel that has no row is the package of that channel,
-/// which has none of the modules it does not have, and a row with
-/// {acronym} is used only for a module that has packages
+/// {module}, {target}, {acronym}, {tree}, {config}, {installer} and {url}
+/// are replaced ({config} is " --config <type>" with the type of the build
+/// of the core, so that a generator of several configurations builds the
+/// module as the core, or nothing if the type is not known); a channel that
+/// has no row is the package of that channel, which has none of the
+/// modules it does not have, and a row with {acronym} is used only for a
+/// module that has packages
 
 struct Way {
  const char * channel;
@@ -438,10 +496,11 @@ const Way ways[] = {
    "link it to SMS++::{target}, of a build with -DBUILD_{module}=ON" } ,
  { "tree" , "this build of SMS++" ,
    "build it by cmake -DBUILD_{module}=ON {tree} && "
-   "cmake --build {tree} --target {target}" } ,
+   "cmake --build {tree}{config} --target {target}" } ,
  { "install" , "this installation of SMS++" ,
    "build it by cmake -DBUILD_{module}=ON {tree} && "
-   "cmake --build {tree} --target {target} && cmake --install {tree}" } ,
+   "cmake --build {tree}{config} --target {target} && "
+   "cmake --install {tree}{config}" } ,
  { "conda" , "the package of conda" ,
    "build it from {url} with -DBUILD_{module}=ON" } ,
  { "apt" , "this installation of SMS++" ,
@@ -472,9 +531,15 @@ std::string fill( std::string text ,
 /// the line that says how to get the class name of the record r, where the
 /// tables have the module of r if built
 
+#ifndef SMSpp_BUILD_CONFIG
+ #define SMSpp_BUILD_CONFIG ""
+#endif
+
 std::string message( const std::string & name , const Record & r ,
 		     bool built ) {
  const auto pl = place();
+ const std::string type = SMSpp_BUILD_CONFIG;
+ const std::string config = type.empty() ? "" : " --config " + type;
  const auto ch = channel( pl );
  const auto ext = items( r.externals );
  const std::string installer = on_windows() ? "INSTALL.ps1" : "INSTALL.sh";
@@ -527,6 +592,7 @@ std::string message( const std::string & name , const Record & r ,
 			{ "{target}" , r.target } ,
 			{ "{acronym}" , r.acronym } ,
 			{ "{tree}" , quoted( pl.tree ) } ,
+			{ "{config}" , config } ,
 			{ "{installer}" , installer } ,
 			{ "{url}" , "https://gitlab.com/smspp/smspp-project" }
                       } ) );

@@ -295,12 +295,15 @@ bool SMSpp_load_plugin( const std::string & classname );
  * one line on std::cerr says so, and how to get it where this core runs:
  *
  * - from the build tree of the umbrella, the commands of CMake that build
- *   it there, with -DBUILD_<module>=ON;
+ *   it there, with -DBUILD_<module>=ON and the --config of the build of the
+ *   core (which a generator of several configurations needs);
  * - from the installation of INSTALL.sh (INSTALL.ps1 on Windows), which
  *   holds the tree, the same commands followed by cmake --install, or the
  *   option of the script that installs the external libraries it needs;
- * - from a conda environment (a directory conda-meta above the one of the
- *   library), or from the package of a channel, named at build time by the
+ * - from the package of conda (a record of a package smspp in the
+ *   conda-meta above the directory of the library that lists the library,
+ *   not just any core in an environment of conda), or from the package of
+ *   a channel, named at build time by the
  *   option SMSpp_CHANNEL of the core (e.g., apt or vcpkg) or at run time by
  *   the environment variable of the same name, which comes first, the
  *   package of the module, or the umbrella if the channel has none;
@@ -308,7 +311,10 @@ bool SMSpp_load_plugin( const std::string & classname );
  * - otherwise, the umbrella, with -DBUILD_<module>=ON.
  *
  * The line is written once per name, and nothing is written for a name
- * that the map has not (e.g., one of a class of the program). Returns
+ * that the map has not (e.g., one of a class of the program), or whose
+ * record has a module, a target, an acronym or a list with characters
+ * other than letters, digits and "_+-", since they go into commands and
+ * the map may come from any directory of SMSpp_PLUGIN_PATH. Returns
  * whether the class has been made available, which the caller then looks
  * for again: it is not, hence false, and the caller throws. */
 

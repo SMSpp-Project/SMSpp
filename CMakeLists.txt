@@ -275,6 +275,11 @@ if (NOT PROJECT_IS_TOP_LEVEL)
     set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
             COMPILE_DEFINITIONS SMSpp_UMBRELLA_TREE)
 endif ()
+# the type of the build of the core, which the line gives to cmake --build
+# and --install, so that a generator of several configurations builds the
+# module as the core
+set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "SMSpp_BUILD_CONFIG=\"$<CONFIG>\"")
 set(SMSpp_CHANNEL "" CACHE STRING
         "The channel whose package this is (e.g., apt), empty if none")
 if (SMSpp_CHANNEL)

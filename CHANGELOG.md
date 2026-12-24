@@ -14,15 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   throw as before: if the map of the classes of the modules has it, a line
   on `std::cerr` says which module (or which target of a built module) has
   it, the external libraries it needs, and how to get it where the core
-  runs: the commands of CMake with `-DBUILD_<module>=ON` in the build tree,
-  the same with `cmake --install`, or `INSTALL.sh` (`INSTALL.ps1`) without
-  the `--without-<name>` of the library it needs, in the installation of
+  runs: the commands of CMake with `-DBUILD_<module>=ON` in the build
+  tree, the same with `cmake --install`, both with the `--config` of the
+  build of the core, or `INSTALL.sh` (`INSTALL.ps1`) without the
+  `--without-<name>` of the library it needs, in the installation of
   INSTALL.sh, the package of the module in the channel named by the option
   `SMSpp_CHANNEL` of the build or by the environment variable of the same
-  name (e.g., `sudo apt install libsmspp-<acronym>`), the umbrella for a
-  conda environment and for a channel with no package of it, the library
-  to link with a static core; once per class, and nothing for a class that
-  the map has not, nor from `Solver::has_Solver()`
+  name (e.g., `sudo apt install libsmspp-<acronym>`), the umbrella for the
+  package of conda (a record of `conda-meta` that lists the library, not
+  any core in an environment of conda) and for a channel with no package
+  of it, the library to link with a static core; once per class, and
+  nothing for a class that the map has not, nor for a record whose module,
+  target, acronym or lists have characters other than letters, digits and
+  `_+-`, nor from `Solver::has_Solver()`; `PluginBuildDir_test` checks the
+  channel of conda
 
 - `lib/smspp-classes.tsv`, the map of the classes of the modules (module,
   target, acronym of the packages, modules needed, external libraries,

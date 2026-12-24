@@ -185,6 +185,14 @@ smspp_install(NetCDF_test)
 add_test(NAME NetCDF_test
          COMMAND NetCDF_test)
 
+# whether the core is a static library [see the tests below]
+get_target_property(_type SMS++::SMS++ TYPE)
+if (_type STREQUAL "STATIC_LIBRARY")
+    set(_static TRUE)
+else ()
+    set(_static FALSE)
+endif ()
+
 # The directory of the plugins of the build tree is read by a program of the
 # tree and not by one of an installed core [see PluginBuildDir.cmake].
 add_executable(PluginBuildDir_probe tests_PluginBuildDir.cpp)
@@ -206,6 +214,8 @@ if (NOT CMAKE_CROSSCOMPILING)
              COMMAND ${CMAKE_COMMAND}
              -DPROBE=$<TARGET_FILE:PluginBuildDir_probe>
              -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests_PluginBuildDir.cpp
+             -DCLASSMAP_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests_ClassMap.cpp
+             -DSTATIC=${_static}
              -DCORE=${PROJECT_BINARY_DIR}
              -DPLUGIN_DIR=${SMSpp_PLUGIN_DIR}
              -DCONFIG=$<CONFIG>
@@ -226,12 +236,6 @@ endif ()
 add_executable(ClassMap_probe tests_ClassMap.cpp)
 target_link_libraries(ClassMap_probe PRIVATE SMS++::SMS++)
 smspp_install(ClassMap_probe)
-get_target_property(_type SMS++::SMS++ TYPE)
-if (_type STREQUAL "STATIC_LIBRARY")
-    set(_static TRUE)
-else ()
-    set(_static FALSE)
-endif ()
 file(REAL_PATH "${CMAKE_BINARY_DIR}" _tree)
 add_test(NAME ClassMap_test
          COMMAND ${CMAKE_COMMAND}
@@ -239,6 +243,7 @@ add_test(NAME ClassMap_test
          -DTREE=${_tree}
          -DSTATIC=${_static}
          -DUMBRELLA=$<NOT:$<BOOL:${PROJECT_IS_TOP_LEVEL}>>
+         -DCONFIG=$<CONFIG>
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/ClassMap.cmake)
 unset(_type)

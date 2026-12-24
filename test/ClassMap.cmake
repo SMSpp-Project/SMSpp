@@ -6,12 +6,12 @@
 # there, and a table that names a class of one of them, and checks the line   #
 # that SMSpp_resolve_class() writes when the probe PROBE asks for them [see   #
 # SMSFactory.h], as a program of the build tree TREE (if UMBRELLA, of the     #
-# tree of the umbrella), as one of the core alone, or as one that a static    #
-# core is linked into (if STATIC): a class of a module that is not            #
-# built, as a Block, as a Solver, in a file and twice; the class of a target  #
-# that a built module lacks; a module with no package, and the packages of    #
-# some channels; a class that the map has not, and Solver::has_Solver(),      #
-# which write nothing.                                                        #
+# tree of the umbrella, built as CONFIG), as one of the core alone, or as one #
+# that a static core is linked into (if STATIC): a class of a module that is  #
+# not built, as a Block, as a Solver, in a file and twice; the class of a     #
+# target that a built module lacks; a module with no package, and the         #
+# packages of some channels; a class that the map has not, one whose record   #
+# is not safe, and Solver::has_Solver(), which write nothing.                 #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -27,6 +27,7 @@ SMSppTestBuiltSolver SMSppTestBuilt SMSppTestBuilt smsppbuilt - - -
 SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend smsppbuilt - \\
     highs -
 SMSppTestNoPackageBlock SMSppTestNoPackage SMSppTestNoPackage - - - private
+SMSppTestUnsafeBlock SMSppTest;Module SMSppTestModule smspptest - - -
 ")
 file(WRITE "${_dir}/SMSppTestBuilt.smspp"
      "SMSppTestBuiltSolver libSMSppTestBuilt.so\n")
@@ -64,8 +65,12 @@ function(_line out name mod tgt built ext)
                "-DBUILD_${mod}=ON")
     elseif (UMBRELLA)
         string(REPLACE "@WHAT@" "this build of SMS++" _l "${_l}")
+        set(_c "")
+        if (CONFIG)
+            set(_c " --config ${CONFIG}")
+        endif ()
         string(APPEND _l "; build it by cmake -DBUILD_${mod}=ON ${_q} && "
-               "cmake --build ${_q} --target ${tgt}")
+               "cmake --build ${_q}${_c} --target ${tgt}")
     else ()
         string(REPLACE "@WHAT@" "this SMS++" _l "${_l}")
         string(APPEND _l "; build it from ${_url} with -DBUILD_${mod}=ON, "
@@ -104,8 +109,10 @@ _check(solver SMSppTestSolver "thrown" "${_l}")
 _line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE highs)
 _check(solver SMSppTestBackendSolver "thrown" "${_l}")
 
-# a class that the map has not, and has_Solver(), which say nothing
+# a class that the map has not, one whose record has a field that cannot
+# go into a command, and has_Solver(), which say nothing
 _check(block SMSppNoSuchBlock "thrown" "")
+_check(block SMSppTestUnsafeBlock "thrown" "")
 _check(has SMSppTestSolver "false" "")
 
 # the channels, which a static core does not look at

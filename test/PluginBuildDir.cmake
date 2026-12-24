@@ -9,6 +9,8 @@
 # - the probe of this build tree, PROBE, which reads it in PLUGIN_DIR;        #
 # - the probe built from SOURCE against the core installed from CORE into a   #
 #   directory out of the tree, as a package recipe does, which does not;      #
+#   there, the one built from CLASSMAP_SOURCE says that the core is the       #
+#   package of conda only if a record of conda-meta lists its library;        #
 # - the probe built against the core of SOURCE_ROOT configured in             #
 #   <root>/build with prefix <root>, built and installed, as INSTALL.sh does, #
 #   which reads the table of <root>/build, and does not where anyone may      #
@@ -75,13 +77,17 @@ list(APPEND _gen "-DCMAKE_CXX_COMPILER=${CXX}" "-DCMAKE_BUILD_TYPE=${CONFIG}"
      "-DCMAKE_SHARED_LINKER_FLAGS=${LDFLAGS}")
 
 # builds in dir the probe against the core installed in prefix, and gives
-# its program in the variable out
+# its program in the variable out (from the source given after it, if any)
 function(_build_probe prefix dir out)
+    set(_src "${SOURCE}")
+    if (ARGN)
+        set(_src "${ARGN}")
+    endif ()
     file(WRITE "${dir}/src/CMakeLists.txt" "\
 cmake_minimum_required(VERSION 3.24)
 project(PluginBuildDirProbe CXX)
 find_package(SMS++ REQUIRED)
-add_executable(probe \"${SOURCE}\")
+add_executable(probe \"${_src}\")
 target_link_libraries(probe PRIVATE SMS++::SMS++)
 smspp_keep_modules()
 smspp_copy_runtime(probe)
@@ -108,6 +114,38 @@ _run(${CMAKE_COMMAND} --install "${CORE}" --prefix "${_work}/prefix"
 _build_probe("${_work}/prefix" "${_work}/recipe" _exe)
 _probe("${_exe}" none)
 file(REMOVE "${_table}")
+
+# the line on a class of a module that is not there, from the same core,
+# which is the package of conda only if a record of it in conda-meta lists
+# the library, not if it is in an environment of conda [see channel() in
+# SMSFactory.cpp]; a static core, linked into the program, reads no map
+# next to its library
+if (NOT STATIC)
+    _build_probe("${_work}/prefix" "${_work}/classmap" _exe
+                 "${CLASSMAP_SOURCE}")
+    unset(ENV{SMSpp_CHANNEL})
+    unset(ENV{SMSpp_PLUGIN_PATH})
+    function(_conda expected)
+        execute_process(COMMAND "${_exe}" block UCBlock RESULT_VARIABLE _rc
+                OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if (NOT (_rc EQUAL 0 AND _err MATCHES "${expected}"))
+            _fail("${_exe} block UCBlock gives \"${_err}\" (exit ${_rc}), "
+                  "\"${expected}\" expected")
+        endif ()
+        message(STATUS "${_exe}: ${_err}")
+    endfunction()
+    set(_meta "${_work}/prefix/conda-meta")
+    file(MAKE_DIRECTORY "${_meta}")
+    _conda("which this SMS\\+\\+ does not have")
+    file(GLOB_RECURSE _files RELATIVE "${_work}/prefix"
+         "${_work}/prefix/lib/*" "${_work}/prefix/bin/*")
+    list(TRANSFORM _files PREPEND "\"")
+    list(TRANSFORM _files APPEND "\"")
+    list(JOIN _files ", " _files)
+    file(WRITE "${_meta}/libsmspp-0-0.json"
+         "{ \"name\": \"libsmspp\", \"files\": [ ${_files} ] }\n")
+    _conda("which the package of conda does not have")
+endif ()
 
 # the layout of INSTALL.sh: the tree in the prefix, which holds the probe
 set(_root "${_work}/root")
