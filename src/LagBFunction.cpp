@@ -56,6 +56,7 @@
 #include <functional>
 #include <numeric>
 #include <queue>
+#include <utility>
 
 #include "BlockSolverConfig.h"
 
@@ -2480,6 +2481,11 @@ int LagBFunction::compute( bool changedvars )
    set_par( intInnrSlvr , int( nslv ) );
   }
 
+ // the estimate of the value serves this compute() only, whatever happens
+ // [see set_value_estimate()]
+ const double est_lo = std::exchange( f_est_lo , - Inf< double >() );
+ const double est_up = std::exchange( f_est_up , Inf< double >() );
+
  auto is = inner_Solver();
  if( ! is )  // there is no inner Solver [see intInnrSlvr]
   throw( std::logic_error( "LagBFunction::compute: no inner Solver" ) );
@@ -2737,6 +2743,7 @@ int LagBFunction::compute( bool changedvars )
     add_par( "dblLwCutOff" , to_inner( f_lw_cut ) );
    if( ! std::isnan( f_abs_acc ) )
     add_par( "dblAbsAcc" , f_abs_acc / w );
+   is->set_value_estimate( to_inner( est_lo ) , to_inner( est_up ) );
    }
   }
 

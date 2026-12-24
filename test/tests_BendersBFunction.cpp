@@ -23,7 +23,9 @@
  * the serialization of a BendersBlock, with the matrix A in both the dense
  * and the sparse format; and over compute( false ), which solves the
  * sub-Block again when a parameter of its Solver or the sub-Block has
- * changed, and only then.
+ * changed, and only then. The estimate of the value given by
+ * set_value_estimate() is checked to reach the Solver of the inner Block in
+ * its units, for the next compute() only.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -56,9 +58,11 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -882,6 +886,62 @@ static void test_dual_solution_fetched_once( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a BoxSolver that records the estimate that each compute() consumes
+
+class EstimateBoxSolver : public BoxSolver
+{
+ public:
+
+ int compute( bool changedvars = true ) override {
+  f_last = take_value_estimate();
+  return( BoxSolver::compute( changedvars ) );
+  }
+
+ std::pair< OFValue , OFValue > f_last{
+  std::numeric_limits< double >::quiet_NaN() ,
+  std::numeric_limits< double >::quiet_NaN() };
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The estimate [ lo , up ] given to the BendersBFunction goes to the Solver
+ * of the inner Block divided by the weight w of its Objective, as the
+ * cutoffs do, i.e., as [ lo / w , up / w ], at the next compute() only [see
+ * BendersBFunction::set_value_estimate()]. */
+
+static void test_value_estimate_forwarded( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ auto es = new EstimateBoxSolver();
+ es->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( es );
+ f.set_x( { 1 , 1 } );
+ const double inf = Inf< double >();
+
+ for( const double w : { 2.0 , 0.5 } ) {
+  f.inner->set_objective_weight( w );
+  const double lo = -3 , up = 6;
+  f.bbf->set_value_estimate( lo , up );
+  f.bbf->compute();
+  const double elo = lo / w;
+  const double eup = up / w;
+  expect( equal( es->f_last.first , elo ) &&
+	  equal( es->f_last.second , eup ) ,
+	  "w = " + std::to_string( w ) + ": the Solver has the estimate [ " +
+	  std::to_string( es->f_last.first ) + " , " +
+	  std::to_string( es->f_last.second ) + " ], expected [ " +
+	  std::to_string( elo ) + " , " + std::to_string( eup ) + " ]" );
+
+  f.bbf->compute();
+  expect( ( es->f_last.first == - inf ) && ( es->f_last.second == inf ) ,
+	  "w = " + std::to_string( w ) + ": the estimate serves two "
+	  "compute()" );
+  }
+
+ std::cout << "value estimate forwarded: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The inner Block keeps no dual values in its Solution (an AbstractBlock
  * without a Solution Configuration gives a ColVariableSolution): a
  * linearization of the global pool read by name after compute() has been
@@ -1296,6 +1356,7 @@ int main( int argc , char ** argv )
  test_sides_and_value( eBoxLinear );
  test_sides_and_value( eBoxQuad );
  test_dual_solution_fetched_once();
+ test_value_estimate_forwarded();
  test_pool_row_after_evaluation();
  test_BendersBlock_round_trip();
  test_sparse_round_trip();

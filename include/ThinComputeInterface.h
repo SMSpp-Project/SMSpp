@@ -1296,6 +1296,50 @@ class ThinComputeInterface
 	  );
   }
 
+/*--------------------------------------------------------------------------*/
+ /// gives the next compute() an estimate [ lo , up ] of what it computes
+ /** Tells the object that the value v that the next call to compute() is
+  * going to compute satisfies
+  *
+  *     \f[ lo \leq v \leq up \f]
+  *
+  * where v is, for a Solver, the optimal value of the Objective of its
+  * Block (in its sense, the constant included, +INF for an unfeasible
+  * minimization and -INF for an unfeasible maximization), and for a
+  * Function its value at the current value of its active Variable. The
+  * bounds are valid up to the tolerances of the caller; \p lo = -INF and
+  * \p up = +INF mean that nothing is known, which is what an object that
+  * is not given an estimate has to assume.
+  *
+  * For a minimization, \p up says that a solution with value at most \p up
+  * exists, and therefore that any solution worse than it can be discarded
+  * (a cutoff that keeps the optimum), while \p lo says that no solution has
+  * a value below it, and therefore that a solution that reaches it is
+  * optimal (a global lower bound); for a maximization the roles are
+  * exchanged.
+  *
+  * The estimate is only valid for the next call to compute(), which
+  * consumes it: the one after that knows nothing unless it is given a new
+  * one. It differs from the cutoffs that Solver and Function have among
+  * their parameters (dblUpCutOff and dblLwCutOff), which say what the
+  * caller is interested in, remain until changed and may change the answer
+  * (say, a status kCutOff): the estimate is information on the answer, and
+  * using a valid one never changes the answer. The caller is responsible
+  * for its validity, as it is for that of the bounds of a Block [see
+  * Block::get_valid_lower_bound()]; yet, an object that uses it in a way
+  * that a wrong estimate would leave with no answer at all (say, a cutoff
+  * that leaves no solution) has to detect it and compute again without
+  * it.
+  *
+  * The object can use the estimate as it sees fit (a cutoff, an initial
+  * bound, the level of a level method, a target), or ignore it. The method
+  * of the base class does the latter; Solver keeps the values for its
+  * derived classes [see Solver::take_value_estimate()], and the Function
+  * that compute() via a Solver give them to it. */
+
+ virtual void set_value_estimate( double lo = - Inf< double >() ,
+				  double up = Inf< double >() ) {}
+
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
 /*--------------------------------------------------------------------------*/

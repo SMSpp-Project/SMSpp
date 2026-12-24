@@ -868,6 +868,22 @@ class BendersBFunction : public C05Function , public Block {
  void set_par( idx_type par , int value ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// keeps the estimate [ lo , up ] of the value for the next compute()
+ /** Keeps the estimate [ \p lo , \p up ] of the value of the
+  * BendersBFunction at the current point [see
+  * ThinComputeInterface::set_value_estimate()], which the next compute()
+  * gives to the Solver of the sub-Block divided by inner_weight(), as it
+  * does with dblUpCutOff and dblLwCutOff: [ lo / w , up / w ] for a
+  * positive weight w, [ up / w , lo / w ] for a negative one, nothing for a
+  * zero one. Either way, compute() consumes the estimate. */
+
+ void set_value_estimate( double lo = - Inf< double >() ,
+			  double up = Inf< double >() ) override {
+  f_est_lo = lo;
+  f_est_up = up;
+  }
+
+/*--------------------------------------------------------------------------*/
  /// set a given float (double) numerical parameter
  /** Set a given float (double) numerical parameter. BendersBFunction takes
   * care of the following parameters. Except for the first parameter, each of
@@ -2683,6 +2699,12 @@ void print( std::ostream & output ) override {
 
  FunctionValue f_global_LB = - Inf< FunctionValue >();
  ///< the global lower bound given by set_global_lower_bound()
+
+ FunctionValue f_est_lo = - Inf< FunctionValue >();
+ ///< the lower end of the estimate given by set_value_estimate()
+
+ FunctionValue f_est_up = Inf< FunctionValue >();
+ ///< the upper end of the estimate given by set_value_estimate()
 
  BendersBFunction * f_phase_one = nullptr;
  ///< the phase one given by set_phase_one()

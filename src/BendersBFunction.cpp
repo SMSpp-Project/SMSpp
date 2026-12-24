@@ -37,6 +37,7 @@
 #include <cmath>
 #include <functional>
 #include <queue>
+#include <utility>
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -2083,6 +2084,11 @@ void BendersBFunction::serialize( netCDF::NcGroup & group ) const {
 
 int BendersBFunction::compute( bool changedvars ) {
 
+ // the estimate of the value serves this compute() only, whatever happens
+ // [see set_value_estimate()]
+ const auto est_lo = std::exchange( f_est_lo , - Inf< FunctionValue >() );
+ const auto est_up = std::exchange( f_est_up , Inf< FunctionValue >() );
+
  // solving the sub-Block changes what it holds without any Modification
  // being issued, hence whatever linearization of the global pool was written
  // in it is no longer what it holds, and neither is any dual solution
@@ -2134,6 +2140,14 @@ int BendersBFunction::compute( bool changedvars ) {
  f_par_tried = false;
  f_ng_cut = false;
  f_ng_given = 0;
+
+ // the estimate in the units of the Solver, as the cutoffs [see set_par()]
+ if( const auto w = inner_weight() ) {
+  if( w > 0 )
+   solver->set_value_estimate( est_lo / w , est_up / w );
+  else
+   solver->set_value_estimate( est_up / w , est_lo / w );
+  }
 
  // TODO can we assume that the variables of the sub-Block haven't changed?
  f_solver_status = solver->compute( true );
