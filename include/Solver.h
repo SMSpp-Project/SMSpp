@@ -228,7 +228,9 @@ class Solver : public ThinComputeInterface
   * kUnbounded and kInfeasible given enough time (although "enough" can be
   * longer than the thermal death of the universe), unless an error occurs,
   * but not all problems are even decidable and therefore allow an exact
-  * Solver. Besides, non-exact Solver also make full sense in many cases. */
+  * Solver. Besides, non-exact Solver also make full sense in many cases. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kStopIter ,  ///< stopped because of iteration limit
                /**< The Solver didn't manage to either obtain any feasible
@@ -245,7 +247,9 @@ class Solver : public ThinComputeInterface
   * process. An *exact* solver will always eventually return kOK / kUnbounded
   * / kInfeasible (although "eventually" may be after the thermal death of the
   * universe) given enough resources, unless an error occurs, but not all
-  * problems are decidable and therefore allow an exact Solver. */
+  * problems are decidable and therefore allow an exact Solver. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kCutOff ,  ///< stopped because a cutoff has been reached
              /**< The Solver has obtained a value beyond one of the cutoffs
@@ -625,7 +629,10 @@ class Solver : public ThinComputeInterface
   * The name is normalised as new_Solver() normalises it, hence the same
   * spellings work here. As new_Solver(), it loads the plugin that registers
   * the :Solver if the program is not linked to it, and a plugin that cannot
-  * be loaded does not hold it [see SMSpp_load_plugin()].
+  * be loaded does not hold it [see SMSpp_load_plugin()]. A :Solver that
+  * opens an external library when it is used, and has told the factory how
+  * to know whether that library is there, is held only if it is [see
+  * SMSpp_set_usable()].
   *
   * @param classname The name of the :Solver class asked about. */
 
@@ -633,7 +640,7 @@ class Solver : public ThinComputeInterface
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
   if( find_in_factory( classname_ ) )
-   return( true );
+   return( SMSpp_is_usable( classname_ ) );
   // not linked: the plugin that registers it, if any [see SMSFactory.h]
   try {
    SMSpp_load_plugin( classname_ );
@@ -641,7 +648,7 @@ class Solver : public ThinComputeInterface
   catch( const std::runtime_error & ) {
    return( false );
    }
-  return( bool( find_in_factory( classname_ ) ) );
+  return( find_in_factory( classname_ ) && SMSpp_is_usable( classname_ ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -811,6 +818,7 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
 
  using ThinComputeInterface::set_par;  // restore the hidden overloaded methods
+ using ThinComputeInterface::get_str_par;
 
  /// move the string parameters of Solver
  /** Move in the string parameters specific of Solver, together with
@@ -843,8 +851,9 @@ class Solver : public ThinComputeInterface
  /// true if the Solver handles a change of the weights of a sub-Block
  /** Returns true if the Solver handles a BlockWeightMod coming from a
   * sub-Block of its Block, i.e., a change of the weight of the Objective or
-  * of the Variable of the sub-Block [see Block::set_objective_weight() and
-  * Block::set_variable_weight()], which changes the problem it solves. A
+  * of the constraints weight of the sub-Block [see
+  * Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which changes the problem it solves. A
   * Solver that does not is never left solving the old problem: the change
   * is refused, with std::logic_error, before anything is changed. The
   * default is false, a :Solver that handles it says so. */
@@ -854,16 +863,16 @@ class Solver : public ThinComputeInterface
   }
 
 /*--------------------------------------------------------------------------*/
- /// true if the Solver applies the weights of the Variable of a sub-Block
- /** Returns true if the Solver multiplies the coefficients of the Variable
-  * of a sub-Block of its Block in the Constraint outside of the sub-Block
-  * by their weight [see Block::set_variable_weight()]. A Solver that does
-  * not would silently solve another problem, hence it refuses, with
-  * std::logic_error, a Block below which a weight of the Variable is not 1
+ /// true if the Solver applies the constraints weights of the sub-Block
+ /** Returns true if the Solver multiplies the term of a sub-Block of its
+  * Block in the Constraint outside of the sub-Block by its constraints
+  * weight [see Block::set_constraints_weight()]. A Solver that does not
+  * would silently solve another problem, hence it refuses, with
+  * std::logic_error, a Block below which a constraints weight is not 1
   * [see set_Block()]. The default is false, a :Solver that applies them
   * says so. */
 
- [[nodiscard]] virtual bool handles_variable_weight( void ) const {
+ [[nodiscard]] virtual bool handles_constraints_weight( void ) const {
   return( false );
   }
 

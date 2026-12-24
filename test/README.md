@@ -77,7 +77,12 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   netCDF round trip of the vertical flags.
 - `PolyhedralFunctionBlock_unit_test` covers the size variable of a
   `PolyhedralFunctionBlock`, given before or after its abstract
-  representation exists and kept in step by a change of the global scale.
+  representation exists and kept in step by a change of the global scale,
+  and the deletion of the rows of its dual representation, i.e., of its
+  columns: the removal of their coefficients row by row is left out of the
+  `VariableGroupMod` only if all the `Solver` reading the deletion of
+  `Variable` declare `Modification::eVariableOp`, and the model is the same
+  either way.
 - `Group_test` covers the groups of `Variable` and `Constraint` of a `Block`,
   and the two consumers that copy them, the `Solution` and the abstract copy
   of a `Block`; also grids of rank 3 and with a zero extent, indices and
@@ -115,13 +120,17 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   of the Lagrangian term that the Lagrangian costs are computed from, as
   `get_A_by_col()` gives it, when the Lagrangian pairs are set (once or
   twice), added and removed (all of them, a `Range`, a `Subset`, a single
-  one), and on the edge cases of those methods.
+  one), and on the edge cases of those methods; `intPushCostToOwner`
+  changed after `compute()` on an inner Block with a sub-Block, the
+  parameters of the inner Solver reaching a new one, and the cutoffs and
+  the accuracy after a NaN.
 - `BendersBFunction_unit_test` covers `BendersBFunction` and `BendersBlock`:
   the rows added, modified and deleted with the Modification they issue, the
   small entries of the matrix set to 0 by `dblAZeroAbs` and `dblAZeroRel`,
   the sides written by `compute()` over a box inner Block solved by
-  `BoxSolver`, and the serialization with the matrix in dense and sparse
-  form.
+  `BoxSolver`, the serialization with the matrix in dense and sparse
+  form, and `compute( false )`, which solves the sub-Block again only when a
+  parameter of its Solver or the sub-Block has changed.
 - `BranchingRule_unit_test` covers the components of `BranchingRule.h`
   against values computed by hand: the features of the candidates, the
   product score of strong branching (ties, empty children, both senses, its
@@ -134,7 +143,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   `AbstractBlock`, read from `R3BSCfg-dual.txt`, whose primal solution comes
   back with `intR3BDualSol`), and what the base `Solver` does by itself:
   registration, the queue of Modification and the tables of the
-  parameters.
+  parameters; it also checks that every `set_par()` and `get_*_par()`, by
+  index and by name, is there on the static type of each class of the core
+  that redefines some of them, and that a double reaches the version of the
+  double.
 - `NetCDF_test` covers the round trips through the netCDF format of the rows,
   the bounds and the `FRealObjective` of an `AbstractBlock`, of the
   `PolyhedralFunctionBlock`, of the `BendersBFunction` with its sub-Block and

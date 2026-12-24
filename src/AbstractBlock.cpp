@@ -3291,9 +3291,9 @@ void AbstractBlock::mirror_variables( Block * src , AbstractBlock * dst ,
  // are not scaled [see mirror()]
  if( flat ) {
   f_flat.insert( src );
-  if( src->get_variable_weight() != 1 )
-   v_issues.push_back( "the Variable of " + src->name() + " have a weight, "
-                       "which the copy of an ancestor cannot carry" );
+  if( src->get_constraints_weight() != 1 )
+   v_issues.push_back( src->name() + " has a constraints weight, which "
+                       "the copy of an ancestor cannot carry" );
   }
 
  /* The type of a ColVariable carries everything about it but the fixing,
@@ -3362,13 +3362,13 @@ void AbstractBlock::mirror_variables( Block * src , AbstractBlock * dst ,
    }
   auto inner = new AbstractBlock( dst );
   inner->set_name( std::string( src->get_nested_Block( i )->name() ) );
-  // the weights of the Objective and of the Variable, those of the
+  // the weight of the Objective and the constraints weight, those of the
   // original [see Block::set_objective_weight() and
-  // Block::set_variable_weight()], are set before anybody can listen
+  // Block::set_constraints_weight()], are set before anybody can listen
   inner->f_objective_weight =
    src->get_nested_Block( i )->get_objective_weight();
-  inner->f_variable_weight =
-   src->get_nested_Block( i )->get_variable_weight();
+  inner->f_constraints_weight =
+   src->get_nested_Block( i )->get_constraints_weight();
   dst->add_nested_Block( inner );
   mirror_variables( src->get_nested_Block( i ) , inner );
   }
@@ -3604,7 +3604,7 @@ void AbstractBlock::mirror( Block * blck , const std::vector< Index > & flat )
  f_mirrored = blck;
  v_flat = flat;
  f_objective_weight = blck->get_objective_weight();
- f_variable_weight = blck->get_variable_weight();
+ f_constraints_weight = blck->get_constraints_weight();
 
  /* Two passes over the subtree: a Constraint of any of its Block can be
   * written in the Variable of any other, hence every Variable has to have
@@ -4563,8 +4563,9 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
   return( it == col_of.end() ? Inf< Index >() : it->second );
   };
 
- // the weight of a Variable in a row of b [see
- // Block::get_variable_weight( const Block * )], 1 for one of another tree
+ // the constraints weight of a Variable in a row of b [see
+ // Block::get_constraints_weight( const Block * )], 1 for one of another
+ // tree
  auto root_of = []( const Block * c ) {
   while( c->get_f_Block() )
    c = c->get_f_Block();
@@ -4574,7 +4575,7 @@ Block * AbstractBlock::get_R3_Block( Configuration * r3bc , Block * base ,
   const Block * vb = v->get_Block();
   if( ( ! vb ) || ( vb == b ) || ( root_of( vb ) != root_of( b ) ) )
    return( 1 );
-  return( vb->get_variable_weight( b ) );
+  return( vb->get_constraints_weight( b ) );
   };
 
  // the rows: those of the Constraint, then those of the columns - - - - - -

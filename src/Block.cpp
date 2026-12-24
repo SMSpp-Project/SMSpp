@@ -520,8 +520,9 @@ void Block::change_weights( double w , int which , c_ModParam issueMod ,
 
  if( ( which & BlockWeightMod::eObjective ) && ( f_objective_weight == w ) )
   which &= ~int( BlockWeightMod::eObjective );
- if( ( which & BlockWeightMod::eVariable ) && ( f_variable_weight == w ) )
-  which &= ~int( BlockWeightMod::eVariable );
+ if( ( which & BlockWeightMod::eConstraints ) &&
+     ( f_constraints_weight == w ) )
+  which &= ~int( BlockWeightMod::eConstraints );
  if( ! which )  // nothing changes
   return;
 
@@ -536,8 +537,8 @@ void Block::change_weights( double w , int which , c_ModParam issueMod ,
 
  if( which & BlockWeightMod::eObjective )
   f_objective_weight = w;
- if( which & BlockWeightMod::eVariable )
-  f_variable_weight = w;
+ if( which & BlockWeightMod::eConstraints )
+  f_constraints_weight = w;
 
  if( issue )
   add_Modification( std::make_shared< BlockWeightMod >(
@@ -555,10 +556,10 @@ void Block::set_objective_weight( double w , c_ModParam issueMod )
 
 /*--------------------------------------------------------------------------*/
 
-void Block::set_variable_weight( double s , c_ModParam issueMod )
+void Block::set_constraints_weight( double s , c_ModParam issueMod )
 {
- change_weights( s , BlockWeightMod::eVariable , issueMod ,
-                 "set_variable_weight" );
+ change_weights( s , BlockWeightMod::eConstraints , issueMod ,
+                 "set_constraints_weight" );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -570,7 +571,7 @@ void Block::set_weight( double k , c_ModParam issueMod )
 
 /*--------------------------------------------------------------------------*/
 
-double Block::get_variable_weight( const Block * cblock ) const
+double Block::get_constraints_weight( const Block * cblock ) const
 {
  // the ancestors of cblock, itself comprised, where the path from this
  // Block stops: the first of them met going up is the closest Block that
@@ -583,11 +584,11 @@ double Block::get_variable_weight( const Block * cblock ) const
  for( auto b = this ; b ; b = b->get_f_Block() ) {
   if( std::find( up.begin() , up.end() , b ) != up.end() )
    return( s );
-  s *= b->get_variable_weight();
+  s *= b->get_constraints_weight();
   }
 
  if( cblock )
-  throw( std::invalid_argument( "Block::get_variable_weight: the Block "
+  throw( std::invalid_argument( "Block::get_constraints_weight: the Block "
                                 "are not in the same tree" ) );
  return( s );
  }
@@ -740,6 +741,26 @@ Modification::ModConcern Block::concerned( void ) const
  return( c );
 
  }  // end( Block::concerned )
+
+/*--------------------------------------------------------------------------*/
+
+bool Block::variable_ops_taken_whole( void ) const
+{
+ // who does not read the deletion of Variable does not get the
+ // VariableGroupMod, hence it has no use for what is inside either
+ const auto whole = []( Modification::ModConcern c ) {
+  return( ( ! ( c & Modification::eModVarSet ) ) ||
+          ( c & Modification::eVariableOp ) );
+  };
+
+ if( ! whole( concerned_by() ) )
+  return( false );
+ for( auto slvr : v_Solver )
+  if( ! whole( slvr->concerned_by() ) )
+   return( false );
+ return( f_Block ? f_Block->variable_ops_taken_whole() : true );
+
+ }  // end( Block::variable_ops_taken_whole )
 
 /*--------------------------------------------------------------------------*/
 

@@ -321,7 +321,7 @@ class DQuadFunction : public C15Function {
   * them. Not that the LinearFunction would have, but the Observer may.
   * By not having any Variable, the Observer can no longer do that. */
 
- void clear( void ) override { v_triples.clear(); }
+ void clear( void ) override { v_triples.clear(); f_dirty = true; }
 
 /** @} ---------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
@@ -351,6 +351,8 @@ class DQuadFunction : public C15Function {
   }
 
 /*--------------------------------------------------------------------------*/
+ using C15Function::set_par;  // restore the hidden overloaded methods
+
  /// set a given integer (int) numerical parameter
  /** Set a given integer (int) numerical parameter. DQuadFunction in fact
   * "listens to no parameter"; hence, the implementation of set_par() should
@@ -402,6 +404,13 @@ class DQuadFunction : public C15Function {
 /*--------------------------------------------------------------------------*/
 /** @name Methods describing the behavior of the DQuadFunction
  *  @{ */
+
+ /// computes the value of the DQuadFunction
+ /** Computes the value of the DQuadFunction at the current value of the
+  * Variable if changedvars is true or if the DQuadFunction has changed (any
+  * of the methods modifying it has been called) since the last call;
+  * otherwise the value of the last call is still the right one, and it is
+  * kept. */
 
  int compute( bool changedvars ) override;
 
@@ -972,6 +981,12 @@ class DQuadFunction : public C15Function {
   * quadratic term. */
 
  FunctionValue f_value;  ///< the value of the function
+
+ bool f_dirty = true;
+ ///< true if the DQuadFunction has changed since the last compute()
+ /**< Set by every method modifying the DQuadFunction and cleared by
+  * compute(), so that compute( false ) computes the value anew if the data
+  * has changed even if the Variable have not. */
 
  FunctionValue f_constant_term = 0;
  ///< the value of the constant term of this function

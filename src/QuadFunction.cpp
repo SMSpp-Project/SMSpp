@@ -36,20 +36,20 @@ using namespace SMSpp_di_unipi_it;
 /*--------------------------------------------------------------------------*/
 
 int QuadFunction::compute( bool changedvars ) {
- DQuadFunction::compute( changedvars );
- f_value = DQuadFunction::f_value;
- if( changedvars ) {
-  // Compute the off-diagonal
-  for( int k = 0 ; k < mat_nd.outerSize() ; ++k ) {
-   for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
-    auto variable_value1 = std::get< 0 >( v_triples[ it.row() ] )->get_value();
-    auto variable_value2 = std::get< 0 >( v_triples[ it.col() ] )->get_value();
-    f_value += variable_value1 * variable_value2 * it.value();
+ if( ! ( changedvars || f_dirty ) )  // the value of the last compute()
+  return( kOK );                     // is still the right one
+
+ // the diagonal part, which also clears f_dirty, then the off-diagonal one
+ DQuadFunction::compute( true );
+ for( int k = 0 ; k < mat_nd.outerSize() ; ++k )
+  for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
+   auto variable_value1 = std::get< 0 >( v_triples[ it.row() ] )->get_value();
+   auto variable_value2 = std::get< 0 >( v_triples[ it.col() ] )->get_value();
+   f_value += variable_value1 * variable_value2 * it.value();
    }
-  }
- }
+
  return( kOK );
-}
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -300,6 +300,8 @@ void QuadFunction::add_variables( v_coeff_triple && vars ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  // It is probably best to manage adding of variable all at this level and
  // not rely too much on parent functionalities
  if( vars.empty() && v_nd_var.empty() ) // actually nothing to add
@@ -372,6 +374,8 @@ void QuadFunction::add_nd_term( ColVariable * var1 , ColVariable * var2 ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  // We will check if both variables exists in which case the coefficient gets
  // added. (Maybe we want a numeric zero check...)
 
@@ -423,6 +427,8 @@ void QuadFunction::modify_term( Index i , Index j ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( ( std::min( i , j ) < 0 ) ||
   ( std::max( i , j ) >= DQuadFunction::get_num_active_var() ) ) {
   throw( std::invalid_argument( "QuadFunction::modify_term: invalid "
@@ -466,12 +472,52 @@ void QuadFunction::modify_term( Index i , Index j ,
 
 /*--------------------------------------------------------------------------*/
 
+void QuadFunction::issue_nd_removal( const std::vector< bool > & gone ,
+                                     ModParam issueMod )
+{
+ if( ( ! f_Observer ) ||
+     ( ! f_Observer->issue_mod( issueMod , eModFValues ) ) )
+  return;
+
+ for( int k = 0 ; k < mat_nd.outerSize() ; ++k )
+  for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
+   // only the lower triangle is stored, hence col() < row() always
+   const Index c = it.col();
+   const Index r = it.row();
+   if( ( ! gone[ r ] ) && ( ! gone[ c ] ) )
+    continue;
+
+   Coefficient od_term = - it.value();
+   // the Subset is said to be ordered, hence it is increasing
+   Subset var_idxs = { c , r };
+   Vec_p_Var vars = { std::get< 0 >( v_triples[ c ] ) ,
+                      std::get< 0 >( v_triples[ r ] ) };
+
+   f_Observer->add_Modification(
+    std::make_shared< QuadFunctionModSbst >(
+     this , C05FunctionMod::AllLinearizationChanged ,
+     std::move( od_term ) , false , std::move( vars ) ,
+     std::move( var_idxs ) , true , Subset( {} ) , 0 ,
+     Observer::par2concern( issueMod ) ) ,
+    Observer::par2chnl( issueMod ) );
+   }
+ }  // end( QuadFunction::issue_nd_removal )
+
+/*--------------------------------------------------------------------------*/
+
 void QuadFunction::remove_variable( Index i , ModParam issueMod ) {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( DQuadFunction::get_num_active_var() <= i )
   throw( std::logic_error( "less than i Variable are active" ) );
+
+ { std::vector< bool > gone( DQuadFunction::get_num_active_var() , false );
+   gone[ i ] = true;
+   issue_nd_removal( gone , issueMod );
+   }
 
  Qmat mat_nd_tmp( DQuadFunction::get_num_active_var() - 1 ,
                   DQuadFunction::get_num_active_var() - 1 );
@@ -517,11 +563,19 @@ void QuadFunction::remove_variables( Range range , ModParam issueMod ) {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  range.second = std::min( range.second , Index( v_triples.size() ) );
  if( range.second <= range.first )
   return;
 
  my_convexity = Unknown;
+
+ { std::vector< bool > gone( v_triples.size() , false );
+   std::fill( gone.begin() + range.first , gone.begin() + range.second ,
+	      true );
+   issue_nd_removal( gone , issueMod );
+   }
 
  if( ( range.first == 0 ) && ( range.second >= v_triples.size() ) ) {
   // removing *all* the Variable: the non-diagonal terms all go
@@ -552,8 +606,12 @@ void QuadFunction::remove_variables( Subset && nms , bool ordered ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( nms.empty() ) {   // removing *all* the Variable
   my_convexity = Unknown;
+  issue_nd_removal( std::vector< bool >( v_triples.size() , true ) ,
+                    issueMod );
   mat_nd.setZero();
   mat_nd.data().squeeze();
   DQuadFunction::remove_variables( std::move( nms ) , true , issueMod );
@@ -584,6 +642,12 @@ void QuadFunction::remove_variables( Subset && nms , bool ordered ,
      }
     else
      where[ i ] = i - rmvd;
+   }
+
+ { std::vector< bool > gone( where.size() );
+   for( Index i = 0 ; i < where.size() ; ++i )
+    gone[ i ] = ( where[ i ] == Inf< Index >() );
+   issue_nd_removal( gone , issueMod );
    }
 
  compact_nd( [ & where ]( Index i ) { return( where[ i ] ); } ,

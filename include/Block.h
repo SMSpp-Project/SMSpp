@@ -1412,9 +1412,9 @@ class Block : public Observer {
   *   which must be finite and not negative; if "ObjectiveWeight" is not
   *   present, the weight is 1.
   *
-  * - the optional double attribute "VariableWeight" that contains the
-  *   weight of the Variable of this Block [see set_variable_weight()],
-  *   which must be finite and not negative; if "VariableWeight" is not
+  * - the optional double attribute "ConstraintsWeight" that contains the
+  *   constraints weight of this Block [see set_constraints_weight()],
+  *   which must be finite and not negative; if "ConstraintsWeight" is not
   *   present, the weight is 1.
   *
   * - whatever other information is required by the specific :Block.
@@ -1473,7 +1473,8 @@ class Block : public Observer {
   * the check would pass.
   *
   * So, what the method currently does is just to handle the optional
-  * "name", "ObjectiveWeight" and "VariableWeight" attributes. It does *not*
+  * "name", "ObjectiveWeight" and "ConstraintsWeight" attributes. It does
+  * *not*
   * handle the sub-Block, because there can hardly be any reasonably general
   * way in which they can be structured (there can be different groups of
   * sub-Block with different properties).
@@ -1552,15 +1553,15 @@ class Block : public Observer {
    f_objective_weight = w;
    }
 
-  f_variable_weight = 1;
-  netCDF::NcGroupAtt gvweight = group.getAtt( "VariableWeight" );
-  if( ! gvweight.isNull() ) {
+  f_constraints_weight = 1;
+  netCDF::NcGroupAtt gcweight = group.getAtt( "ConstraintsWeight" );
+  if( ! gcweight.isNull() ) {
    double s;
-   gvweight.getValues( & s );
+   gcweight.getValues( & s );
    if( ( ! std::isfinite( s ) ) || ( s < 0 ) )
-    throw( std::invalid_argument( "Block::deserialize: VariableWeight "
+    throw( std::invalid_argument( "Block::deserialize: ConstraintsWeight "
                                   "must be finite and not negative" ) );
-   f_variable_weight = s;
+   f_constraints_weight = s;
    }
 
   // issue a NBModification, the "nuclear option"
@@ -2304,11 +2305,11 @@ class Block : public Observer {
   * latter excluded [see get_objective_weight( const Block * )]. Hence, a
   * Solver attached to this Block does not see the weight.
   *
-  * The weight only concerns the Objective; the coefficients that the
-  * Variable of the Block have in the Constraint outside of it are scaled by
-  * the weight of the Variable [see set_variable_weight()], and changing
-  * both by the same factor [see set_weight()] is the scaling of the whole
-  * Block, e.g., a number of identical copies of it.
+  * The weight only concerns the Objective; the terms that the Block has in
+  * the Constraint outside of it are scaled by the constraints weight [see
+  * set_constraints_weight()], and changing both by the same factor [see
+  * set_weight()] is the scaling of the whole Block, e.g., a number of
+  * identical copies of it.
   *
   * A change issues a BlockWeightMod. A Solver attached to an ancestor has
   * to handle it, and std::logic_error is thrown, before anything is
@@ -2324,28 +2325,45 @@ class Block : public Observer {
  void set_objective_weight( double w , c_ModParam issueMod = eModBlck );
 
 /*--------------------------------------------------------------------------*/
- /// setting the weight of the Variable of the Block
- /** Sets the weight \p s by which the coefficients that the Variable of this
-  * Block, and of its sub-Block, have in the Constraint outside of it are
-  * multiplied, e.g., the number of identical copies of a unit in the
-  * balance of the nodes it feeds; the Constraint of the Block itself, and
-  * its Objective, are not concerned [see set_objective_weight()]. As for
-  * the weight of the Objective, the Block is not changed: a Solver that
-  * assembles a problem out of nested Block multiplies the coefficient of a
-  * Variable in a Constraint by the product of the weights of the Variable
-  * along the path from the Block of the Variable up to the closest Block
-  * that contains both, the latter excluded [see get_variable_weight( const
+ /// setting the constraints weight of the Block
+ /** Sets the constraints weight \p s of this Block, i.e., the single weight
+  * by which the term of this Block is multiplied in every Constraint
+  * outside of it that is separable by Block. A Constraint is separable by
+  * Block if it has the form
+  *
+  *   \f[
+  *     \sum_{b} g_b( x_b )
+  *   \f]
+  *
+  * with each g_b depending only on the Variable x_b of the sub-Block b
+  * (and of the sub-Block of b): the term of this Block is then the g_b of
+  * the Variable of this Block and of its sub-Block, and k identical copies
+  * of the Block taking the same values contribute k g_b( x_b ), e.g., k
+  * copies of a unit in the balance of the nodes it feeds. For a linear
+  * Constraint this is the same as multiplying by \p s the coefficients of
+  * the Variable of the Block. For a Constraint that is not separable by
+  * Block (say, a quadratic one with a product of a Variable of this Block
+  * and one of another Block) the weight has no meaning, and a Solver
+  * refuses a constraints weight other than 1 in it. The Constraint of the
+  * Block itself, and its Objective, are not concerned [see
+  * set_objective_weight()].
+  *
+  * As for the weight of the Objective, the Block is not changed: a Solver
+  * that assembles a problem out of nested Block multiplies the term of a
+  * Block in a Constraint by the product of the constraints weights along
+  * the path from the Block of the term up to the closest Block that
+  * contains both, the latter excluded [see get_constraints_weight( const
   * Block * )].
   *
   * Modification and exceptions as for set_objective_weight(). */
 
- void set_variable_weight( double s , c_ModParam issueMod = eModBlck );
+ void set_constraints_weight( double s , c_ModParam issueMod = eModBlck );
 
 /*--------------------------------------------------------------------------*/
  /// setting both the weights of the Block
- /** Sets the weight of the Objective and that of the Variable [see
-  * set_objective_weight() and set_variable_weight()] to the same \p k, i.e.,
-  * scales the whole Block as k identical copies of it would; a single
+ /** Sets the weight of the Objective and the constraints weight [see
+  * set_objective_weight() and set_constraints_weight()] to the same \p k,
+  * i.e., scales the whole Block as k identical copies of it would; a single
   * BlockWeightMod saying that both have changed is issued. It is virtual so
   * that a :Block for which the two changing together means something more
   * can react to it. */
@@ -2945,17 +2963,19 @@ class Block : public Observer {
  double get_objective_weight( const Block * ancestor ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// getting the weight of the Variable of this Block
- /** Returns the weight of the Variable of this Block, 1 unless set otherwise
-  * [see set_variable_weight()]. */
+ /// getting the constraints weight of this Block
+ /** Returns the constraints weight of this Block, 1 unless set otherwise
+  * [see set_constraints_weight()]. */
 
- double get_variable_weight( void ) const { return( f_variable_weight ); }
+ double get_constraints_weight( void ) const {
+  return( f_constraints_weight );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// getting the weight of the Variable of this Block within another Block
- /** Returns the factor by which the coefficients that the Variable of this
-  * Block have in a Constraint of the Block \p cblock are multiplied, i.e.,
-  * the product of the weights of the Variable [see set_variable_weight()]
+ /// getting the constraints weight of this Block within another Block
+ /** Returns the factor by which the term of this Block is multiplied in a
+  * Constraint of the Block \p cblock that is separable by Block [see
+  * set_constraints_weight()], i.e., the product of the constraints weights
   * of this Block and of its ancestors up to the closest one that is also
   * \p cblock or an ancestor of it, the latter excluded: it is 1 if this
   * Block is \p cblock or one of its ancestors, as a Constraint of \p cblock
@@ -2963,7 +2983,7 @@ class Block : public Observer {
   * up to the root, included. std::invalid_argument is thrown if the two
   * Block are not in the same tree. */
 
- double get_variable_weight( const Block * cblock ) const;
+ double get_constraints_weight( const Block * cblock ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// getting the "father" Block of this Block
@@ -5794,6 +5814,24 @@ class Block : public Observer {
  [[nodiscard]] Modification::ModConcern concerned( void ) const override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// true if all those listening to the Block take a VariableGroupMod whole
+ /** True if each of those who read the removal of Variable
+  * (Modification::eModVarSet) among the Block itself [see concerned_by()],
+  * its Solver [see Solver::concerned_by()] and those listening to its
+  * father also reads Modification::eVariableOp, i.e., takes a
+  * VariableGroupMod whole: then a VariableGroupMod of removed Variable
+  * needs not carry the Modification of the Constraint (linear, quadratic,
+  * conic or other) and of the Objective they are active in, since whoever
+  * gets it deletes the columns, and the coefficients with them, and the
+  * Block may remove the Variable from all that "stuff" without any
+  * Modification [see remove_dynamic_variables()]. If any of them does not
+  * declare it, the answer is false and the individual Modification are
+  * issued as usual. A Block that passes its Modification to others than its
+  * father redefines it, as it does with concerned(). */
+
+ [[nodiscard]] virtual bool variable_ops_taken_whole( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// tell a Block if someone "listening to" its father
  /** This method has to be called by the father Block to inform each of his
   * sons whether or not there is someone "listening to him", and therefore
@@ -7337,8 +7375,9 @@ class Block : public Observer {
    group.putAtt( "name", f_name );
   if( f_objective_weight != 1 )
    group.putAtt( "ObjectiveWeight", netCDF::NcDouble() , f_objective_weight );
-  if( f_variable_weight != 1 )
-   group.putAtt( "VariableWeight", netCDF::NcDouble() , f_variable_weight );
+  if( f_constraints_weight != 1 )
+   group.putAtt( "ConstraintsWeight", netCDF::NcDouble() ,
+                 f_constraints_weight );
    }
 
 /** @} ---------------------------------------------------------------------*/
@@ -7364,7 +7403,7 @@ class Block : public Observer {
  *  @{ */
 
  /// sets to \p w the weights that \p which says [see BlockWeightMod]
- /** The common part of set_objective_weight(), set_variable_weight() and
+ /** The common part of set_objective_weight(), set_constraints_weight() and
   * set_weight(), \p who being the name of the one called for the messages
   * of the exceptions: the weights that do not change are left out, and a
   * BlockWeightMod saying which ones have changed, if any, is issued. */
@@ -8349,7 +8388,7 @@ class Block : public Observer {
 
  double f_objective_weight = 1;  ///< the weight of the Objective
 
- double f_variable_weight = 1;   ///< the weight of the Variable
+ double f_constraints_weight = 1;   ///< the constraints weight
 
  BlockConfig * f_BlockConfig;        ///< the BlockConfig for this Block
 
@@ -8845,13 +8884,13 @@ class BlockMod : public AModification
 /*--------------------------------------------------------------------------*/
 /// derived class from BlockMod for a change of the weights of a Block
 /** Derived class from BlockMod saying that the weight of the Objective, the
- * weight of the Variable, or both, of a Block have changed [see
- * Block::set_objective_weight(), Block::set_variable_weight() and
+ * constraints weight, or both, of a Block have changed [see
+ * Block::set_objective_weight(), Block::set_constraints_weight() and
  * Block::set_weight()]. The Block itself is not changed: what changes is
  * the problem that a Solver attached to an ancestor assembles out of it,
  * i.e., the Objective of the Block and of its sub-Block if the weight of
- * the Objective has changed, and the coefficients that their Variable have
- * in the Constraint outside of the Block if the weight of the Variable has.
+ * the Objective has changed, and the terms that the Block has in the
+ * Constraint outside of it if the constraints weight has.
  * Both changing in one Modification is the scaling of the whole Block. */
 
 class BlockWeightMod : public BlockMod
@@ -8862,9 +8901,9 @@ class BlockWeightMod : public BlockMod
 
  /// which of the weights have changed, bit-wise
  enum weight_type {
-  eObjective = 1 ,  ///< the weight of the Objective
-  eVariable = 2 ,   ///< the weight of the Variable
-  eBoth = 3         ///< both
+  eObjective = 1 ,    ///< the weight of the Objective
+  eConstraints = 2 ,  ///< the constraints weight
+  eBoth = 3           ///< both
   };
 
 /*---------------------------- CONSTRUCTOR ---------------------------------*/
@@ -8876,7 +8915,7 @@ class BlockWeightMod : public BlockMod
   ModConcern c = 0;
   if( which & eObjective )
    c |= eModObj | eObjUp | eObjDown;
-  if( which & eVariable )
+  if( which & eConstraints )
    c |= eModCnsCoef | eRegnShrink | eRegnGrow;
   set_changes( c );
   }
@@ -8904,8 +8943,8 @@ class BlockWeightMod : public BlockMod
   else
    output << "f";
   output << "] on Block [" << &f_Block << "]: weight of the "
-	 << ( f_which == eBoth ? "Objective and of the Variable" :
-	      ( f_which == eObjective ? "Objective" : "Variable" ) )
+	 << ( f_which == eBoth ? "Objective and of the Constraints" :
+	      ( f_which == eObjective ? "Objective" : "Constraints" ) )
 	 << " changed" << std::endl;
   }
 
@@ -9912,10 +9951,11 @@ class BlockConfig : public Configuration {
   * names are those of the groups of serialize( netCDF::NcGroup ), i.e.,
   * "structure", "static_constraints", "dynamic_constraints",
   * "static_variables", "dynamic_variables", "objective", "is_feasible",
-  * "is_optimal", "solution" and "extra". Each Configuration replaces that of its slot
-  * (which is deleted), the other slots and the differential flag being
-  * kept; for instance, a BlockConfig that differs from another one only in
-  * the threshold of the separation of its dynamic constraints is
+  * "is_optimal", "solution" and "extra". Each Configuration replaces that
+  * of its slot (which is deleted), the other slots and the differential
+  * flag being kept; for instance, a BlockConfig that differs from another
+  * one only in the threshold of the separation of its dynamic constraints
+  * is
   *
   *     *base.txt +
   *     1

@@ -56,6 +56,7 @@
 #include <functional>
 #include <numeric>
 #include <queue>
+#include <utility>
 
 #include "BlockSolverConfig.h"
 
@@ -68,6 +69,8 @@
 #include "AbstractPath.h"
 
 #include "RBlockConfig.h"
+
+#include "RowConstraintSolution.h"
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -130,26 +133,6 @@ bool rmvd_vars( const Modification * mod , const void * & cell ,
   }
 
  return( false );
- }
-
-/*--------------------------------------------------------------------------*/
-/// the position in rc of the Variable vi, which a Modification put at j
-/** Looks vi up at j, then before j, where it most likely is if Variable
- * have been removed since, then after j; returns rc.size() if vi is no
- * longer in rc. */
-
-Block::Index find_cost( const LinearFunction::v_coeff_pair & rc ,
-			const Variable * vi , Block::Index j )
-{
- for( auto k = std::min( j + 1 , Block::Index( rc.size() ) ) ; k-- ; )
-  if( rc[ k ].first == vi )
-   return( k );
-
- for( auto k = j + 1 ; k < rc.size() ; ++k )
-  if( rc[ k ].first == vi )
-   return( k );
-
- return( rc.size() );
  }
 
 }  // end( unnamed namespace )
@@ -246,6 +229,7 @@ static std::vector< std::pair< const Variable * , double > > quad_removal(
  return( qd );
  }
 
+/*--------------------------------------------------------------------------*/
 
 template< typename T >
 static void Compact( std::vector< T > & g , Function::c_Subset & B )
@@ -300,7 +284,8 @@ LagBFunction::LagBFunction( Block * innerblock , Observer * observer )
    f_play_dumb( false ) , f_dirty_Lc( false ) , f_c_changed( false ) ,
    f_Lc( -1 ) , LPMaxSz( 1 ) , f_BSC( nullptr ) , f_lBSC( nullptr ) ,
    f_lBSC_on( false ) , f_CC( nullptr ) ,
-   f_CC_changed( false ) , f_BS( nullptr ) , f_id( this )
+   f_CC_changed( false ) , f_allCC( nullptr ) , f_BS( nullptr ) ,
+   f_id( this )
 {
  // set the pointer to the sub-Block (B) - - - - - - - - - - - - - - - - - - -
  if( innerblock )
@@ -547,6 +532,8 @@ void LagBFunction::set_dual_pairs( v_dual_pair && dp )
 
  // save the dual pairs in the LagPairs data structure
  LagPairs = std::move( dp );
+ f_lp_idx.clear();
+ update_lp_idx();
 
  // ensure that LagBFunction is the Observer of the LinearFunction
  for( auto & p : LagPairs )
@@ -647,6 +634,7 @@ void LagBFunction::set_ComputeConfig( const ComputeConfig * scfg )
     f_BSC = BSC->clone();
     f_BSC->apply( inner_block );
     f_BSC->clear();
+    f_last_slv = nullptr;  // the inner Solver may be a new one
 
     // a LagBFunction told that it has no inner Solver [see intInnrSlvr]
     // uses the first of those that this BlockSolverConfig has added, if any
@@ -675,8 +663,36 @@ void LagBFunction::set_ComputeConfig( const ComputeConfig * scfg )
    if( pair.first == "intInnrSlvr" )
     set_par( intInnrSlvr , pair.second );
 
- // now do all the rest
- ThinComputeInterface::set_ComputeConfig( scfg );
+ // a "factory reset" forgets the parameters given before; the defaults
+ // reach the current inner Solver, but they are not kept for a new one,
+ // which keeps those of its BlockSolverConfig [see f_allCC]
+ if( ( ! scfg ) || ( ! scfg->diff() ) ) {
+  f_allCC->clear();
+  f_allCC->set_diff( true );
+  f_allCC->set_relax( true );
+  clear_idx_pars();
+  f_keep_pars = false;
+  OnExit keep( [ this ]() { f_keep_pars = true; } );
+  ThinComputeInterface::set_ComputeConfig( nullptr );
+  }
+
+ if( ! scfg )
+  return;
+
+ // now do all the rest, as the differential ComputeConfig it is now
+ const auto give = [ this , scfg ]( const auto & pars , const char * what ) {
+  for( const auto & pair : pars )
+   if( ( ! set_par( pair.first , pair.second ) ) && ( ! scfg->relax() ) )
+    throw( std::invalid_argument( "LagBFunction::set_ComputeConfig: invalid "
+				  + std::string( what ) + " parameter name " +
+				  pair.first ) );
+  };
+ give( scfg->int_pars , "int" );
+ give( scfg->dbl_pars , "double" );
+ give( scfg->str_pars , "string" );
+ give( scfg->vint_pars , "vector-of-int" );
+ give( scfg->vdbl_pars , "vector-of-double" );
+ give( scfg->vstr_pars , "vector-of-string" );
 
  }  // end( LagBFunction::set_ComputeConfig )
 
@@ -694,6 +710,7 @@ void LagBFunction::set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc )
 
  f_lBSC = bsc;
  f_lBSC_on = false;
+ f_last_slv = nullptr;  // the inner Solver may be a new one
 
  }  // end( LagBFunction::set_lazy_inner_BlockSolverConfig )
 
@@ -709,6 +726,8 @@ void LagBFunction::set_par( idx_type par , int value )
  if( par >= intLastLagBFPar ) {
   if( auto is = inner_Solver() )
    add_par( is->int_par_idx2str( int_par_lbf( par ) ) , value );
+  else  // kept until there is an inner Solver to give its name
+   set_idx_par( v_pnd_int , par , int( value ) );
   return;
   }
 
@@ -743,10 +762,15 @@ void LagBFunction::set_par( idx_type par , int value )
     }
    g_pool.resize( value );
    break;
-  case( intInnrSlvr ):  // intInnrSlvr - - - - - - - - - - - - - - - - - - -
+  case( intInnrSlvr ): { // intInnrSlvr - - - - - - - - - - - - - - - - - -
    // a negative value means no inner Solver at all [see intInnrSlvr]
-   InnrSlvr = ( value < 0 ) ? Inf< Index >() : Index( value );
+   const Index nis = ( value < 0 ) ? Inf< Index >() : Index( value );
+   if( nis != InnrSlvr ) {
+    InnrSlvr = nis;
+    f_last_slv = nullptr;  // the new one gets all the parameters
+    }
    break;
+   }
   case( intNoSol ):  // intNoSol - - - - - - - - - - - - - - - - - - - - - -
    if( ( value > 0 ) && ( NoSol == false ) ) {
     NoSol = true;
@@ -794,14 +818,63 @@ void LagBFunction::set_par( idx_type par , int value )
      el.quad_sq = {};
    break;
   case( intPushCostToOwner ): // intPushCostToOwner - - - - - - - - - - - - -
-   bool new_val = ( value != 0 );
-   if( PushCostToOwner != new_val ) {
-    PushCostToOwner = new_val;
+   if( const bool new_val = ( value != 0 ) ; PushCostToOwner != new_val ) {
     if( get_inner_block() && ( ! v_Obj.empty() ) )
-     set_inner_block( get_inner_block() , false );
-   }
+     switch_PushCostToOwner( new_val );
+    else
+     PushCostToOwner = new_val;
+    }
   }
  }  // end( LagBFunction::set_par( int ) )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::switch_PushCostToOwner( bool push )
+{
+ auto inner = get_inner_block();
+
+ // the Lagrangian costs are written where the current choice says, which is
+ // where they have to be taken away from: the Objective is given back its
+ // original costs before CostMatrix is rebuilt out of it
+ cleanup_inner_objective();
+
+ // set_inner_block() forgets the terms that deserialize() has read and are
+ // still waiting for their y [see set_variables()], which are still good
+ auto readA = std::move( v_readA );
+ auto readb = std::move( v_readb );
+
+ // CostMatrix for the new choice, with the original costs and then the
+ // columns A_j of LagPairs; add_to_CostMatrix() names y_i as
+ // LagPairs.size() + i, hence LagPairs is moved out while it works
+ const auto rebuild = [ & ]( bool p ) {
+  PushCostToOwner = p;
+  set_inner_block( inner , false );
+  v_dual_pair lp;
+  lp.swap( LagPairs );
+  OnExit back( [ & ]() { LagPairs.swap( lp ); } );
+  add_to_CostMatrix( lp );
+  };
+
+ try {
+  rebuild( push );
+  }
+ catch( ... ) {  // e.g., an Objective of a sub-Block that is not linear
+  rebuild( ! push );
+  v_readA = std::move( readA );
+  v_readb = std::move( readb );
+  throw;
+  }
+
+ v_readA = std::move( readA );
+ v_readb = std::move( readb );
+
+ // v_active, rebuilt out of the new CostMatrix, and the Lagrangian costs
+ // are written by the next compute(); the function is the same, hence the
+ // global pool and the Observer are not affected
+ f_active_dirty = true;
+ f_dirty_Lc = ! LagPairs.empty();
+
+ }  // end( LagBFunction::switch_PushCostToOwner )
 
 /*--------------------------------------------------------------------------*/
 
@@ -820,19 +893,59 @@ void LagBFunction::set_par( idx_type par , double value )
  if( par >= dblLastLagBFPar ) {
   if( auto is = inner_Solver() )
    add_par( is->dbl_par_idx2str( dbl_par_lbf( par ) ) , value );
+  else  // kept until there is an inner Solver to give its name
+   set_idx_par( v_pnd_dbl , par , double( value ) );
   return;
   }
 
  switch( par ) {
   case( dblRelAcc ):   add_par( "dblRelAcc"   , value ); break;
   // given to the Solver of the inner Block in its scale by compute()
-  case( dblAbsAcc ):   f_abs_acc = value; break;
-  case( dblUpCutOff ): f_up_cut = value; break;
-  case( dblLwCutOff ): f_lw_cut = value; break;
+  // a NaN is "not given", and given after a value it gives back to the
+  // inner Solver the default, i.e., no cutoff and no absolute accuracy
+  case( dblAbsAcc ):
+   f_abs_acc = ( std::isnan( value ) && ( ! std::isnan( f_abs_acc ) ) ) ?
+               INF : value;
+   break;
+  case( dblUpCutOff ):
+   f_up_cut = ( std::isnan( value ) && ( ! std::isnan( f_up_cut ) ) ) ?
+              INF : value;
+   break;
+  case( dblLwCutOff ):
+   f_lw_cut = ( std::isnan( value ) && ( ! std::isnan( f_lw_cut ) ) ) ?
+              - INF : value;
+   break;
   case( dblRAccLin ):  add_par( "dblRAccSol"  , value ); break;
   case( dblAAccLin ):  add_par( "dblAAccSol"  , value );
   }
  }  // end( LagBFunction::set_par( double ) )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::set_value_estimate( double lo , double up )
+{
+ // the inner Solver may yet change, or there is none, or the inner Block
+ // counts for nothing: the estimate is dropped
+ if( lazy_inner_BlockSolverConfig_pending() )
+  return;
+ auto is = inner_Solver();
+ const double w = inner_weight();
+ if( ( ! is ) || ( ! ( w > 0 ) ) )
+  return;
+
+ // y b at the current value of the multipliers, as compute() makes it
+ double yb = 0;
+ if( f_yb != -INF )  // b may have nonzeros (f_yb may be NaN or INF)
+  for( const auto & lp : LagPairs )
+   yb += static_cast< p_LF >( lp.second )->get_constant_term() *
+         lp.first->get_value();
+
+ const auto to_inner = [ w , yb ]( double c ) {
+  return( ( std::abs( c ) < INF ) ? ( c - yb ) / w : c );
+  };
+ is->set_value_estimate( to_inner( lo ) , to_inner( up ) );
+
+ }  // end( LagBFunction::set_value_estimate )
 
 /*--------------------------------------------------------------------------*/
 
@@ -953,6 +1066,7 @@ void LagBFunction::add_dual_pairs( v_dual_pair && dp , ModParam issueMod )
  Index k = LagPairs.size();
  LagPairs.insert( LagPairs.end() , std::make_move_iterator( dp.begin() ) ,
 		                   std::make_move_iterator( dp.end() ) );
+ update_lp_idx( k );
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFVars ) ) )
@@ -1035,7 +1149,9 @@ void LagBFunction::remove_variable( Index i , ModParam issueMod )
 
  // delete the LinearFunction in the to-be-deleted LagPairs[ i ]
  delete itv->second;
+ f_lp_idx.erase( var );
  LagPairs.erase( itv );       // now erase it
+ update_lp_idx( i );
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , Function::eModFVars ) ) )
@@ -1160,10 +1276,13 @@ void LagBFunction::remove_variables( Range range , ModParam issueMod )
    }
 
   // delete the LinearFunction(s) in the to-be-deleted LagPairs[ i ]
-  for( auto LPi = strtit ; LPi < stopit ; ++LPi )
+  for( auto LPi = strtit ; LPi < stopit ; ++LPi ) {
    delete LPi->second;
+   f_lp_idx.erase( LPi->first );
+   }
 
   LagPairs.erase( strtit , stopit );  // now erase them
+  update_lp_idx( range.first );
 
   // a Lagrangian function is strongly quasi-additive: shift() == 0
   f_Observer->add_Modification( std::make_shared< C05FunctionModVarsRngd >(
@@ -1182,10 +1301,13 @@ void LagBFunction::remove_variables( Range range , ModParam issueMod )
     }
 
   // delete the LinearFunction(s) in the to-be-deleted LagPairs[ i ]
-  for( auto LPi = strtit ; LPi < stopit ; ++LPi )
+  for( auto LPi = strtit ; LPi < stopit ; ++LPi ) {
    delete LPi->second;
+   f_lp_idx.erase( LPi->first );
+   }
 
   LagPairs.erase( strtit , stopit );  // now erase them
+  update_lp_idx( range.first );
   }
  }  // end( LagBFunction::remove_variables( range ) )
 
@@ -1300,6 +1422,12 @@ void LagBFunction::remove_variables( Subset && nms , bool ordered ,
  for( auto idx : nms )
   delete LagPairs[ idx ].second;
 
+ // the removed Variable leave the index, which the others keep from the
+ // first removed position on
+ const Index frst = nms.front();
+ for( auto idx : nms )
+  f_lp_idx.erase( LagPairs[ idx ].first );
+
  if( f_Observer && f_Observer->issue_mod( issueMod , Function::eModFVars ) ) {
   // somebody is there: meanwhile, prepare data for the Modification
   // (as it will be destroyed during the process)
@@ -1325,6 +1453,7 @@ void LagBFunction::remove_variables( Subset && nms , bool ordered ,
 	     std::make_move_iterator( LagPairs.end() ) , curr );
 
   LagPairs.resize( LagPairs.size() - nms.size() );  // erase the last part
+  update_lp_idx( frst );
 
   // a Lagrangian function is strongly quasi-additive: shift() == 0
   f_Observer->add_Modification( std::make_shared< C05FunctionModVarsSbst >(
@@ -1333,8 +1462,10 @@ void LagBFunction::remove_variables( Subset && nms , bool ordered ,
                                  Observer::par2concern( issueMod ) ) ,
                                 Observer::par2chnl( issueMod ) );
   }
- else    // noone is there: just do it
+ else {  // noone is there: just do it
   Compact( LagPairs , nms );
+  update_lp_idx( frst );
+  }
 
  }  // end( LagBFunction::remove_variables( subset ) )
 
@@ -1502,18 +1633,21 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
    auto type = which.empty() ? C05FunctionMod::NothingChanged
                              : C05FunctionMod::GlobalPoolRemoved;
 
-   // in both cases it has shift() == NaN, since even if by chance none of the
-   // existing linearizations is affected (but this may simply be because
-   // there is none) the value of the function in general has changed
-   // unpredictably if all linearizations have been removed, then pass an
-   // empty Subset
+   // in both cases it has the shift() that FunctionMod::shift_of() gives,
+   // since even if by chance none of the existing linearizations is
+   // affected (but this may simply be because there is none) the value of
+   // the function in general has changed; if all linearizations have been
+   // removed, then pass an empty Subset
    if( cnt == which.size() )
     which.clear();
 
-   f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-				     this , type , std::move( which ) , what ,
-				     C05FunctionMod::NaNshift , true ) ,
-				 chnl );
+   f_Observer->add_Modification(
+     std::make_shared< LagBFunctionMod >( this , type , std::move( which ) ,
+					  what ,
+					  FunctionMod::shift_of( *mod ,
+								 IsConvex ) ,
+					  true ) ,
+     chnl );
    }
 
   }  // end( if( checking is required ) )
@@ -2470,6 +2604,7 @@ int LagBFunction::compute( bool changedvars )
   f_lBSC->apply( inner );
   f_lBSC->clear();
   f_lBSC_on = true;
+  f_last_slv = nullptr;  // the inner Solver may be a new one
   if( inner->get_registered_solvers().size() > nslv )
    set_par( intInnrSlvr , int( nslv ) );
   }
@@ -2477,6 +2612,18 @@ int LagBFunction::compute( bool changedvars )
  auto is = inner_Solver();
  if( ! is )  // there is no inner Solver [see intInnrSlvr]
   throw( std::logic_error( "LagBFunction::compute: no inner Solver" ) );
+
+ // the estimate given to the inner Solver [see set_value_estimate()]
+ // serves this compute() only: whatever way out it takes, the inner Solver
+ // is left with none, which changes nothing after its compute()
+ OnExit forget_estimate( [ is ]() { is->set_value_estimate(); } );
+
+ // the parameters given by index when there was no inner Solver
+ if( has_idx_pars() )
+  name_idx_pars( is );
+
+ // a new inner Solver gets all the parameters given [see f_allCC]
+ const bool new_slv = ( is != f_last_slv );
 
  // if required, check if b == 0 or not- - - - - - - - - - - - - - - - - - - -
  if( f_yb == INF ) {
@@ -2717,28 +2864,41 @@ int LagBFunction::compute( bool changedvars )
  // it, and the accuracy is divided by W
  {
   // with a weight of 0 the inner Block counts for nothing, and its Solver
-  // has no cutoff and no accuracy of the value to be told of
+  // has no cutoff and no accuracy of the value to be told of; with W < 0 an
+  // upper bound c on W v + y b is the lower bound ( c - y b ) / W on v, and
+  // vice versa, and + INF (no cutoff) for one is - INF for the other
   const double w = inner_weight();
   // f_yb is finite, or - INF for b == 0, since it has been computed above
   const double yb = f_yb > -INF ? f_yb : 0;
   const auto to_inner = [ w , yb ]( double c ) {
-   return( ( std::abs( c ) < INF ) ? ( c - yb ) / w : c );
+   return( ( std::abs( c ) < INF ) ? ( c - yb ) / w : ( w > 0 ? c : - c ) );
    };
-  if( w > 0 ) {
+  if( w != 0 ) {
    if( ! std::isnan( f_up_cut ) )
-    add_par( "dblUpCutOff" , to_inner( f_up_cut ) );
+    add_scaled_par( w > 0 ? "dblUpCutOff" : "dblLwCutOff" ,
+		    to_inner( f_up_cut ) );
    if( ! std::isnan( f_lw_cut ) )
-    add_par( "dblLwCutOff" , to_inner( f_lw_cut ) );
+    add_scaled_par( w > 0 ? "dblLwCutOff" : "dblUpCutOff" ,
+		    to_inner( f_lw_cut ) );
    if( ! std::isnan( f_abs_acc ) )
-    add_par( "dblAbsAcc" , f_abs_acc / w );
+    add_scaled_par( "dblAbsAcc" , f_abs_acc / std::abs( w ) );
    }
   }
 
- // if some parameters have been changed, set BlockSolverConfig- - - - - - - -
+ // a new inner Solver gets all the parameters, then what has changed since
+ // the last compute() as for the same one - - - - - - - - - - - - - - - - -
+ if( new_slv ) {
+  if( ! f_allCC->empty() )
+   is->set_ComputeConfig( f_allCC );
+  f_last_slv = is;
+  }
+
+ // if some parameters have been changed, set them - - - - - - - - - - - - - -
  if( f_CC_changed ) {
   is->set_ComputeConfig( f_CC );  // push the changes
   f_CC->clear();                  // clear the ComputeConfig
   f_CC->set_diff( true );         // but keep it in "diff mode"
+  f_CC->set_relax( true );        // and "relax mode" [see init_CC()]
   f_CC_changed = false;           // no changes so far
   }
 
@@ -2756,6 +2916,12 @@ int LagBFunction::compute( bool changedvars )
  // that in fact the Solver may not have to do anything because the inner
  // Block may not have changed (say, only b has), but this is left to the
  // Solver to properly check to avoid doing useless work
+
+ // recall the point where the inner Block is solved
+ v_y_computed.resize( LagPairs.size() );
+ for( Index i = 0 ; i < LagPairs.size() ; ++i )
+  v_y_computed[ i ] = { LagPairs[ i ].first ,
+                        LagPairs[ i ].first->get_value() };
 
  // return the status of the Solver as the status of the LagBFunction
  return( is->compute( false ) );
@@ -3430,14 +3596,41 @@ void LagBFunction::get_MatDesc( int * Abeg , int * Aind , double * Aval ,
 
 ThinVarDepInterface::Index LagBFunction::is_active( const Variable * var )
  const {
- auto idx = std::find_if( LagPairs.begin() , LagPairs.end() ,
-			  [ & var ]( const auto & p )
-			           { return( p.first == var ); } );
+ // few pairs are looked through, many are found by the index that the
+ // methods changing LagPairs keep: this only reads, and hence it can be
+ // called by any number of threads at once
+ if( LagPairs.size() <= LP_IDX_MIN ) {
+  auto idx = std::find_if( LagPairs.begin() , LagPairs.end() ,
+			   [ & var ]( const auto & p )
+			            { return( p.first == var ); } );
 
- return( idx != LagPairs.end() ? std::distance( LagPairs.begin() , idx )
- 	                       : Inf< Index >() );
+  return( idx != LagPairs.end() ? std::distance( LagPairs.begin() , idx )
+                                : Inf< Index >() );
+  }
+
+ const auto it = f_lp_idx.find( var );
+ return( it != f_lp_idx.end() ? it->second : Inf< Index >() );
 
  }  // end( LagBFunction::is_active )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::update_lp_idx( Index from )
+{
+ if( LagPairs.size() <= LP_IDX_MIN ) {
+  f_lp_idx.clear();
+  return;
+  }
+
+ if( f_lp_idx.empty() ) {  // just over LP_IDX_MIN: the whole index is built
+  from = 0;
+  f_lp_idx.reserve( LagPairs.size() );
+  }
+
+ for( Index i = from ; i < LagPairs.size() ; ++i )
+  f_lp_idx.insert_or_assign( LagPairs[ i ].first , i );
+
+ }  // end( LagBFunction::update_lp_idx )
 
 /*--------------------------------------------------------------------------*/
 
@@ -3827,6 +4020,17 @@ void LagBFunction::init_CC( void )
 {
  f_CC = new ComputeConfig;  // create a new empty one
  f_CC->set_diff( true );    // set it in "diff mode"
+ // a parameter is in there because the inner Solver of the moment has
+ // given its name, but the inner Solver may change before compute()
+ f_CC->set_relax( true );
+ f_CC_changed = false;
+
+ // all those given, which a new inner Solver may not know all of
+ f_allCC = new ComputeConfig;
+ f_allCC->set_diff( true );
+ f_allCC->set_relax( true );
+ f_last_slv = nullptr;
+ clear_idx_pars();
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3862,6 +4066,9 @@ void LagBFunction::guts_of_destructor( bool deleteinner )
  f_BSC = nullptr;
  delete f_CC;
  f_CC = nullptr;
+ delete f_allCC;
+ f_allCC = nullptr;
+ f_last_slv = nullptr;
 
  }  // end( LagBFunction::guts_of_destructor )
 
@@ -3904,9 +4111,9 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   * again with them [see f_dirty_Lc], and the constants of the
   * linearizations are computed again, the value of a point changing while
   * its gradient, the Lagrangian term that enters with no weight, does not.
-  * The weight of the Variable changes the coefficients of the Constraint of
-  * the inner Block, which is what the Modification says of itself, as any
-  * other one below. */
+  * The constraints weight changes the coefficients of the Constraint of the
+  * inner Block, which is what the Modification says of itself, as any other
+  * one below. */
 
  if( const auto wmod = memo_cast< const BlockWeightMod * >( mod ) ) {
   if( wmod->which() & BlockWeightMod::eObjective ) {
@@ -3925,7 +4132,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 				  chnl );
    }
 
-  if( ! ( wmod->which() & BlockWeightMod::eVariable ) )
+  if( ! ( wmod->which() & BlockWeightMod::eConstraints ) )
    return( 0 );
   }
 
@@ -3977,19 +4184,17 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    // only deal with C05FunctionModLinRngd coming from LinearFunction ...
    if( lf == CMh_f ) {  // ... inside the Objective of the inner Block - - - -
 
+    shift_interval dv;
     update_CostMatrix_ModLinRngd( h , lf->get_v_var() , tmod->vars() ,
-				  tmod->range() );
+				  tmod->range() , dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
-    // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                     this , C05FunctionMod::AlphaChanged ,
-                                     Subset() , 1 , NaN , true ) ,
-				   chnl );
+    // (f_shift == NaN), but by an amount within the interval of the change
+    // of the costs over the box of the Variable, and the constant terms
+    // \alpha = c x^* of the linearizations ( g , \alpha ) have to be
+    // computed again since c has changed (while g remains unchanged)
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
 
     }  // end( coming from obj )
@@ -4000,18 +4205,17 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( qf == CMh_f ) {  // ... inside the Objective of the inner Block- - - -
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
-    update_CostMatrix_ModLinRngd( h , rc , tmod->vars() , tmod->range() );
+    shift_interval dv;
+    update_CostMatrix_ModLinRngd( h , rc , tmod->vars() , tmod->range() ,
+				  dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
-    // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                      this , C05FunctionMod::AlphaChanged ,
-                                      Subset() , 1 , NaN , true ) ,
-				   chnl );
+    // (f_shift == NaN), but by an amount within the interval of the change
+    // of the costs over the box of the Variable, and the constant terms
+    // \alpha = c x^* of the linearizations ( g , \alpha ) have to be
+    // computed again since c has changed (while g remains unchanged)
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
 
     }  // end( coming from qobj )
@@ -4031,19 +4235,17 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   if( const auto lf = dynamic_cast< p_LF >( tmod->function() ) ) {
    // only deal with C05FunctionModLinSbst coming from LinearFunction ...
    if( lf == CMh_f ) {  // ... inside the Objective of the inner Block - - - -
+    shift_interval dv;
     update_CostMatrix_ModLinSbst( h , lf->get_v_var() , tmod->vars() ,
-				  tmod->subset() );
+				  tmod->subset() , dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
-    // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                     this , C05FunctionMod::AlphaChanged ,
-                                     Subset() , 1 , NaN , true ) ,
-				   chnl );
+    // (f_shift == NaN), but by an amount within the interval of the change
+    // of the costs over the box of the Variable, and the constant terms
+    // \alpha = c x^* of the linearizations ( g , \alpha ) have to be
+    // computed again since c has changed (while g remains unchanged)
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
 
     }  // end( coming from obj )
@@ -4054,18 +4256,17 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( qf == CMh_f ) {  // ... inside the Objective of the inner Block- - - -
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
-    update_CostMatrix_ModLinSbst( h , rc , tmod->vars() , tmod->subset() );
+    shift_interval dv;
+    update_CostMatrix_ModLinSbst( h , rc , tmod->vars() , tmod->subset() ,
+				  dv );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
-    // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                      this , C05FunctionMod::AlphaChanged ,
-                                      Subset() , 1 , NaN , true ) ,
-				   chnl );
+    // (f_shift == NaN), but by an amount within the interval of the change
+    // of the costs over the box of the Variable, and the constant terms
+    // \alpha = c x^* of the linearizations ( g , \alpha ) have to be
+    // computed again since c has changed (while g remains unchanged)
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
 
     }  // end( coming from qobj )
@@ -4082,8 +4283,9 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( qf == CMh_f ) {
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
+    shift_interval dv;
     auto drop = update_CostMatrix_ModLinRngd( h , rc , tmod->vars() ,
-					      tmod->range() ,
+					      tmod->range() , dv ,
 					      quad_deltas( mod ) );
 
     // the linearizations whose constant cannot follow the change of the
@@ -4094,14 +4296,11 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
+    // (f_shift == NaN), by an amount within dv, which is infinite if the
+    // quadratic coefficients change, and the constant terms \alpha = c x^*
+    // of the linearizations ( g , \alpha ) have to be computed again since
     // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                     this , C05FunctionMod::AlphaChanged ,
-                                     Subset() , 1 , NaN , true ) ,
-				   chnl );
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
     }
 
@@ -4115,8 +4314,9 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    if( qf == CMh_f ) {
     v_coeff_pair rc;
     triple_to_pair( qf->get_v_var() , rc );
+    shift_interval dv;
     auto drop = update_CostMatrix_ModLinSbst( h , rc , tmod->vars() ,
-					      tmod->subset() ,
+					      tmod->subset() , dv ,
 					      quad_deltas( mod ) );
 
     // the linearizations whose constant cannot follow the change of the
@@ -4127,14 +4327,11 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
-    // (f_shift == NaN), and the constant terms \alpha = c x^* of the
-    // linearizations ( g , \alpha ) have to be computed again since
+    // (f_shift == NaN), by an amount within dv, which is infinite if the
+    // quadratic coefficients change, and the constant terms \alpha = c x^*
+    // of the linearizations ( g , \alpha ) have to be computed again since
     // c has changed (while g remains unchanged)
-    if( f_Observer )
-     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
-                                     this , C05FunctionMod::AlphaChanged ,
-                                     Subset() , 1 , NaN , true ) ,
-				   chnl );
+    issue_alpha_changed( dv , chnl );
     return( 0 );  // all done
     }
 
@@ -4477,9 +4674,10 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  // above. One that may only grow the region cannot take away the
  // feasibility of the pool, but it changes the value of the function all
  // the same (which does not increase if the inner Block is a minimization
- // one), and so a LagBFunctionMod with shift() == NaN is issued right away,
- // as it is for one that removes linearizations, lest the Solver of the
- // LagBFunction keep the value it had found; any other has nothing to do.
+ // one), and so a LagBFunctionMod with the shift() that
+ // FunctionMod::shift_of() gives is issued right away, as it is for one
+ // that removes linearizations, lest the Solver of the LagBFunction keep
+ // the value it had found; any other has nothing to do.
 
  const bool shrink = mod->may_shrink_region();
  const bool grow = mod->may_grow_region();
@@ -4515,7 +4713,10 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   f_Observer->add_Modification(
     std::make_shared< LagBFunctionMod >( this ,
 					 C05FunctionMod::NothingChanged ,
-					 Subset() , what , NaN , true ) ,
+					 Subset() , what ,
+					 FunctionMod::shift_of( *mod ,
+								IsConvex ) ,
+					 true ) ,
     chnl );
  return( other );
 
@@ -4992,6 +5193,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
 LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinRngd(
 				   Index h , const v_coeff_pair & rc ,
 				   c_Vec_p_Var & vars , c_Range & rng ,
+				   shift_interval & dv ,
 				   const v_quad_delta & qd )
 {
  // note that one may think to update the corresponding Range of original
@@ -5008,14 +5210,15 @@ LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinRngd(
 
  f_dirty_Lc = true;  // Lagrangian costs will have to be recomputed
 
- if( vars.empty() || ( rng.second <= rng.first ) )
-  return( Subset() );
-
  // the index of the modified Objective is provided by the caller: it cannot
  // be recovered here from the Variable in the Modification, since an inner
  // Objective may well reference Variable owned by other nested sub-Block
+ cost_change cc( *this , h , rc );
 
- m_column & CM = CostMatrix[ h ];
+ if( vars.empty() || ( rng.second <= rng.first ) ) {
+  dv = cc.interval( qd );
+  return( Subset() );
+  }
 
  // first check if by chance the Range is still current
  bool current = true;
@@ -5027,16 +5230,10 @@ LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinRngd(
    }
 
  if( current ) {  // if Range is still current, it's easy
-  std::vector< std::pair< Index , double > > jdeltas;  // EAGER: (j, Delta_c_j)
-  for( Index j = rng.first ; j < rng.second ; ++j ) {
-   if( ! f_lazy_eval ) {
-    double d = rc[ j ].second - CM[ j ].first;
-    if( d != 0 )
-     jdeltas.emplace_back( j , d );
-    }
-   CM[ j ].first = rc[ j ].second;
-   }
-  return( eager_pool_cost_delta( rc , jdeltas , obj_w( h ) , qd ) );
+  for( Index j = rng.first ; j < rng.second ; ++j )
+   cc.change( j , j );
+  dv = cc.interval( qd );
+  return( cc.finish( qd ) );
   }
 
  // if Range is no longer current, it's complicated
@@ -5044,24 +5241,19 @@ LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinRngd(
  // found in the Modification, since if Variable have been added/removed
  // in obj by changes occurring prior to this the corresponding
  // Modification have been already "seen" before this and acted upon
- std::vector< std::pair< Index , double > > jdeltas;  // EAGER: (k, Delta_c_k)
  it = vars.begin();
  for( Index j = rng.first ; j < rng.second ; ++j ) {
   auto vi = *( it++ );          // the Variable whose cost has changed
-  const auto k = find_cost( rc , vi , j );
-  // if it is not found, do nothing: the changed Variable is no longer in
-  // obj at this point, which means that the corresponding Modification is
-  // waiting in the queue to be discovered and acted upon
-  if( k >= rc.size() )
-   continue;
-  if( ! f_lazy_eval ) {
-   double d = rc[ k ].second - CM[ j ].first;
-   if( d != 0 )
-    jdeltas.emplace_back( k , d );
-   }
-  CM[ j ].first = rc[ k ].second;
+  // otherwise, do nothing: the changed Variable is no longer in obj at this
+  // point, which means that the corresponding Modification is waiting in
+  // the queue to be discovered and acted upon
+  if( const auto k = cc.find( vi , j ) ; k < rc.size() )
+   cc.change( j , k );
   }
- return( eager_pool_cost_delta( rc , jdeltas , obj_w( h ) , qd ) );
+
+ dv = cc.interval( qd );
+ return( cc.finish( qd ) );
+
  }  // end( LagBFunction::update_CostMatrix_ModLinRngd )
 
 /*--------------------------------------------------------------------------*/
@@ -5069,30 +5261,23 @@ LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinRngd(
 LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinSbst(
 				   Index h , const v_coeff_pair & rc ,
 				   c_Vec_p_Var & vars , c_Subset & sbst ,
+				   shift_interval & dv ,
 				   const v_quad_delta & qd )
 {
- // note that one may think to update the corresponding Subset of original
- // costs by adding delta(), but this would be wrong because delta() is
- // computed w.r.t. the last value of the costs, which is in general a
- // Lagrangian one. one may alternatively think to just mark the cost as in
- // need for refreshing and do it later (say, in compute()), but this would
- // be wrong as well because the costs that have *not* been changed are the
- // Lagrangian ones, and one would end up "fixing" them as the true costs.
- // hence, the only option is to read the costs now (since the Modification
- // is the only place where the information about which costs have actually
- // changed is), although reading the costs from obj is nontrivial since the
- // Subset may not be current if Variable have been added/deleted
+ // same comments as in update_CostMatrix_ModLinRngd(), with a Subset in
+ // place of the Range
 
  f_dirty_Lc = true;  // Lagrangian costs will have to be recomputed
-
- if( vars.empty() || sbst.empty() )
-  return( Subset() );
 
  // the index of the modified Objective is provided by the caller: it cannot
  // be recovered here from the Variable in the Modification, since an inner
  // Objective may well reference Variable owned by other nested sub-Block
+ cost_change cc( *this , h , rc );
 
- m_column & CM = CostMatrix[ h ];
+ if( vars.empty() || sbst.empty() ) {
+  dv = cc.interval( qd );
+  return( Subset() );
+  }
 
  // first check if by chance the Subset is still current
  bool current = true;
@@ -5104,42 +5289,122 @@ LagBFunction::Subset LagBFunction::update_CostMatrix_ModLinSbst(
    }
 
  if( current ) {  // if Subset is still current, it's easy
-  std::vector< std::pair< Index , double > > jdeltas;  // EAGER: (j, Delta_c_j)
-  for( Index j : sbst ) {
-   if( ! f_lazy_eval ) {
-    double d = rc[ j ].second - CM[ j ].first;
-    if( d != 0 )
-     jdeltas.emplace_back( j , d );
-    }
-   CM[ j ].first = rc[ j ].second;
-   }
-  return( eager_pool_cost_delta( rc , jdeltas , obj_w( h ) , qd ) );
+  for( Index j : sbst )
+   cc.change( j , j );
+  dv = cc.interval( qd );
+  return( cc.finish( qd ) );
   }
 
- // if Subset is no longer current, it's complicated
- // however, note that CostMatrix is still "aligned" with the indices found
- // in the Modification, since if Variable have been added/removed in obj by
- // changes occurring prior to this the corresponding Modification have been
- // already "seen" before this and acted upon
- std::vector< std::pair< Index , double > > jdeltas;  // EAGER: (k, Delta_c_k)
+ // if Subset is no longer current, it's complicated, see above
  it = vars.begin();
  for( Index j : sbst ) {
   auto vi = *( it++ );          // the Variable whose cost has changed
-  const auto k = find_cost( rc , vi , j );
-  // if it is not found, do nothing: the changed Variable is no longer in
-  // obj at this point, which means that the corresponding Modification is
-  // waiting in the queue to be discovered and acted upon
-  if( k >= rc.size() )
-   continue;
-  if( ! f_lazy_eval ) {
-   double d = rc[ k ].second - CM[ j ].first;
-   if( d != 0 )
-    jdeltas.emplace_back( k , d );
-   }
-  CM[ j ].first = rc[ k ].second;
+  if( const auto k = cc.find( vi , j ) ; k < rc.size() )
+   cc.change( j , k );
   }
- return( eager_pool_cost_delta( rc , jdeltas , obj_w( h ) , qd ) );
+
+ dv = cc.interval( qd );
+ return( cc.finish( qd ) );
+
  }  // end( LagBFunction::update_CostMatrix_ModLinSbst )
+
+/*--------------------------------------------------------------------------*/
+
+LagBFunction::cost_change::cost_change( LagBFunction & lbf , Index h ,
+                                        const v_coeff_pair & rc )
+ : f_lbf( lbf ) , f_h( h ) , f_rc( rc ) , f_CM( lbf.CostMatrix[ h ] ) ,
+   f_lo( 0 ) , f_hi( 0 ) {}
+
+
+/*--------------------------------------------------------------------------*/
+
+LagBFunction::Index LagBFunction::cost_change::find( Variable * vi ,
+                                                     Index j ) const
+{
+ // start looking up before j, since it's where it most likely is
+ for( Index k = std::min( j + 1 , Index( f_rc.size() ) ) ; k-- ; )
+  if( f_rc[ k ].first == vi )
+   return( k );
+
+ // look up after j, it still could be there
+ for( Index k = j + 1 ; k < f_rc.size() ; ++k )
+  if( f_rc[ k ].first == vi )
+   return( k );
+
+ return( Inf< Index >() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::cost_change::change( Index j , Index k )
+{
+ const double d = f_rc[ k ].second - f_CM[ j ].first;
+ f_CM[ j ].first = f_rc[ k ].second;
+ if( d == 0 )
+  return;
+
+ if( ! f_lbf.f_lazy_eval )
+  f_jdeltas.emplace_back( k , d );
+
+ // the term d x_j of the change of the Objective ranges in d times the box
+ // of x_j in the inner Block, i.e., from d l to d u if d > 0 and from d u
+ // to d l if d < 0
+ ColVariable::VarValue l , u;
+ BoxSolver::get_box( *f_rc[ k ].first , f_lbf.get_inner_block() , l , u );
+ const double lo = d > 0 ? d * l : d * u;
+ const double hi = d > 0 ? d * u : d * l;
+ f_lo = ( ( f_lo == - INF ) || ( lo == - INF ) ) ? - INF : f_lo + lo;
+ f_hi = ( ( f_hi == INF ) || ( hi == INF ) ) ? INF : f_hi + hi;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+LagBFunction::shift_interval LagBFunction::cost_change::interval(
+					      const v_quad_delta & qd ) const
+{
+ // the interval only bounds the linear terms
+ if( ! qd.empty() )
+  return( shift_interval( - INF , INF ) );
+
+ // the change of the LagBFunction is w times that of the Objective, w the
+ // weight of the Objective [see obj_w()]
+ const double w = f_lbf.obj_w( f_h );
+ if( w == 0 )
+  return( shift_interval( 0 , 0 ) );
+ if( w > 0 )
+  return( shift_interval( w * f_lo , w * f_hi ) );
+ return( shift_interval( w * f_hi , w * f_lo ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+LagBFunction::Subset LagBFunction::cost_change::finish(
+						   const v_quad_delta & qd )
+{
+ // the eager constants of the global pool follow the original costs
+ auto drop = f_lbf.eager_pool_cost_delta( f_rc , f_jdeltas ,
+					  f_lbf.obj_w( f_h ) , qd );
+ f_jdeltas.clear();
+ return( drop );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::issue_alpha_changed( shift_interval dv , ChnlName chnl )
+{
+ if( ! f_Observer )
+  return;
+
+ // the Lagrangian function changes unpredictably (shift() == NaN), but by
+ // an amount in dv at every point [see FunctionMod::shift_lower()]
+ auto mod = std::make_shared< LagBFunctionMod >( this ,
+                                                 C05FunctionMod::AlphaChanged ,
+                                                 Subset() , 1 , NaN , true );
+ if( ( dv.first > - INF ) || ( dv.second < INF ) )
+  mod->set_shift_interval( dv.first , dv.second );
+
+ f_Observer->add_Modification( mod , chnl );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -5236,6 +5501,43 @@ void LagBFunction::eager_pool_shift( double s )
    g_pool[ k ].value += s;
 
  }  // end( LagBFunction::eager_pool_shift )
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::global_pool_to_block( Index i )
+{
+ if( NoSol )
+  throw( std::invalid_argument( "LagBFunction: Solution not stored" ) );
+ if( ( i >= f_max_glob ) || ( !  g_pool[ i ].sol ) )
+  throw( std::invalid_argument( "global_pool_to_block: invalid index" ) );
+
+ // the entry is written even if LastSolution says it is the one the Block
+ // holds: what LastSolution records is the last entry this LagBFunction has
+ // written there, and the Variable of the inner Block can have been written
+ // by anyone else in the meantime (another Solver attached to an ancestor,
+ // a heuristic, whoever reads a solution), none of which the LagBFunction
+ // is told about; skipping the write on that ground leaves in the Block a
+ // point that is not the one asked for, and a caller reconstructing a
+ // solution out of the components gets a mixture of two
+
+ // the dual values the Block holds are kept [see the comments in the .h]
+ auto blck = v_Block.front();
+ RowConstraintSolution duals;
+ bool keep = true;
+ try {
+  duals.read( blck );
+  }
+ catch( const std::logic_error & ) {
+  keep = false;  // a Constraint that RowConstraintSolution cannot read
+  }
+
+ g_pool[ i ].sol->write( blck );
+ LastSolution = i;  // and recall what's there
+
+ if( keep )
+  duals.write( blck );
+
+ }  // end( LagBFunction::global_pool_to_block )
 
 /*--------------------------------------------------------------------------*/
 
@@ -5595,6 +5897,7 @@ void LagBFunction::set_default_inner_BlockSolverConfig( void )
    f_BSC->apply( ib );
   delete f_BSC;
   f_BSC = nullptr;
+  f_last_slv = nullptr;  // the inner Solver may be a new one
   }
  }
 
@@ -5648,9 +5951,51 @@ void LagBFunction::compute_Lipschitz_constant( void )
 template< typename par_type >
 void LagBFunction::add_par( std::string && name , par_type && value )
 {
+ // those given by index before have been given before this one
+ if( has_idx_pars() )
+  if( auto is = inner_Solver() )
+   name_idx_pars( is );
+
+ if( f_keep_pars )
+  (void) f_allCC->set_par( std::string( name ) ,
+			   std::decay_t< par_type >( value ) );
  if( f_CC->set_par( std::move( name ) , std::move( value ) ) )
   f_CC_changed = true;
  }
+
+/*--------------------------------------------------------------------------*/
+
+void LagBFunction::name_idx_pars( Solver * is )
+{
+ // moved out first, since add_par() calls this again
+ auto pint = std::move( v_pnd_int );
+ auto pdbl = std::move( v_pnd_dbl );
+ auto pstr = std::move( v_pnd_str );
+ auto pvint = std::move( v_pnd_vint );
+ auto pvdbl = std::move( v_pnd_vdbl );
+ auto pvstr = std::move( v_pnd_vstr );
+ clear_idx_pars();
+
+ for( auto & el : pint )
+  add_par( is->int_par_idx2str( int_par_lbf( el.first ) ) ,
+	   std::move( el.second ) );
+ for( auto & el : pdbl )
+  add_par( is->dbl_par_idx2str( dbl_par_lbf( el.first ) ) ,
+	   std::move( el.second ) );
+ for( auto & el : pstr )
+  add_par( is->str_par_idx2str( str_par_lbf( el.first ) ) ,
+	   std::move( el.second ) );
+ for( auto & el : pvint )
+  add_par( is->vint_par_idx2str( vint_par_lbf( el.first ) ) ,
+	   std::move( el.second ) );
+ for( auto & el : pvdbl )
+  add_par( is->vdbl_par_idx2str( vdbl_par_lbf( el.first ) ) ,
+	   std::move( el.second ) );
+ for( auto & el : pvstr )
+  add_par( is->vstr_par_idx2str( vstr_par_lbf( el.first ) ) ,
+	   std::move( el.second ) );
+
+ }  // end( LagBFunction::name_idx_pars )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------ CLASS LagBFunctionState -------------------------*/

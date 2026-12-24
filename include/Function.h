@@ -36,6 +36,9 @@
 #include "ThinComputeInterface.h"
 #include "ThinVarDepInterface.h"
 
+#include <algorithm>
+#include <cmath>
+
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -885,7 +888,32 @@ class Function : public ThinComputeInterface , public ThinVarDepInterface
  * previously known before about the function is no longer reliable, *except
  * for the set of "active" Variable* that has remained the same. Indeed, 
  * changes in the set of "active" Variable have their own separate 
- * Modification. */
+ * Modification.
+ *
+ * Between the finite shift and the three infinite cases there is the one in
+ * which the change is not the same at every point, but it is known to lie
+ * in an interval: for given \f$ \delta^- \leq \delta^+ \f$ (each of which
+ * can be infinite)
+ * \f[
+ *   \delta^- \leq f( x ) - f_{old}( x ) \leq \delta^+
+ *   \qquad \forall x \,,
+ * \f]
+ * where \f$ f_{old} \f$ is the Function prior to the Modification. This
+ * happens, e.g., when the linear costs c of a variable x ranging in a box
+ * \f$ [ l , u ] \f$ change to \f$ c + \Delta c \f$, since then
+ * \f$ \delta^\pm = \sum_j \max / \min \{ \Delta c_j l_j ,
+ * \Delta c_j u_j \} \f$. The issuer says it with set_shift_interval(),
+ * which leaves shift() as it is, so that a reader that only knows shift()
+ * reacts as it always did, and a reader that knows the interval reads
+ * shift_lower() and shift_upper(), which combine the interval with what
+ * shift() says (a finite shift() s gives [ s , s ], +INFshift gives
+ * \f$ \delta^- \geq 0 \f$, - INFshift gives \f$ \delta^+ \leq 0 \f$, NaN
+ * says nothing). Hence, a lower bound \f$ \underline{f} \f$ on the
+ * minimum of \f$ f_{old} \f$ gives \f$ \underline{f} + \delta^- \f$ for
+ * the minimum of f, and an upper bound on its maximum moves by
+ * \f$ \delta^+ \f$; with no interval set both are infinite unless shift()
+ * says otherwise, which is the case of all the issuers that do not know
+ * it. */
 
 class FunctionMod : public AModification
 {
@@ -938,7 +966,8 @@ class FunctionMod : public AModification
  explicit FunctionMod( Function * f , FunctionValue shift = NaNshift ,
                        bool cB = true )
   : AModification( cB , Function::eModFValues | eEffAny ) ,
-    f_function( f ) , f_shift( shift ) {}
+    f_function( f ) , f_shift( shift ) , f_shift_lo( - INFshift ) ,
+    f_shift_hi( INFshift ) {}
 
  ///< constructor: takes a Function pointer and a shift
  /**< Constructor: takes a pointer to the affected Function and the value of
@@ -1007,11 +1036,88 @@ class FunctionMod : public AModification
 
  [[nodiscard]] FunctionValue shift( void ) const { return( f_shift ); }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// sets an interval that contains the change of the value at every point
+ /** Says that \f$ lo \leq f( x ) - f_{old}( x ) \leq hi \f$ for all x
+  * [see the comments to the class], each of the two being possibly
+  * infinite; shift() is not changed. Throws std::invalid_argument if either
+  * is NaN or lo > hi. */
+
+ void set_shift_interval( FunctionValue lo , FunctionValue hi ) {
+  if( std::isnan( lo ) || std::isnan( hi ) || ( lo > hi ) )
+   throw( std::invalid_argument( "FunctionMod::set_shift_interval: "
+                                 "empty or undefined interval" ) );
+  f_shift_lo = lo;
+  f_shift_hi = hi;
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the largest known lower bound on the change of the value
+ /** Returns \f$ \delta^- \f$ such that \f$ f( x ) - f_{old}( x ) \geq
+  * \delta^- \f$ for all x: shift() itself if it is finite, otherwise the
+  * lower end of the interval of set_shift_interval() (- INFshift if none
+  * was set), raised to 0 if shift() == INFshift. */
+
+ [[nodiscard]] FunctionValue shift_lower( void ) const {
+  if( std::isnan( f_shift ) || ( f_shift <= - INFshift ) )
+   return( f_shift_lo );
+  if( f_shift >= INFshift )
+   return( std::max( f_shift_lo , FunctionValue( 0 ) ) );
+  return( f_shift );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the smallest known upper bound on the change of the value
+ /** Returns \f$ \delta^+ \f$ such that \f$ f( x ) - f_{old}( x ) \leq
+  * \delta^+ \f$ for all x: shift() itself if it is finite, otherwise the
+  * upper end of the interval of set_shift_interval() (INFshift if none was
+  * set), lowered to 0 if shift() == - INFshift. */
+
+ [[nodiscard]] FunctionValue shift_upper( void ) const {
+  if( std::isnan( f_shift ) || ( f_shift >= INFshift ) )
+   return( f_shift_hi );
+  if( f_shift <= - INFshift )
+   return( std::min( f_shift_hi , FunctionValue( 0 ) ) );
+  return( f_shift );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the shift() of the optimal value of a problem changed by \p mod
+ /** The optimal value of a problem moves as \p mod says of itself [see
+  * Modification::changes()]: a minimum can only increase if a lower bound
+  * on it stays valid, and only decrease if an upper one does [see
+  * Modification::lower_bound_stays_valid()]. A maximum, which \p maximum
+  * says, moves as a minimum does when the region moves the other way:
+  * shrinking the region lowers a maximum as growing it lowers a minimum.
+  * The result is INFshift if the value can only increase, - INFshift if it
+  * can only decrease, and NaNshift if the direction is not known; it is the
+  * shift() of a Function whose value is that optimal value, as one whose
+  * inner Block is solved by a Solver (e.g., LagBFunction). */
+
+ [[nodiscard]] static FunctionValue shift_of( const Modification & mod ,
+                                              bool maximum ) {
+  auto c = mod.changes();
+  if( maximum && ( mod.may_shrink_region() != mod.may_grow_region() ) )
+   c ^= Modification::eRegnShrink | Modification::eRegnGrow;
+  const bool up = Modification::lower_bound_stays_valid( c );
+  if( up == Modification::upper_bound_stays_valid( c ) )
+   return( NaNshift );
+  return( up ? INFshift : - INFshift );
+  }
+
 /*--------------------- PROTECTED PART OF THE CLASS ------------------------*/
 
  protected:
 
 /*-------------------------- PROTECTED METHODS -----------------------------*/
+ /// print the interval of set_shift_interval(), if any
+
+ void print_shift_interval( std::ostream & output ) const {
+  if( ( f_shift_lo > - INFshift ) || ( f_shift_hi < INFshift ) )
+   output << " in [ " << f_shift_lo << " , " << f_shift_hi << " ]";
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// print the FunctionMod
 
  void print( std::ostream & output ) const override {
@@ -1029,6 +1135,7 @@ class FunctionMod : public AModification
    output << "(-)";
   else
    output << " by " << f_shift;
+  print_shift_interval( output );
   }
 
 /*--------------------- PROTECTED FIELDS OF THE CLASS ----------------------*/
@@ -1036,6 +1143,10 @@ class FunctionMod : public AModification
  Function * f_function;   ///< pointer to the modified Function
 
  FunctionValue f_shift;  ///< how the value of the function has changed
+
+ FunctionValue f_shift_lo;  ///< lower end of the interval of the change
+
+ FunctionValue f_shift_hi;  ///< upper end of the interval of the change
 
 /*--------------------------------------------------------------------------*/
 

@@ -386,6 +386,16 @@ class CDASolver : public Solver {
   * Once "the first" solution (if ever) has been read, new ones may be
   * produced, if the Solver allows it, by means of new_dual_solution().
   *
+  * After compute() has returned kStopIter or kStopTime, a CDASolver that
+  * says true here gives with get_dual_solution() the dual solution whose
+  * value is the bound it gives with get_lb() (for a minimization, get_ub()
+  * for a maximization), i.e., the two describe the same dual point, as they
+  * do after kOK; one that cannot ensure this, e.g., because the dual
+  * solution it holds belongs to another point than the bound and the limit
+  * leaves no room to compute the right one, says false. This is what makes
+  * the linearization built out of the two at a stop valid, if weaker than
+  * at the optimum [see BendersBFunction::intLinComp]. Since SMS++ 0.9.0.
+  *
   * The default implementation in the base class always returns true, which
   * is OK, for instance, for "easy" problems that are never unbounded and can
   * surely be solved "efficiently enough". */

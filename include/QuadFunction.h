@@ -282,12 +282,14 @@ class QuadFunction : public DQuadFunction {
 /** @name Methods describing the behavior of the QuadFunction
  *  @{ */
 
+ /// computes the value of the QuadFunction
+ /** Computes the value of the QuadFunction, the diagonal part and the
+  * off-diagonal one, if changedvars is true or if the QuadFunction has
+  * changed since the last call; otherwise the value of the last call is
+  * kept. The value is the f_value of DQuadFunction, which get_value(),
+  * get_lower_estimate() and get_upper_estimate() return. */
+
  int compute( bool changedvars ) override;
-
-/*--------------------------------------------------------------------------*/
- /// returns the value of the QuadFunction
-
- FunctionValue get_value( void ) override { return( f_value ); }
 
 /*--------------------------------------------------------------------------*/
 
@@ -480,9 +482,10 @@ class QuadFunction : public DQuadFunction {
   * which is why a C05FunctionModVarsRngd is issued as opposed to a
   * FunctionModVarsRngd one. 
   * 
-  * In our case this will delete all non-diagonal terms involving this index i;
-  * 
-  */
+  * All the non-diagonal terms involving the Variable go with it: before the
+  * C05FunctionModVarsRngd of the diagonal part, one QuadFunctionModSbst is
+  * issued for each of them, with delta() equal to minus its coefficient [see
+  * issue_nd_removal()]. */
 
  void remove_variable( Index i , ModParam issueMod = eModBlck )
   override final;
@@ -499,10 +502,9 @@ class QuadFunction : public DQuadFunction {
   * C05FunctionModVarsRngd is issued as opposed to a FunctionModVarsRngd
   * one. 
   * 
-  * In our case this will delete all non-diagonal terms involving this index
-  * Range;
-  *
-  */
+  * All the non-diagonal terms involving the removed Variable go with them,
+  * each announced by a QuadFunctionModSbst as in remove_variable(), and the
+  * ones that stay are re-indexed. */
 
  void remove_variables( Range range , ModParam issueMod = eModBlck )
   override final;
@@ -521,7 +523,8 @@ class QuadFunction : public DQuadFunction {
   * one.
   *
   * As in remove_variable(), all the non-diagonal terms involving any of the
-  * removed indices go with them, and the ones that stay are re-indexed. */
+  * removed indices go with them, each announced by a QuadFunctionModSbst,
+  * and the ones that stay are re-indexed. */
 
  void remove_variables( Subset && nms , bool ordered = false ,
                         ModParam issueMod = eModBlck ) override;
@@ -537,6 +540,22 @@ class QuadFunction : public DQuadFunction {
 /*--------------------------- PROTECTED METHODS ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// issues the Modification of the non-diagonal terms of removed Variable
+ /** Issues, for each non-diagonal term q_ij x_i x_j such that \p gone[ i ] or
+  * \p gone[ j ] is true, a QuadFunctionModSbst with delta() == - q_ij, the
+  * same that modify_term() would issue for setting q_ij to 0: an Observer
+  * that keeps the quadratic coefficients learns this way that the term goes
+  * with the Variable, which the C05FunctionModVars* of DQuadFunction, only
+  * describing the diagonal terms, does not say. It is called before the
+  * terms are taken out of mat_nd and before the Modification of the
+  * removal, while the indices are still the current ones. The shift is 0,
+  * as that of the removal: the value does not change at the points where
+  * the removed Variable are 0, the only ones that remain. */
+
+ void issue_nd_removal( const std::vector< bool > & gone ,
+                        ModParam issueMod );
+
+/*--------------------------------------------------------------------------*/
  /// rebuilds the non-diagonal terms after some Variable have been removed
  /** Rebuilds the sparse matrix of the non-diagonal terms out of \p where,
   * which gives the new index of each of the current Variable, Inf< Index >()
@@ -582,9 +601,6 @@ class QuadFunction : public DQuadFunction {
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PROTECTED FIELDS  ----------------------------*/
 /*--------------------------------------------------------------------------*/
-
- // It makes sense to store the Child version of the function value too
- FunctionValue f_value;  ///< the value of the function
 
  Qmat mat_nd; ///< Matrix with the off diagonal terms
 

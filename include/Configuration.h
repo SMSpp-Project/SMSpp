@@ -1071,11 +1071,14 @@ class SimpleConfiguration : public Configuration
   * std::string , Configuration * > >, the "meta"-configuration, accepts it:
   * its body is that of load(), the number of entries and then each key with
   * its Configuration, and each entry replaces the one of the same key (the
-  * Configuration of which is deleted) or is added, the others being kept
-  * (unlike load(), a count of 0 changes nothing and a count larger than the
-  * entries given is refused);
+  * Configuration of which is deleted) or is added, the others being kept;
   * hence, a "meta"-configuration that differs from another in some classes
-  * is written as the other one followed by those classes alone. */
+  * is written as the other one followed by those classes alone. Unlike in
+  * load(), which empties the map with a count of 0 and otherwise adds the
+  * entries to those already there, a count of 0 changes nothing, and a
+  * count larger than the entries given is refused at the end of the stream;
+  * inside another Configuration the count must be exact, since the token
+  * that follows the body would be read as a key. */
 
  void merge_overrides( std::istream & input ) override {
   Configuration::merge_overrides( input );

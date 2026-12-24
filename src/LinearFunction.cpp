@@ -37,10 +37,11 @@ using namespace SMSpp_di_unipi_it;
 
 int LinearFunction::compute( bool changedvars )
 {
- if( changedvars ) {
+ if( changedvars || f_dirty ) {
   f_value = f_constant_term;  // value of the function
   for( const auto & el : v_pairs )
    f_value += el.first->get_value() * el.second;
+  f_dirty = false;
   }
 
  return( kOK );
@@ -242,6 +243,8 @@ void LinearFunction::add_variables( v_coeff_pair && vars ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( vars.empty() )  // actually nothing to add
   return;            // cowardly (and silently) return
 
@@ -281,6 +284,8 @@ void LinearFunction::add_variable( ColVariable * var , Coefficient coeff ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( var == nullptr )  // actually nothing to add
   return;              // cowardly (and silently) return
 
@@ -306,6 +311,8 @@ void LinearFunction::modify_coefficient( Index i , Coefficient coeff ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( i >= v_pairs.size() )
   throw( std::invalid_argument( "LinearFunction::modify_coefficient: invalid"
@@ -338,6 +345,8 @@ void LinearFunction::modify_coefficients( Vec_FunctionValue && NCoef ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( nms.empty() )
   return;
@@ -393,6 +402,8 @@ void LinearFunction::modify_coefficients( Vec_FunctionValue && NCoef ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  range.second = std::min( range.second , c_Index( v_pairs.size() ) );
  if( range.second <= range.first )
   return;
@@ -443,6 +454,8 @@ void LinearFunction::remove_variable( Index i , ModParam issueMod )
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( v_pairs.size() <= i )
   throw( std::logic_error( "LinearFunction::remove_variable: there is no "
                            "Variable with index " + std::to_string( i ) ) );
@@ -471,6 +484,8 @@ void LinearFunction::remove_variables( Range range , ModParam issueMod )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  range.second = std::min( range.second , Index( v_pairs.size() ) );
  if( range.second <= range.first )
@@ -543,6 +558,8 @@ void LinearFunction::remove_variables( Subset && nms , bool ordered ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( nms.empty() ) {      // removing *all* variable
   if( f_Observer && f_Observer->issue_mod( issueMod , eModFVars ) ) {
@@ -646,6 +663,8 @@ void LinearFunction::set_constant_term( FunctionValue constant_term ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( f_constant_term == constant_term )  // actually nothing to change
   return;                                // cowardly (and silently) return

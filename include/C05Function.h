@@ -1599,9 +1599,10 @@ class C05Function : public Function {
  * pool. Note that this can easily have an effect on the function value as
  * well: for instance, if the feasible region U becomes smaller (which is what
  * typically happens after either branching or cutting in a Branch-and-X
- * approach in which the Lagrangian is providing the bound), than the optimal
- * value of the problem can only reduce, whence shift() == INFshift is the
- * appropriate return value.
+ * approach in which the Lagrangian is providing the bound), then the optimal
+ * value of the problem can only increase if it is a minimum, whence shift()
+ * == INFshift is the appropriate return value, and only decrease if it is a
+ * maximum, whence shift() == - INFshift.
  *
  * In this case, which().empty() is allowed, but it means *all linearization
  * in the global pool are deleted*, and it is therefore not something to be
@@ -1737,6 +1738,7 @@ class C05FunctionMod : public FunctionMod
       output << "(-)";
      else
       output << " by " << f_shift;
+   print_shift_interval( output );
    }
   output << std::endl;
   }
@@ -1920,6 +1922,7 @@ class C05FunctionModRngd : public C05FunctionMod
       output << "(-)";
      else
       output << " by " << f_shift;
+   print_shift_interval( output );
    }
   output << std::endl;
   }
@@ -2054,6 +2057,7 @@ class C05FunctionModSbst : public C05FunctionMod
       output << "(-)";
      else
       output << " by " << f_shift;
+   print_shift_interval( output );
    }
   output << std::endl;
   }

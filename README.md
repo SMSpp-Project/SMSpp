@@ -93,14 +93,17 @@ that a source file writes `import smspp;` in place of the `#include` of the
 headers. The module needs CMake 3.28 or later, the Ninja (or Visual
 Studio) generator and a compiler that scans the dependencies of the modules
 and accepts the headers of Eigen and Boost in a module: Clang 16 or later,
-with `clang-scan-deps` (which Debian and Ubuntu ship in `clang-tools`), or
-MSVC 19.34 or later. GCC, up to 15 at least, refuses the entities of
-internal linkage (e.g., `Eigen::Dynamic`) that those headers expose to the
-templates of a module. Whether the toolchain can do it is told at configure
-time by a small module and a unit that imports it [see
-`cmake/CheckModule.cmake`]: unless the option `SMSpp_BUILD_MODULE` is given,
-the module is built wherever they build, MSVC included, and left out with a
-generator that does not build modules (e.g., Unix Makefiles):
+with `clang-scan-deps` (which Debian and Ubuntu ship in `clang-tools`).
+GCC, up to 15 at least, refuses the entities of internal linkage (e.g.,
+`Eigen::Dynamic`) that those headers expose to the templates of a module.
+Whether the toolchain can do it is told at configure time by a small module
+and a unit that imports it [see `cmake/CheckModule.cmake`]: unless the
+option `SMSpp_BUILD_MODULE` is given, the module is built wherever they
+build, and left out with a generator that does not build modules (e.g.,
+Unix Makefiles). MSVC 19.34 or later passes that check, but then stops
+with an internal error (C1001) on the interfaces of the module, hence
+`INSTALL.ps1` configures with `-DSMSpp_BUILD_MODULE=OFF`, and so has to
+whoever configures with MSVC by hand. With Clang, e.g.:
 
 ```sh
 cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++ ..
