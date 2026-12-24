@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FlagLock`, a scoped active lock on a `std::atomic_flag`, which clears it
+  however the scope is left, also by an exception
+
 - `BlockLock`, in `Block.h`: a scoped lock of a `Block` that takes the
   `lock()` (or the `read_lock()`) on behalf of an owner unless the owner
   already owns the `Block`, as the comments to `Block::is_owned_by()`
@@ -669,6 +672,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- The active locks on the queue of the `Modification` of a `Solver` and on
+  the names of the channels of the `Observer` are given back also when an
+  operation under them throws: a `std::bad_alloc` of the `push_back()` in
+  `Solver::add_Modification()`, or of the `insert()` in
+  `Observer::release_channel_name()`, left the flag set, and every later
+  call spun forever
 
 - `Block::lock()` and `Block::read_lock()` allocate what they need before
   they take anything: `lock()` the flags of `lock_sub_block()` (which takes

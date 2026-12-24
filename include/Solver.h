@@ -2281,8 +2281,10 @@ class Solver : public ThinComputeInterface
   * The base Solver class provides a std::list of smart pointers to
   * Modification where the Modification are stored. In the implementation of
   * the method in the base class, the std::list is protected from concurrent
-  * access via a std::atomic_flag. This implies active wait is involved, but
-  * operations on the std::list are very quick.
+  * access via a std::atomic_flag, taken by a FlagLock so that it is given
+  * back also if an operation on the std::list throws [see FlagLock]. This
+  * implies active wait is involved, but operations on the std::list are
+  * very quick.
   *
   * Actually, it can be argued that the std::atomic_flag is not even needed,
   * because Modification should only happen when a Block is locked, and
@@ -2302,15 +2304,13 @@ class Solver : public ThinComputeInterface
   if( f_no_Mod )
    return;
 
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+  // the active lock on v_mod is given back also if push_back() throws
+  FlagLock lck( f_mod_lock );
 
   if( memo_pointer_cast< const NBModification >( mod ) )
    v_mod.clear();
 
   v_mod.push_back( mod );
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2358,58 +2358,36 @@ class Solver : public ThinComputeInterface
  /// add the Modification to the queue, without checking for NBModification
 
  void push_back( sp_Mod & mod ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
-
+  FlagLock lck( f_mod_lock );  // also if push_back() throws
   v_mod.push_back( mod );
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   }
 
 /*--------------------------------------------------------------------------*/
  /// returns the front sp_Mod on the Modification queue, nullptr if empty
 
  sp_Mod front( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
-  auto mod = v_mod.empty() ? sp_Mod() : v_mod.front();
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
-
-  return( mod );
+  FlagLock lck( f_mod_lock );
+  return( v_mod.empty() ? sp_Mod() : v_mod.front() );
   }
 
 /*--------------------------------------------------------------------------*/
  /// removes the front sp_Mod from the Modification queue
 
  void pop_front( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
+  FlagLock lck( f_mod_lock );
   v_mod.pop_front();  // remove the first Modification
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   }
 
 /*--------------------------------------------------------------------------*/
  /// removes and returns the front sp_Mod from the Modification queue
 
  sp_Mod pop( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
+  FlagLock lck( f_mod_lock );
   sp_Mod mod;
   if( ! v_mod.empty() ) {  // there is anything in the queue
    mod = v_mod.front();    // get the first Modification
    v_mod.pop_front();      // remove it from the queue
    }
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
-
   return( mod );
   }
 
@@ -2417,13 +2395,8 @@ class Solver : public ThinComputeInterface
  /// clear the Modification queue
 
  void mod_clear( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
+  FlagLock lck( f_mod_lock );
   v_mod.clear();  // clear all Modification
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   }
 
 /** @} ---------------------------------------------------------------------*/

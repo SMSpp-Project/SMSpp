@@ -46,6 +46,7 @@
 // standard C++ libraries (alphabetical order)
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -331,6 +332,36 @@ using KD_c_Vec_List_p_Const = const boost::multi_array< List_p_Const , K >;
 ///< c_Vec_List_p_Const< K > is a const K-D vector of lists of Constraint *
 
 /** @} end( group( Constraint_TYPES ) ) */
+
+/*--------------------------------------------------------------------------*/
+/// a scoped active lock on a std::atomic_flag
+/** The object spins on the std::atomic_flag until it sets it, and clears it
+ * when it is destroyed, so that the flag is given back however the scope is
+ * left, also by an exception (say, the std::bad_alloc of a push_back()):
+ *
+ *     {
+ *      FlagLock lck( f_mod_lock );
+ *      v_mod.push_back( mod );
+ *      }
+ *
+ * The flags protecting short critical sections, such as the one of the
+ * queue of the Modification of a Solver, are meant to be taken this way. */
+
+class FlagLock {
+ public:
+  explicit FlagLock( std::atomic_flag & flag ) : f_flag( flag ) {
+   while( f_flag.test_and_set( std::memory_order_acquire ) )
+    ;
+   }
+
+  FlagLock( const FlagLock & ) = delete;
+  FlagLock & operator=( const FlagLock & ) = delete;
+
+  ~FlagLock() { f_flag.clear( std::memory_order_release ); }
+
+ private:
+  std::atomic_flag & f_flag;  ///< the flag that is held
+ };
 
 } // end( namespace SMS_di_unipi_it )
 
