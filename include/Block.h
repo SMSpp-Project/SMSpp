@@ -2213,7 +2213,11 @@ class Block : public Observer {
   * it neither fails nor sleeps on its own sub-Block, which it can read
   * anyway (since SMS++ 0.9.0). read_unlock() leaves them alone, as they are
   * not read-locked. The Block itself is read-locked in any case: a caller
-  * that may own it checks is_owned_by() first, as BlockLock does.
+  * that may own it checks is_owned_by() first, as BlockLock does. A task
+  * that the entity runs in another thread, and that reads the Block or one
+  * of its sub-Block, has to pass the same owner (e.g., by a BlockLock with
+  * the identity lent to it): a read_lock() without it sleeps on a sub-Block
+  * that owner holds, while the entity may be waiting for the task.
   *
   * In most cases, there should be no reason for derived classes to mess
   * up with this mechanism. However, some :Block may have nonstandard
