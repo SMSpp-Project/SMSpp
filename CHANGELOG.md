@@ -628,6 +628,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above it), telling the directory and the command that closes it, where it
   returned false and the factory said that the class was not there
 
+- `lib/makefile-c` includes `extlib/makefile-default-paths-mingw` of the
+  umbrella in a shell of MSYS2 (where `MSYSTEM` is set), whose paths are the
+  prefix of the environment of MSYS2 and its `/opt`, where `INSTALL.sh` puts
+  what the installers of the modules build, in place of
+  `makefile-default-paths-win`, whose paths are those of vcpkg
+
 - `MasterProblemBlock::set_reference()` writes the new constants of the
   rows of a component by one `PolyhedralFunction::modify_constants()`,
   instead of one `modify_constant()` per row, and computes no product with

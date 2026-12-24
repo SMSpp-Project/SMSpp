@@ -57,7 +57,12 @@ ifeq ($(UNAME_S),Darwin)
     include $(SMS++SDR)/../extlib/makefile-default-paths-macos
 endif
 ifeq ($(UNAME_S),Windows)
-    include $(SMS++SDR)/../extlib/makefile-default-paths-win
+    # in a shell of MSYS2 its packages and /opt, else those of vcpkg
+    ifneq ($(MSYSTEM),)
+        include $(SMS++SDR)/../extlib/makefile-default-paths-mingw
+    else
+        include $(SMS++SDR)/../extlib/makefile-default-paths-win
+    endif
 endif
 
 # non-default paths - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
