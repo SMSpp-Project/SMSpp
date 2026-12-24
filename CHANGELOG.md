@@ -603,6 +603,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above it), telling the directory and the command that closes it, where it
   returned false and the factory said that the class was not there
 
+- `Block::read_lock()` takes an optional owner, whose sub-`Block` it skips
+  as `lock()` does, so that an entity that holds a sub-`Block` and
+  read-locks the `Block` that includes it neither fails nor sleeps on its
+  own sub-`Block`; `BlockLock` passes its owner, and `read_lock()` without
+  one behaves as before (a derived class that overrides `read_lock( void
+  )` has to take the owner too)
+
 - The first `read_lock()` of a `Block` takes its mutex before the `Block`
   is seen as read-locked, rather than after: a `lock()` from another thread
   that saw it read-locked in the meanwhile could take the mutex, and then

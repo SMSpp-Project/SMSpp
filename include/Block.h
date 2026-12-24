@@ -2207,12 +2207,20 @@ class Block : public Observer {
   * would require a std::atomic_flag added to the class and used instead
   * whenever std::atomic< void * >{}.is_lock_free() == false.
   *
+  * If \p owner is not nullptr, the sub-Block that \p owner owns already are
+  * not read-locked, as lock() does with the sub-Block owned by its owner:
+  * an entity that holds a sub-Block and read-locks the Block that includes
+  * it neither fails nor sleeps on its own sub-Block, which it can read
+  * anyway (since SMS++ 0.9.0). read_unlock() leaves them alone, as they are
+  * not read-locked. The Block itself is read-locked in any case: a caller
+  * that may own it checks is_owned_by() first, as BlockLock does.
+  *
   * In most cases, there should be no reason for derived classes to mess
   * up with this mechanism. However, some :Block may have nonstandard
   * behavior, e.g. about how they store their sub-Block, and therefore for
   * maximal flexibility this method is virtual. */
 
- virtual bool read_lock( void ) {
+ virtual bool read_lock( const void * owner = nullptr ) {
   // the record of this thread in v_owners, when one is needed, is allocated
   // while nothing is taken, so that a std::bad_alloc leaves the Block as it
   // was: whoever finds that it needs one and has none gives back what it
@@ -2257,7 +2265,7 @@ class Block : public Observer {
 
     // try to read-lock all sub-Block and return the success of the
     // operation; upon failure, also read-unlock the Block
-    return( read_lock_sub_block() );
+    return( read_lock_sub_block( owner ) );
     }
    else {  // an owner already existed
     if( ( current_owner == ReadOnlyLock() ) ||
@@ -2299,7 +2307,7 @@ class Block : public Observer {
 
        // try to read-lock all sub-Block and return the success of the
        // operation; upon failure, also read-unlock the Block
-       return( read_lock_sub_block() );
+       return( read_lock_sub_block( owner ) );
        }
       else
        if( current_owner == v_ownersLock() )  // v_owner was active-locked
@@ -7598,13 +7606,15 @@ class Block : public Observer {
  * successfully read-locked; upon success return true, upon failure
  * read-unlock the Block and return false. */
 
- bool read_lock_sub_block( void ) {
+ bool read_lock_sub_block( const void * owner ) {
   bool success = true;
-  // visit the Block tree depth-first, left-to-right order
+  // visit the Block tree depth-first, left-to-right order; the sub-Block
+  // that owner owns already are skipped [see read_lock()]
   auto sb = v_Block.begin();
   auto release = [ & ]() {
    while( sb-- != v_Block.begin() )  // re-read-unlock the read-locked ones
-    ( *sb )->read_unlock();
+    if( ( *sb )->is_read_locked_here() )
+     ( *sb )->read_unlock();
 
    guts_of_read_unlock();  // read-unlock the Block
    };
@@ -7613,10 +7623,13 @@ class Block : public Observer {
   // has been taken before it is given back before the exception leaves
   try {
    for( ; sb != v_Block.end(); ++sb )
-    if( !( *sb )->read_lock() ) {
-     success = false;
-     break;
-     }
+    if( owner && ( *sb )->is_owned_by( owner ) )
+     continue;
+    else
+     if( !( *sb )->read_lock( owner ) ) {
+      success = false;
+      break;
+      }
    }
   catch( ... ) {
    release();
@@ -9104,7 +9117,8 @@ class BlockLock {
   : f_block( block ) , f_owner( owner ) , f_read( read ) ,
     f_ok( block->is_owned_by( owner ) ) {
   if( ! f_ok )
-   f_ok = f_mine = ( read ? block->read_lock() : block->lock( owner ) );
+   f_ok = f_mine = ( read ? block->read_lock( owner ) :
+                           block->lock( owner ) );
   }
 
 /*--------------------------------------------------------------------------*/

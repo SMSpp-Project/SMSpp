@@ -1835,10 +1835,10 @@ class ThrowingLockBlock : public AbstractBlock {
     throw( std::bad_alloc() );
    return( AbstractBlock::lock( owner ) );
    }
-  bool read_lock( void ) override {
+  bool read_lock( const void * owner = nullptr ) override {
    if( f_throw )
     throw( std::bad_alloc() );
-   return( AbstractBlock::read_lock() );
+   return( AbstractBlock::read_lock( owner ) );
    }
   bool f_throw = false;
  };
@@ -1970,6 +1970,47 @@ static void test_unlock_after_adding_sub_block( void )
 
  delete father;
  std::cout << "unlock() after adding a sub-Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* An owner that holds a sub-Block read-locks the father with its identity:
+ * the sub-Block it owns is skipped, as lock() skips it, and stays owned
+ * after the read_unlock(); without the identity the read_lock() fails, as
+ * the sub-Block is owned from the same thread [see Block::read_lock()]. */
+
+static void test_read_lock_skips_owned_sub_block( void )
+{
+ auto father = new AbstractBlock;
+ auto mine = new AbstractBlock( father );
+ auto other = new AbstractBlock( father );
+ father->add_nested_Block( mine );
+ father->add_nested_Block( other );
+ const int owner = 0;
+ const int stranger = 0;
+
+ assert( mine->lock( & owner ) );
+ assert( ! father->read_lock() );           // as before
+ assert( ! father->read_lock( & stranger ) );
+ assert( father->read_lock( & owner ) );    // mine is skipped
+ assert( ! other->lock( & stranger ) );     // other is read-locked
+ father->read_unlock();
+ assert( mine->is_owned_by( & owner ) );    // still owned
+ {
+  BlockLock lck( father , & owner , true );
+  assert( lck && lck.owns_lock() );
+  }
+ assert( mine->is_owned_by( & owner ) );
+ mine->unlock( & owner );
+ for( auto b : { static_cast< Block * >( father ) ,
+		 static_cast< Block * >( mine ) ,
+		 static_cast< Block * >( other ) } ) {
+  assert( b->lock( & owner ) );            // everything is free
+  b->unlock( & owner );
+  }
+
+ delete father;
+ std::cout << "read_lock() skips the sub-Block owned: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3906,6 +3947,7 @@ int main( int argc , char ** argv )
  test_unlock_from_another_thread();
  test_unlock_keeps_owned_sub_block();
  test_unlock_after_adding_sub_block();
+ test_read_lock_skips_owned_sub_block();
  test_lock_of_a_dag();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
