@@ -8,6 +8,11 @@ test/ClassFactory/CF_test
 # The kind of the build of the makefiles [see lib/makefile-shared]
 obj/.SMSppSHARED
 
+# The tables of the plugins and the tool that writes them, of the makefiles
+# [see lib/makefile-shared]
+obj/*.smspp
+tools/smspp_plugin_names
+
 # Doxygen output
 doc/
 

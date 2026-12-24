@@ -3,7 +3,9 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Implementation of SMSpp_load_plugin(), which loads the shared library
- * that registers a class that the factories do not hold.
+ * that registers a class that the factories do not hold, and of
+ * SMSpp_load_library(), which loads an external library that a class opens
+ * when it is used.
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
@@ -177,6 +179,137 @@ bool SMSpp_di_unipi_it::SMSpp_load_plugin( const std::string & classname )
   }
 
  return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/*--------------------------------------------------------------------------*/
+/// the external libraries loaded, never unloaded (the threads that one may
+/// have started outlive the static objects), with their lock
+
+struct Libraries {
+ std::mutex mutex;
+ std::map< fs::path , boost::dll::shared_library > loaded;
+ };
+
+Libraries & libraries( void ) {
+ static Libraries * l = new Libraries;
+ return( *l );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the functions that tell whether a class can be used, with their lock
+
+struct Usable {
+ std::mutex mutex;
+ std::map< std::string , bool ( * )( void ) > function;
+ };
+
+Usable & usable( void ) {
+ static Usable * u = new Usable;
+ return( *u );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+const void * SMSpp_di_unipi_it::SMSpp_load_library(
+			       const std::vector< std::string > & names ,
+			       const std::vector< std::string > & dirs ,
+			       std::string * tried )
+{
+ namespace dll = boost::dll;
+ auto & l = libraries();
+ std::lock_guard< std::mutex > lock( l.mutex );
+
+ // tries the file, decorated as the system does unless it is a file given
+ // by the caller, and returns the library, or nullptr
+ auto attempt = [ & ]( const fs::path & file , dll::load_mode::type mode )
+  -> const void * {
+  if( tried ) {
+   if( ! tried->empty() )
+    *tried += ", ";
+   *tried += file.string();
+   }
+  if( const auto it = l.loaded.find( file ) ; it != l.loaded.end() )
+   return( & it->second );
+  dll::shared_library lib;
+  std::error_code ec;
+  lib.load( file , ec , mode );
+  if( ec || ( ! lib.is_loaded() ) )
+   return( nullptr );
+  return( & l.loaded.emplace( file , std::move( lib ) ).first->second );
+  };
+
+ const auto decorated = dll::load_mode::append_decorations |
+                        dll::load_mode::load_with_altered_search_path;
+
+ for( const auto & n : names )
+  if( fs::path( n ).has_parent_path() )
+   if( auto lib = attempt( fs::path( n ) ,
+			   dll::load_mode::load_with_altered_search_path ) )
+    return( lib );
+
+ for( const auto & d : dirs ) {
+  std::error_code ec;
+  if( d.empty() || ( ! fs::is_directory( d , ec ) ) )
+   continue;
+  for( const auto & n : names )
+   if( ! fs::path( n ).has_parent_path() )
+    if( auto lib = attempt( fs::path( d ) / n , decorated ) )
+     return( lib );
+  }
+
+ for( const auto & n : names )
+  if( ! fs::path( n ).has_parent_path() )
+   if( auto lib = attempt( fs::path( n ) ,
+			   dll::load_mode::append_decorations |
+			   dll::load_mode::search_system_folders ) )
+    return( lib );
+
+ return( nullptr );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+SMSpp_library_function SMSpp_di_unipi_it::SMSpp_library_symbol(
+					       const void * library ,
+					       const std::string & name )
+{
+ const auto & lib =
+  * static_cast< const boost::dll::shared_library * >( library );
+ if( ! lib.has( name ) )
+  return( nullptr );
+ return( reinterpret_cast< SMSpp_library_function >(
+		       & lib.get< void( void ) >( name ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SMSpp_di_unipi_it::SMSpp_set_usable( const std::string & classname ,
+					  bool ( * f )( void ) )
+{
+ auto & u = usable();
+ std::lock_guard< std::mutex > lock( u.mutex );
+ u.function[ classname ] = f;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool SMSpp_di_unipi_it::SMSpp_is_usable( const std::string & classname )
+{
+ bool ( * f )( void ) = nullptr;
+ {
+  auto & u = usable();
+  std::lock_guard< std::mutex > lock( u.mutex );
+  if( const auto it = u.function.find( classname ) ; it != u.function.end() )
+   f = it->second;
+  }
+ // out of the lock: the function may open a library
+ return( ( ! f ) || f() );
  }
 
 /*--------------------------------------------------------------------------*/

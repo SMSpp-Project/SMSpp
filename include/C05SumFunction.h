@@ -279,11 +279,13 @@ class C05SumFunction : public C05Function , public Observer
  /// gives the group the threads of whoever drives it
  /** Sets what the group uses to evaluate a member on another thread. On its
   * own the group starts a thread for each of them, which costs of the order
-  * of 10^-4 seconds and is therefore worth it only for members that cost
-  * more than that; a solver that keeps a pool of threads alive can hand it
-  * over here, the cost of using one becoming that of a queue and the
-  * threads of the two levels being the same ones, so that they are not
-  * contended. Passing nothing puts the group back to starting its own. */
+  * of 10^-4 seconds, and evaluates the members in parallel only when the
+  * time of a member, averaged over the evaluations so far, is above 10^-3
+  * seconds; a solver that keeps a pool of threads alive can hand it over
+  * here, the cost of using one becoming that of a queue, and the threshold
+  * 10^-5 seconds, the threads of the two levels being the same ones, so
+  * that they are not contended. Passing nothing puts the group back to
+  * starting its own. */
 
  void set_member_runner( MemberRunner run = {} ) {
   f_run_member = std::move( run );
@@ -316,6 +318,30 @@ class C05SumFunction : public C05Function , public Observer
  Subset remove_stale_flat_linearizations( const C05Function * member );
 
 /*--------------------------------------------------------------------------*/
+ /// makes a vector of member linearizations the current one of the group
+ /** Makes the current linearization of the group (the one with name
+  * Inf< Index >() in get_linearization_coefficients(),
+  * get_linearization_constant() and store_linearization()) the sum
+  * \f[
+  *   \ell( x ) = \sum_{ h \in G } \ell_{ h , p_h }( x )
+  * \f]
+  * of the diagonal linearization with name \f$p_h\f$ = pick[ h ] in the
+  * global pool of each member h, or of the horizontal one at the global
+  * lower [upper] bound of member h, if convex [concave], when pick[ h ] is
+  * Inf< Index >(). A sum of lower models of the members being a lower model
+  * of their sum, this is a linearization of the group whatever the names,
+  * the "full aggregation" of the pools of the members; storing it under a
+  * name makes each member copy its entry there [see store_linearization()].
+  *
+  * Returns false, and changes nothing, if pick does not have one entry per
+  * member, or if one of them is neither a diagonal linearization the member
+  * holds nor Inf< Index >() with a finite bound. The current linearization
+  * stays this one until the next compute(), has_linearization() or
+  * compute_new_linearization(). */
+
+ bool set_current_combination( const std::vector< Index > & pick );
+
+/*--------------------------------------------------------------------------*/
  /// sets the seed of the generator that draws the vectors of entries
  /** The combinations of linearizations that the group hands out are drawn
   * from a generator of its own, so that a run is repeatable. The seed is set
@@ -328,6 +354,10 @@ class C05SumFunction : public C05Function , public Observer
 /*--------------------------------------------------------------------------*/
 /*--------------- METHODS FOR HANDLING THE PARAMETERS ----------------------*/
 /*--------------------------------------------------------------------------*/
+
+ using C05Function::set_par;  // restore the hidden overloaded methods
+ using C05Function::get_int_par;
+ using C05Function::get_dbl_par;
 
  void set_par( idx_type par , int value ) override;
 

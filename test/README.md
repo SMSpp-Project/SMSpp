@@ -40,6 +40,11 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   `FRowConstraintMod` it issues and the registration in the `Variable` of its
   `Function`, and the `OneVarConstraint` family, with the sides each of them
   fixes and the setters it refuses.
+- `ConeConstraint_unit_test` covers `ConeConstraint` and its four cones of
+  vectors: the affine map, the violation and the cut of each cone (also
+  where a direct formula would overflow), the `ConeConstraintMod` each
+  setter issues, the registration in the `Variable`, the dual of
+  `VectorConeConstraint` and the groups of cones of a `Block`.
 - `LinearConstraint_unit_test` covers `LinearConstraint`, whose header no
   file of the library includes, so that the test is also what compiles it.
 - `Function_test` covers the `Function` interface.
@@ -115,8 +120,9 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   the rows added, modified and deleted with the Modification they issue, the
   small entries of the matrix set to 0 by `dblAZeroAbs` and `dblAZeroRel`,
   the sides written by `compute()` over a box inner Block solved by
-  `BoxSolver`, and the serialization with the matrix in dense and sparse
-  form.
+  `BoxSolver`, the serialization with the matrix in dense and sparse
+  form, and `compute( false )`, which solves the sub-Block again only when a
+  parameter of its Solver or the sub-Block has changed.
 - `BranchingRule_unit_test` covers the components of `BranchingRule.h`
   against values computed by hand: the features of the candidates, the
   product score of strong branching (ties, empty children, both senses, its
@@ -129,7 +135,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   `AbstractBlock`, read from `R3BSCfg-dual.txt`, whose primal solution comes
   back with `intR3BDualSol`), and what the base `Solver` does by itself:
   registration, the queue of Modification and the tables of the
-  parameters.
+  parameters; it also checks that every `set_par()` and `get_*_par()`, by
+  index and by name, is there on the static type of each class of the core
+  that redefines some of them, and that a double reaches the version of the
+  double.
 - `NetCDF_test` covers the round trips through the netCDF format of the rows,
   the bounds and the `FRealObjective` of an `AbstractBlock`, of the
   `PolyhedralFunctionBlock`, of the `BendersBFunction` with its sub-Block and

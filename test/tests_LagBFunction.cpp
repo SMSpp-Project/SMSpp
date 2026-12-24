@@ -31,7 +31,9 @@
  * as a Solver that gives the inner Block back to its father hands them, is
  * checked not to throw, the fixing deleting the linearization. A Variable
  * fixed and then no longer fixed is checked to have the Solver above told
- * that the value of the function has changed, the region having grown.
+ * which way the value of the function has changed, the region having
+ * shrunk and then grown, for a minimization and a maximization inner
+ * Block, the fixing deleting the linearization of a point it cuts off.
  *
  * A change of the quadratic coefficients of a DQuadFunction Objective is
  * checked to update the constant of each linearization of the global pool
@@ -46,7 +48,9 @@
  * twice), added and removed (all of them, a Range, an ordered and an
  * unordered Subset, a single one), and on the edge cases of those methods
  * (empty Range and Subset, a Range past the end, a wrong index, no pair at
- * all).
+ * all). With more than 16 pairs, the position that is_active() gives for
+ * each multiplier is checked after each of these changes, with an Observer
+ * and without.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -73,6 +77,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -170,9 +175,10 @@ struct Fixture {
 
  /// the Block are built, the LagBFunction has no Lagrangian term yet
  /** The Objective of the inner Block is c x, or c x + \sum_j q_j x_j^2 if
-  * the quadratic coefficients q are given. */
+  * the quadratic coefficients q are given, with the given sense. */
 
- explicit Fixture( const std::vector< double > & q = {} ) {
+ explicit Fixture( const std::vector< double > & q = {} ,
+		   int sense = Objective::eMin ) {
   inner = new AbstractBlock();
   x = new std::vector< ColVariable >( c_cost.size() );
   inner->add_static_variable( *x , "x" );
@@ -194,7 +200,7 @@ struct Fixture {
   else
    inner_obj = new FRealObjective( inner ,
 				   new DQuadFunction( std::move( ct ) ) );
-  inner_obj->set_sense( Objective::eMin , eNoMod );
+  inner_obj->set_sense( sense , eNoMod );
   inner->set_objective( inner_obj , eNoMod );
 
   outer = new AbstractBlock();
@@ -222,7 +228,8 @@ struct Fixture {
 
  void observe( void ) {
   outer_obj = new FRealObjective( outer , lbf );
-  outer_obj->set_sense( Objective::eMax , eNoMod );
+  const bool max = ( inner_obj->get_sense() == Objective::eMax );
+  outer_obj->set_sense( max ? Objective::eMin : Objective::eMax , eNoMod );
   outer->set_objective( outer_obj , eNoMod );
   observed = true;
   }
@@ -634,6 +641,31 @@ static void test_stopped_inner_Solver( void )
   }
 
  std::cout << "inner Solver stopped at a cutoff: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A new LagBFunction has intLPMaxSz at its default, which set_par() takes
+ * back, as a ComputeConfig read off the LagBFunction would give it. */
+
+static void test_default_LPMaxSz( void )
+{
+ Fixture f;
+ const int v = f.lbf->get_int_par( C05Function::intLPMaxSz );
+ expect( v == f.lbf->get_dflt_int_par( C05Function::intLPMaxSz ) ,
+	 "intLPMaxSz of a new LagBFunction is " + std::to_string( v ) +
+	 ", not its default " +
+	 std::to_string( f.lbf->get_dflt_int_par( C05Function::intLPMaxSz ) ) );
+ bool thrown = false;
+ try {
+  f.lbf->set_par( C05Function::intLPMaxSz , v );
+  }
+ catch( const std::exception & ) {
+  thrown = true;
+  }
+ expect( ! thrown , "intLPMaxSz of a new LagBFunction is refused by "
+	 "set_par()" );
+
+ std::cout << "default of intLPMaxSz: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1130,6 +1162,103 @@ static void test_weight_change( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a BoxSolver that records the cutoffs it is given
+
+class CutOffBoxSolver : public BoxSolver {
+ public:
+
+ using BoxSolver::set_par;
+
+ void set_par( idx_type par , double value ) override {
+  if( par == dblUpCutOff )
+   up = value;
+  if( par == dblLwCutOff )
+   lw = value;
+  CDASolver::set_par( par , value );
+  }
+
+ double up = std::numeric_limits< double >::quiet_NaN();
+ double lw = std::numeric_limits< double >::quiet_NaN();
+ };
+
+/* The value of the LagBFunction is W v + y b, with v that of the inner
+ * Solver, W the weight of the Objective of the inner Block and y b the
+ * constant terms of the relaxed rows times the multipliers: a cutoff c of
+ * the LagBFunction is ( c - y b ) / W for the inner Solver, and it follows
+ * y b as y changes [see LagBFunction::set_par( idx_type , double )]. */
+
+static void test_cutoffs_with_constant_terms( void )
+{
+ Fixture f;
+ f.inner->unregister_Solvers( true );
+ auto is = new CutOffBoxSolver;
+ f.inner->register_Solver( is );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+ const double w = 2.5;
+ f.inner->set_objective_weight( w );
+
+ const double up = 10;
+ const double lw = -5;
+ f.lbf->set_par( Function::dblUpCutOff , up );
+ f.lbf->set_par( Function::dblLwCutOff , lw );
+
+ for( const std::vector< double > & yv : { std::vector< double >{ -1 , 1 } ,
+				   std::vector< double >{ 2 , 0.5 } } ) {
+  f.set_y( yv );
+  f.lbf->compute();
+  double yb = 0;
+  for( Index k = 0 ; k < yv.size() ; ++k )
+   yb += yv[ k ] * c_b[ k ];
+  expect( equal( is->up , ( up - yb ) / w ) , "the upper cutoff of the "
+	  "inner Solver is " + std::to_string( is->up ) + ", expected " +
+	  std::to_string( ( up - yb ) / w ) );
+  expect( equal( is->lw , ( lw - yb ) / w ) , "the lower cutoff of the "
+	  "inner Solver is " + std::to_string( is->lw ) + ", expected " +
+	  std::to_string( ( lw - yb ) / w ) );
+  }
+
+ std::cout << "cutoffs with constant terms: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The sizes of the pools: intLPMaxSz has to be positive, and intGPMaxSz not
+ * negative, as for any C05Function [see LagBFunction::set_par( idx_type ,
+ * int )]; a refused value changes nothing. Without an inner Solver nothing
+ * is known of the value: the lower estimate is - INF and the upper one
+ * + INF [see LagBFunction::get_upper_estimate()]. */
+
+static void test_pool_sizes_and_no_Solver_estimates( void )
+{
+ Fixture f;
+ f.lbf->set_par( C05Function::intGPMaxSz , 2 );
+ f.lbf->set_par( C05Function::intLPMaxSz , 3 );
+ for( int v : { 0 , -1 } ) {
+  bool thrown = false;
+  try { f.lbf->set_par( C05Function::intLPMaxSz , v ); }
+  catch( const std::invalid_argument & ) { thrown = true; }
+  expect( thrown && ( f.lbf->get_int_par( C05Function::intLPMaxSz ) == 3 ) ,
+	  "intLPMaxSz " + std::to_string( v ) + " is not refused" );
+  }
+ bool thrown = false;
+ try { f.lbf->set_par( C05Function::intGPMaxSz , -1 ); }
+ catch( const std::invalid_argument & ) { thrown = true; }
+ expect( thrown && ( f.lbf->get_int_par( C05Function::intGPMaxSz ) == 2 ) ,
+	 "intGPMaxSz -1 is not refused" );
+ f.lbf->set_par( C05Function::intGPMaxSz , 0 );
+ expect( f.lbf->get_int_par( C05Function::intGPMaxSz ) == 0 ,
+	 "intGPMaxSz 0 is not taken" );
+
+ f.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+ expect( f.lbf->get_lower_estimate() == - Inf< double >() ,
+	 "without an inner Solver the lower estimate is not - INF" );
+ expect( f.lbf->get_upper_estimate() == Inf< double >() ,
+	 "without an inner Solver the upper estimate is not + INF" );
+
+ std::cout << "pool sizes and estimates without a Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The Modification of the inner Block handled after the inner Block has
  * changed further, as a Solver does that gives the inner Block back to its
  * father while it does not need it: a change of a cost, then a Variable
@@ -1189,33 +1318,65 @@ static void test_fixed_after_cost_change( void )
 
 /*--------------------------------------------------------------------------*/
 /* A Variable of the inner Block fixed and then no longer fixed, as a Solver
- * above does when it goes back up a tree: the unfixing grows the feasible
- * region of the inner Block, which takes away no linearization of the
- * global pool but changes the value of the LagBFunction all the same, and
- * the Solver above has to be told so with a C05FunctionMod of shift NaN. */
+ * above does when it goes down and back up a tree: the fixing shrinks the
+ * feasible region of the inner Block, deleting the linearization of the
+ * global pool whose point it cuts off, and the unfixing grows it, which
+ * takes away no linearization but changes the value of the LagBFunction all
+ * the same. If the inner Block is a minimization one, the Solver above has
+ * to be told that the value does not decrease with C05FunctionMod of shift
+ * +INF, and then that it does not increase with one of shift -INF; the
+ * other way round if it is a maximization one. */
 
-static void test_unfixing_told( void )
+static void test_unfixing_told( bool max )
 {
- Fixture f;
+ Fixture f( {} , max ? Objective::eMax : Objective::eMin );
+ f.lbf->set_par( C05Function::intGPMaxSz , 1 );
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  f.observe();
 
- ( *f.x )[ 0 ].set_value( 0 );
+ // true if the Solver has been told, only with C05FunctionMod of that shift
+ const auto told = [ &f ]( double shift ) {
+  bool any = false;
+  for( const auto & mod : f.fake->get_Modification_list() )
+   if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) ) {
+    if( cm->shift() != shift )
+     return( false );
+    any = true;
+    }
+  return( any );
+  };
+
+ // the linearization of the point at y = ( -3 , -1 ) in the global pool,
+ // whose x_0 is then fixed at the other end of its box
+ f.set_y( { -3 , -1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ assert( f.lbf->has_linearization() );
+ std::vector< double > g( f.lbf->get_num_active_var() );
+ f.lbf->get_linearization_coefficients( g.data() );
+ f.lbf->store_linearization( 0 , eNoMod );
+ assert( f.lbf->is_linearization_there( 0 ) );
+ f.fake->get_Modification_list().clear();
+
+ const std::string sense = max ? "maximization" : "minimization";
+ const std::string var = " of a Variable of the " + sense + " inner Block";
+ const double up = max ? -Inf< double >() : Inf< double >();
+ const double x0 = ( *f.x )[ 0 ].get_value();
+ ( *f.x )[ 0 ].set_value( x0 == c_lb[ 0 ] ? c_ub[ 0 ] : c_lb[ 0 ] );
  ( *f.x )[ 0 ].is_fixed( true );
+ expect( told( up ) , "the fixing" + var + " is not told with shift " +
+		       std::to_string( up ) );
+ expect( ! f.lbf->is_linearization_there( 0 ) ,
+	 "the fixing" + var + " does not delete the linearization it cuts" );
  f.fake->get_Modification_list().clear();
 
  ( *f.x )[ 0 ].is_fixed( false );
- bool told = false;
- for( const auto & mod : f.fake->get_Modification_list() )
-  if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) )
-   if( std::isnan( cm->shift() ) )
-    told = true;
- expect( told , "the unfixing of a Variable of the inner Block is not told "
-	       "to the Solver" );
+ expect( told( -up ) , "the unfixing" + var + " is not told with shift " +
+			std::to_string( -up ) );
 
- check_at( f , { -3 , -1 } , { 0 , 1 } , "after the unfixing" );
+ if( ! max )
+  check_at( f , { -3 , -1 } , { 0 , 1 } , "after the unfixing" );
 
- std::cout << "Variable no longer fixed: done" << std::endl;
+ std::cout << "Variable no longer fixed, " << sense << ": done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1402,8 +1563,98 @@ static void test_quad_var_removal( int extmem , int quadmem , bool sbst )
 
 /*--------------------------------------------------------------------------*/
 
+/*--------------------------------------------------------------------------*/
+/* With more than 16 Lagrangian pairs is_active() reads the position of a
+ * multiplier in an index that the methods changing the pairs keep: after
+ * each of set_dual_pairs(), add_dual_pairs(), remove_variable() and
+ * remove_variables() (a Range, an ordered and an unordered Subset), both
+ * with an Observer and without, the position it gives for each multiplier
+ * is checked against the one found by looking through get_active_var(),
+ * also when the pairs go under 16 and over again. */
+
+static void test_is_active_index( bool observed )
+{
+ const Index m = 40;
+ std::vector< ColVariable > ym( m );  // outlives the Block of f
+ Fixture f;
+ f.outer->add_static_variable( ym , "ym" );
+
+ auto pair = [ & ]( Index k ) {
+  LinearFunction::v_coeff_pair cp;
+  for( Index j = 0 ; j < c_cost.size() ; ++j )
+   cp.push_back( { & ( *f.x )[ j ] , c_A[ k % 2 ][ j ] } );
+  return( LagBFunction::dual_pair( & ym[ k ] ,
+			 new LinearFunction( std::move( cp ) , c_b[ k % 2 ] ) ) );
+  };
+
+ const std::string who = observed ? " (with an Observer)" : "";
+ auto check = [ & ]( const std::string & when ) {
+  for( Index k = 0 ; k < m ; ++k ) {
+   Index pos = Inf< Index >();
+   for( Index i = 0 ; i < f.lbf->get_num_active_var() ; ++i )
+    if( f.lbf->get_active_var( i ) == & ym[ k ] ) {
+     pos = i;
+     break;
+     }
+   const Index got = f.lbf->is_active( & ym[ k ] );
+   if( got != pos ) {
+    expect( false , "is_active( ym[ " + std::to_string( k ) + " ] ) = " +
+	    std::to_string( got ) + " " + when + who + ", expected " +
+	    std::to_string( pos ) );
+    return;
+    }
+   }
+  };
+
+ v_dual_pair dp;
+ for( Index k = 0 ; k < 20 ; ++k )
+  dp.push_back( pair( k ) );
+ f.lbf->set_dual_pairs( std::move( dp ) );
+ if( observed )
+  f.observe();
+ check( "after set_dual_pairs()" );
+
+ dp.clear();
+ for( Index k = 20 ; k < m ; ++k )
+  dp.push_back( pair( k ) );
+ f.lbf->add_dual_pairs( std::move( dp ) );
+ check( "after add_dual_pairs()" );
+
+ f.lbf->remove_variable( 5 );
+ check( "after remove_variable( 5 )" );
+
+ f.lbf->remove_variables( Range( 3 , 10 ) );
+ check( "after remove_variables( Range( 3 , 10 ) )" );
+
+ f.lbf->remove_variables( Subset( { 0 , 7 , 8 , 20 } ) , true );
+ check( "after remove_variables() of an ordered Subset" );
+
+ f.lbf->remove_variables( Subset( { 15 , 1 , 12 } ) , false );
+ check( "after remove_variables() of an unordered Subset" );
+
+ // under 16 pairs and then over again
+ f.lbf->remove_variables( Range( 0 , 12 ) );
+ check( "after going under 16 pairs" );
+
+ dp.clear();
+ for( Index k : { 0 , 3 , 4 , 6 , 7 , 8 , 9 , 10 , 11 , 12 } )
+  dp.push_back( pair( k ) );
+ f.lbf->add_dual_pairs( std::move( dp ) );
+ check( "after going over 16 pairs again" );
+
+ f.lbf->remove_variables( Subset( { 2 , 9 } ) , true );
+ check( "after the last remove_variables()" );
+
+ std::cout << "is_active() with more than 16 pairs" << who << ": done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
+ test_is_active_index( false );
+ test_is_active_index( true );
  test_empty_dual_pairs();
  test_add_then_remove_all();
  test_set_dual_pairs_twice();
@@ -1411,14 +1662,18 @@ int main( int argc , char ** argv )
  test_state_copy();
  test_stopped_inner_Solver();
  test_no_inner_Solver();
+ test_default_LPMaxSz();
  test_columns_set_dual_pairs();
  test_columns_set_dual_pairs_twice();
  test_columns_remove_all();
  test_columns_remove_some();
  test_columns_edge_cases();
  test_weight_change();
+ test_cutoffs_with_constant_terms();
+ test_pool_sizes_and_no_Solver_estimates();
  test_fixed_after_cost_change();
- test_unfixing_told();
+ test_unfixing_told( false );
+ test_unfixing_told( true );
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );

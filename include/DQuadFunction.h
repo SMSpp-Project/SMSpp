@@ -351,6 +351,8 @@ class DQuadFunction : public C15Function {
   }
 
 /*--------------------------------------------------------------------------*/
+ using C15Function::set_par;  // restore the hidden overloaded methods
+
  /// set a given integer (int) numerical parameter
  /** Set a given integer (int) numerical parameter. DQuadFunction in fact
   * "listens to no parameter"; hence, the implementation of set_par() should

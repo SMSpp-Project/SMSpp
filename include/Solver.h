@@ -228,7 +228,9 @@ class Solver : public ThinComputeInterface
   * kUnbounded and kInfeasible given enough time (although "enough" can be
   * longer than the thermal death of the universe), unless an error occurs,
   * but not all problems are even decidable and therefore allow an exact
-  * Solver. Besides, non-exact Solver also make full sense in many cases. */
+  * Solver. Besides, non-exact Solver also make full sense in many cases. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kStopIter ,  ///< stopped because of iteration limit
                /**< The Solver didn't manage to either obtain any feasible
@@ -245,7 +247,9 @@ class Solver : public ThinComputeInterface
   * process. An *exact* solver will always eventually return kOK / kUnbounded
   * / kInfeasible (although "eventually" may be after the thermal death of the
   * universe) given enough resources, unless an error occurs, but not all
-  * problems are decidable and therefore allow an exact Solver. */
+  * problems are decidable and therefore allow an exact Solver. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kCutOff ,  ///< stopped because a cutoff has been reached
              /**< The Solver has obtained a value beyond one of the cutoffs
@@ -484,12 +488,14 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
  /// public enum for the string algorithmic parameters
  /** Public enum describing the different algorithmic parameters of "string"
-  * type that any Solver should reasonably have (none so far). The value
+  * type that any Solver should reasonably have. The value
   * strLastAlgPar is provided so that the list can be easily extended by
   * derived classes. */
 
  enum str_par_type_S {
   strLogFileName = strLastAlgParTCI ,  ///< string name for the log file
+  /**< Name of the file where the Solver writes its log; default empty,
+   * i.e., no log file [see set_par( idx_type , std::string && )]. */
   strLastAlgPar  ///< first allowed new string parameter
   /**< Convenience value for easily allow derived classes to extend the set
    * of string algorithmic parameters. */
@@ -581,10 +587,12 @@ class Solver : public ThinComputeInterface
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically that :Solver .cpp file. If the
-  *   name of the class contains any parentheses, then one must enclose the
-  *   name of the class in parentheses and instead add the line
+  *   class is an instantiation of a template, then one must instead add the
+  *   line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MySolver< int > one could
@@ -621,7 +629,10 @@ class Solver : public ThinComputeInterface
   * The name is normalised as new_Solver() normalises it, hence the same
   * spellings work here. As new_Solver(), it loads the plugin that registers
   * the :Solver if the program is not linked to it, and a plugin that cannot
-  * be loaded does not hold it [see SMSpp_load_plugin()].
+  * be loaded does not hold it [see SMSpp_load_plugin()]. A :Solver that
+  * opens an external library when it is used, and has told the factory how
+  * to know whether that library is there, is held only if it is [see
+  * SMSpp_set_usable()].
   *
   * @param classname The name of the :Solver class asked about. */
 
@@ -629,7 +640,7 @@ class Solver : public ThinComputeInterface
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
   if( find_in_factory( classname_ ) )
-   return( true );
+   return( SMSpp_is_usable( classname_ ) );
   // not linked: the plugin that registers it, if any [see SMSFactory.h]
   try {
    SMSpp_load_plugin( classname_ );
@@ -637,7 +648,7 @@ class Solver : public ThinComputeInterface
   catch( const std::runtime_error & ) {
    return( false );
    }
-  return( bool( find_in_factory( classname_ ) ) );
+  return( find_in_factory( classname_ ) && SMSpp_is_usable( classname_ ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -807,6 +818,7 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
 
  using ThinComputeInterface::set_par;  // restore the hidden overloaded methods
+ using ThinComputeInterface::get_str_par;
 
  /// move the string parameters of Solver
  /** Move in the string parameters specific of Solver, together with
@@ -839,8 +851,9 @@ class Solver : public ThinComputeInterface
  /// true if the Solver handles a change of the weights of a sub-Block
  /** Returns true if the Solver handles a BlockWeightMod coming from a
   * sub-Block of its Block, i.e., a change of the weight of the Objective or
-  * of the Variable of the sub-Block [see Block::set_objective_weight() and
-  * Block::set_variable_weight()], which changes the problem it solves. A
+  * of the constraints weight of the sub-Block [see
+  * Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which changes the problem it solves. A
   * Solver that does not is never left solving the old problem: the change
   * is refused, with std::logic_error, before anything is changed. The
   * default is false, a :Solver that handles it says so. */
@@ -850,16 +863,16 @@ class Solver : public ThinComputeInterface
   }
 
 /*--------------------------------------------------------------------------*/
- /// true if the Solver applies the weights of the Variable of a sub-Block
- /** Returns true if the Solver multiplies the coefficients of the Variable
-  * of a sub-Block of its Block in the Constraint outside of the sub-Block
-  * by their weight [see Block::set_variable_weight()]. A Solver that does
-  * not would silently solve another problem, hence it refuses, with
-  * std::logic_error, a Block below which a weight of the Variable is not 1
+ /// true if the Solver applies the constraints weights of the sub-Block
+ /** Returns true if the Solver multiplies the term of a sub-Block of its
+  * Block in the Constraint outside of the sub-Block by its constraints
+  * weight [see Block::set_constraints_weight()]. A Solver that does not
+  * would silently solve another problem, hence it refuses, with
+  * std::logic_error, a Block below which a constraints weight is not 1
   * [see set_Block()]. The default is false, a :Solver that applies them
   * says so. */
 
- [[nodiscard]] virtual bool handles_variable_weight( void ) const {
+ [[nodiscard]] virtual bool handles_constraints_weight( void ) const {
   return( false );
   }
 
@@ -1956,7 +1969,7 @@ class Solver : public ThinComputeInterface
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Solver will be added to the factory. Actually, since
   * Solver::private_name() is pure virtual, this ensures that it is not
@@ -1996,7 +2009,7 @@ class Solver : public ThinComputeInterface
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
   static const std::array< int , 5 > dflt_int_par = {
    Inf< int >() ,  // intMaxIter
-   0 ,             // intMaxThread
+   1 ,             // intMaxThread
    0 ,             // intEverykIt
    1 ,             // intMaxSol
    0               // intLogVerb
@@ -2438,7 +2451,7 @@ class Solver : public ThinComputeInterface
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Solver class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of

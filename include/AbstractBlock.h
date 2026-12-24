@@ -595,24 +595,63 @@ class AbstractBlock : public Block
   * copy with no Objective gives no bound) and the caller can see what is
   * missing [see get_mirror_issues()]. Note that a
   * relaxation is not always an acceptable answer, which is why the list is
-  * there rather than silently empty. The weights of the Objective and of
-  * the Variable [see Block::set_objective_weight() and
-  * Block::set_variable_weight()] of \p blck and of its sub-Block are those
-  * of the copy and of its sub-Block.
+  * there rather than silently empty. A group of ConeConstraint, empty or
+  * not, is not copied: an empty group takes its place in the copy, and an
+  * issue records it. An empty group of a class derived from a cone cannot
+  * be told from a group of another Constraint, its type alone not saying
+  * it and there being no element to ask, hence it is copied as an empty
+  * group with no issue, there being nothing to lose; a cone added to it
+  * later makes mirror_forward_Modification() return false (through
+  * mirror_added()), as for any cone added to the mirrored Block. The
+  * weights of the Objective and the constraints weights [see
+  * Block::set_objective_weight() and Block::set_constraints_weight()] of \p
+  * blck and of its sub-Block are those of the copy and of its sub-Block.
   *
   * The size Variable of \p blck [see Block::get_size_variable() and
   * set_size_variable()], if any, stays what it is in the copy: one that \p
   * blck owns has its copy here, which becomes the one this AbstractBlock
-  * owns, and one that an AbstractBlock \p blck has been given lives outside
-  * of the mirrored subtree, hence it is used as it is, the copy having the
-  * rows of \p blck already sized by it; in both cases the copy takes no
-  * other size Variable. A copy of a Block that has none can be given one
-  * afterwards, which is then the copy's own and need not be the one of any
-  * other copy of the same Block.
+  * owns, and one that \p blck has been given [see
+  * Block::get_given_size_variable()] lives outside of the mirrored subtree,
+  * hence it is used as it is, the copy having the rows of \p blck already
+  * sized by it; in both cases the copy takes no other size Variable. A copy
+  * of a Block that has none can be given one afterwards, which is then the
+  * copy's own and need not be the one of any other copy of the same Block.
+  *
+  * The inner Block of \p blck whose indices are in \p flat are not copied
+  * into inner AbstractBlock but into this one itself, together with all
+  * their own inner Block: their groups come after those of \p blck, in the
+  * order of \p flat and of the tree, and their Objective is summed into the
+  * one of the copy, each multiplied by the product of the weights of the
+  * Objective along the path to \p blck [see
+  * Block::get_objective_weight()]. This is what a Solver that reads a
+  * Block as its root and one component per inner Block needs when some of
+  * the inner Block are part of the root instead, as the BundleSolver does
+  * [see BundleSolver::set_excluded_blocks()]. The copy of one of them is
+  * this AbstractBlock [see mirror_of_Block()], the other inner Block of the
+  * copy being in the order of those of \p blck that are not in \p flat. An
+  * Objective that is not a FRealObjective over a LinearFunction, or whose
+  * sense is not that of the Objective of the copy, cannot be summed, and a
+  * constraints weight [see Block::get_constraints_weight()] other than 1
+  * along the path cannot be carried by the copy, as the coefficients of the
+  * Variable in the rows outside of their Block would have to be scaled:
+  * both are issues. Since the Objective of the copy is then the sum of
+  * several ones, a change of any of them is not followed [see
+  * mirror_forward_Modification()], nor can a size Variable be given [see
+  * set_size_variable()].
   *
   * The AbstractBlock must be empty, and it is an error to mirror twice. */
 
- void mirror( Block * blck );
+ void mirror( Block * blck , const std::vector< Index > & flat = {} );
+
+/*--------------------------------------------------------------------------*/
+ /// the copy of the Block \p src of the mirrored tree, nullptr if none
+ /** For an inner Block that mirror() was told to copy into an ancestor [see
+  * mirror()], the copy of that ancestor. */
+
+ [[nodiscard]] AbstractBlock * mirror_of_Block( const Block * src ) const {
+  auto it = f_b_map.find( src );
+  return( it == f_b_map.end() ? nullptr : it->second );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// the Block this AbstractBlock is a copy of, nullptr if it is a copy of none
@@ -723,9 +762,10 @@ class AbstractBlock : public Block
   * Variable changes nothing, and nullptr takes the Variable away, the copy
   * becoming the plain copy of the mirrored Block again.
   *
-  * It returns false, changing nothing, if this AbstractBlock is not a
-  * mirror, if it already has another size Variable, given or kept from the
-  * mirrored Block [see mirror()], or owns one, if mirror() has left
+  * It returns false, changing nothing, if \p size_var is not a ColVariable,
+  * if this AbstractBlock is not a mirror, if it already has another size
+  * Variable, given or kept from the mirrored Block [see mirror()], or owns
+  * one, if mirror() has left
   * issues, or if the mirrored Block has something that cannot be scaled:
   * a row or an Objective whose Function is not a LinearFunction, or an
   * integer ColVariable. An AbstractBlock that is not a
@@ -742,7 +782,7 @@ class AbstractBlock : public Block
  /** The one given by set_size_variable(), or the one the mirrored Block had
   * been given and the copy keeps [see mirror()]. */
 
- [[nodiscard]] ColVariable * get_given_size_variable( void ) const {
+ [[nodiscard]] ColVariable * get_given_size_variable( void ) const override {
   return( f_size_var ? f_size_var : f_size_kept );
   }
 
@@ -779,9 +819,9 @@ class AbstractBlock : public Block
   * The problem is that of the whole subtree, as a Solver attached to this
   * AbstractBlock sees it: the Objective of each Block is multiplied by its
   * weight [see Block::get_objective_weight( const Block * )], the
-  * coefficient of a Variable in a Constraint of another Block by the weight
-  * of the Variable [see Block::get_variable_weight( const Block * )], and
-  * the relaxed Constraint are not there. Writing it as
+  * coefficient of a Variable in a Constraint of another Block by the
+  * constraints weight [see Block::get_constraints_weight( const Block * )],
+  * and the relaxed Constraint are not there. Writing it as
   * \f[
   *   (P) \quad \min \{ c x + c_0 : l_i \le a_i x \le u_i \;
   *                     i \in I \}
@@ -825,7 +865,10 @@ class AbstractBlock : public Block
   * ColVariable, a Constraint group that is neither of FRowConstraint nor of
   * OneVarConstraint, a FRowConstraint or an Objective whose Function is not
   * a LinearFunction, an Objective that is not a FRealObjective, or two
-  * Objective of opposite sense. */
+  * Objective of opposite sense. A group of ConeConstraint is skipped if it
+  * is empty or all its cones are relaxed, as a relaxed row is; otherwise it
+  * is refused, the message naming the cone of the first one that is not
+  * relaxed. */
 
  Block * get_R3_Block( Configuration * r3bc = nullptr ,
                        Block * base = nullptr ,
@@ -900,14 +943,15 @@ class AbstractBlock : public Block
   *   dual Variable); the sides of a relaxed RowConstraint, which is not in
   *   (P), need no mapping;
   *
-  * - a physical Modification, which the abstract representation is not
-  *   concerned with, and a GroupModification whose sub-Modification are all
-  *   mapped.
+  * - a physical Modification other than a NBModification, which the
+  *   abstract representation is not concerned with, and a
+  *   GroupModification whose sub-Modification are all mapped.
   *
   * Any other change, i.e., of the coefficients of a row, of the type, the
   * bounds or the fixing of a ColVariable, of the sense or the Function of
-  * an Objective, of the weights, of the relaxing of a Constraint, or the
-  * Variable and Constraint that come and go, is not mapped and false is
+  * an Objective, of the weights, of the relaxing of a Constraint, the
+  * Variable and Constraint that come and go, or a NBModification, which
+  * says that everything has changed, is not mapped and false is
   * returned: the dual is then out of date, and it has to be made again. The
   * sides are read from this AbstractBlock when \p mod is mapped, hence
   * \p mod is to be mapped as soon as it is issued, as R3BSolver and
@@ -936,7 +980,16 @@ class AbstractBlock : public Block
   * method works by basically calling ColVariable::is_feasible() on all the
   * [Col]Variable and checking the violation (relative or absolute) of each
   * [Row]Constraint of the abstract representation, for there clearly is no
-  * other possible way to do this.
+  * other possible way to do this. Each ConeConstraint that is not relaxed
+  * is checked as well, with ConeConstraint::abs_viol() or rel_viol(); if
+  * the Variable hold a direction [see is_direction()], it is checked as
+  * \f$ F d \in K \f$, the constant g left out, F d being computed from
+  * the nonzeros of F. This holds for the cones of the core and for the
+  * classes derived from them; a group of any other ConeConstraint, and an
+  * empty group of a class derived from a cone of the core (which, having
+  * no element, cannot be told from a group of another Constraint), make
+  * this throw std::logic_error, as a group of a Constraint that is neither
+  * a RowConstraint nor a ConeConstraint does.
   *
   * The parameters for deciding what "approximately feasible" exactly means
   * are a double and an int (representing a boolean) value. The double value
@@ -961,8 +1014,8 @@ class AbstractBlock : public Block
   *   SimpleConfiguration< std::pair< double , int > >, then the values of the
   *   parameters are obtained analogously as above;
   *
-  * - Otherwise, the tolerance is 0 and the relative violation is
-  *   considered. */
+  * - Otherwise, the tolerance is Block::DefaultFeasTol and the relative
+  *   violation is considered. */
 
  bool is_feasible( bool useabstract = false ,
                    Configuration * fsbc = nullptr ) override;
@@ -1094,7 +1147,11 @@ class AbstractBlock : public Block
   * order it first meets them, gives them back in the order they have in the
   * Block. The constant term of the Objective, and that of a row, is written
   * after the terms, where read_lp() reads it: in the Objective it stays, in
-  * a row it is moved to the sides. */
+  * a row it is moved to the sides.
+  *
+  * A ConeConstraint has no form in the format: if a group of Constraint
+  * holds one (an empty group of cones does not count), std::invalid_argument
+  * is thrown, naming the cone, and nothing is written. */
 
  void write_lp( std::ostream & output ) const;
 
@@ -1109,8 +1166,8 @@ class AbstractBlock : public Block
   * Objective is written as minus the right-hand side of the objective row,
   * which is how the solvers write it and how read_mps() reads it.
   *
-  * What travels is the model and not the way it is grouped, exactly as with
-  * write_lp(). */
+  * What travels is the model and not the way it is grouped, and a
+  * ConeConstraint is refused, exactly as with write_lp(). */
 
  void write_mps( std::ostream & output ) const;
 
@@ -1133,7 +1190,7 @@ class AbstractBlock : public Block
   * set of rows with that property: the rows named here are unfeasible
   * together, but they need not be irreducibly so. Calling this before a ray
   * has been written in the Block says so rather than writing a wrong
-  * answer. */
+  * answer. A ConeConstraint is refused as by write_lp(). */
 
  void write_is( std::ostream & output , double eps = 0 ) const;
 
@@ -1150,7 +1207,10 @@ class AbstractBlock : public Block
   * derived classes (if any).
   *
   * For the format of the produced netCDF::NcGroup, see
-  * AbstractBlock::deserialize(). */
+  * AbstractBlock::deserialize(). As soon as some part is not reserved,
+  * the model is written as by write_lp(), hence any ConeConstraint of the
+  * AbstractBlock, also in a reserved group, makes this throw
+  * std::invalid_argument, the message naming serialize() and the cone. */
 
  void serialize( netCDF::NcGroup & group ) const override;
 
@@ -1193,12 +1253,28 @@ class AbstractBlock : public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the first pass of mirror(): the Variable of the subtree of \p src
 
- void mirror_variables( Block * src , AbstractBlock * dst );
+ /** With \p flat, \p src is an inner Block copied into the copy \p dst of
+  * one of its ancestors [see mirror()], as are all its inner Block. */
+
+ void mirror_variables( Block * src , AbstractBlock * dst ,
+                        bool flat = false );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the second pass of mirror(): the Constraint and the Objective
 
- void mirror_constraints( Block * src , AbstractBlock * dst );
+ /** With \p flat as for mirror_variables(), \p w being the weight of the
+  * Objective of \p src in that of \p dst. */
+
+ void mirror_constraints( Block * src , AbstractBlock * dst ,
+                          bool flat = false , double w = 1 );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// sums w times the Objective \p obj of \p src into that of \p dst
+ /** The Objective of dst is made, with the sense of \p obj, if there is
+  * none; what cannot be summed is an issue [see mirror()]. */
+
+ void flat_objective( const Block * src , Objective * obj ,
+                      AbstractBlock * dst , double w );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// clears and deletes the Objective this Block made, if any
@@ -1267,14 +1343,6 @@ class AbstractBlock : public Block
  /// the terms of \p lf written on the Variable of the copy
 
  LinearFunction::v_coeff_pair mirror_terms( const LinearFunction * lf );
-
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// the copy of the Block \p src of the mirrored tree, nullptr if none
-
- AbstractBlock * mirror_of_Block( const Block * src ) const {
-  auto it = f_b_map.find( src );
-  return( it == f_b_map.end() ? nullptr : it->second );
-  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes in the copy a Constraint or Variable added to the mirrored Block
@@ -1348,6 +1416,12 @@ class AbstractBlock : public Block
 
  /// the copy of each Block of the mirrored tree, the root included
  std::map< const Block * , AbstractBlock * > f_b_map;
+
+ /// the inner Block of the mirrored tree copied into an ancestor
+ std::set< const Block * > f_flat;
+
+ /// the indices of the inner Block of the mirrored one given to mirror()
+ std::vector< Index > v_flat;
 
  ColVariable * f_size_var = nullptr;  ///< the size Variable, if any
 
@@ -1424,10 +1498,22 @@ class AbstractBlock : public Block
   * every FRowConstraint of it, each with the name its group gives it written
   * the way a model file takes it, the indices joined by underscores. Both
   * come in storage order, so that writing the same Block twice gives the
-  * same file. */
+  * same file. It first calls refuse_cones( \p where ), \p where being the
+  * method that writes the file. */
 
  void file_model( std::vector< f_column > & columns ,
-		  std::vector< f_row > & rows ) const;
+		  std::vector< f_row > & rows ,
+		  const std::string & where ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// throws if this Block has a ConeConstraint, which no model file can say
+ /** Throws std::invalid_argument, its message beginning with \p where (the
+  * "AbstractBlock::<method>" that writes the file) and naming the cone, if
+  * a group of Constraint of this Block holds a ConeConstraint: leaving it
+  * out would write another model. An empty group of cones changes nothing
+  * and is let through. */
+
+ void refuse_cones( const std::string & where ) const;
 
 /*--------------------------------------------------------------------------*/
  /// the bounds of each of \p columns, in the same order

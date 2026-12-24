@@ -100,7 +100,7 @@ class BlockSolverConfig;  // forward declaration
  * \f[
  *     \max_{x,v} \{ v :
  *          v \le a_i x + b_i        \quad i \in B_D,
- *          a_j x + b_j \le 0        \quad j \in B_V
+ *          a_j x + b_j \ge 0        \quad j \in B_V
  *     \}
  * \f]
  * since this is the hypograph formulation of
@@ -290,7 +290,36 @@ class BlockSolverConfig;  // forward declaration
  *
  * The coupling constraint \f$\sum \theta_i a_i = z\f$ is handled
  * externally, as described above, to allow multiple
- * PolyhedralFunctionBlocks to share the same global constraint. */
+ * PolyhedralFunctionBlocks to share the same global constraint. 
+ * 
+ * As discussed in the GENERAL NOTES of PolyhedralFunction, the
+ * PolyhedralFunction may also depend on a set of "parameter" Variable p,
+ * whereby the constant terms of the affine forms defining it depend
+ * affinely on p, i.e.,
+ * \f[
+ *     b_i( p ) = \bar{b}_i + D_i p.
+ * \f]
+ * The management of such dependence is entirely entrusted to the
+ * PolyhedralFunction. Indeed, the parameter Variable are assumed to
+ * be fixed when evaluating the PolyhedralFunction with respect to its
+ * active Variable x, and their contribution is incorporated into the
+ * effective constant terms of the corresponding linearizations.
+ *
+ * Hence, the possible presence of parameter Variable is transparent
+ * to both the primal and the dual linearized representations of the
+ * PolyhedralFunctionBlock. In particular, throughout the following,
+ * \f$ b_i \f$ is always understood to be the effective constant term
+ * of the i-th linearization, as returned by
+ * PolyhedralFunction::get_b(), possibly already accounting for the
+ * contribution of the parameter Variable.
+ *
+ * Changes in the values of the parameter Variable are handled by
+ * means of PolyhedralFunction::update_from_parameters(), whose
+ * invocation is the responsibility of the caller. Any resulting
+ * change in the effective constant terms is communicated to the
+ * PolyhedralFunctionBlock by means of the usual Modification for
+ * changes of the constant terms, and is therefore handled in exactly
+ * the same way as for a non-parametric PolyhedralFunction.*/
 
 class PolyhedralFunctionBlock : public AbstractBlock
 {
@@ -498,12 +527,25 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * The following two bits control optional numerical scaling of either
   * linearized representation:
   *
-  * - bit 2 = 1 : local row scaling is enabled. Each row i receives the
-  *               factor
-  *               1 / sqrt( max( 1 , || A_i ||_inf , | b_i | ) );
+  * - bit 2 = 1 : local row scaling is enabled. Each row i of the
+  *               epigraph, \f$ A_i x + b_i \leq v \f$ (\f$ \geq \f$ for
+  *               a concave function), is multiplied by the factor
   *
-  * - bit 3 = 1 : global epigraph scaling is enabled. One shared factor is
-  *               computed with the same formula, using the median over
+  *     \f[ s_i = 1 / \sqrt{ M_i } \; , \quad
+  *        M_i = \max\{ 1 , \| A_i \|_\infty , | b_i | \} \f]
+  *
+  *               which, being positive, gives an equivalent constraint.
+  *               The square root is our construction: the largest
+  *               coefficient of the scaled row is at most
+  *               \f$ \sqrt{ M_i } \f$ and that of v is
+  *               \f$ 1 / \sqrt{ M_i } \f$, so that both are within a
+  *               factor \f$ \sqrt{ M_i } \f$ of 1, whereas the factor
+  *               \f$ 1 / M_i \f$ would bring the first to 1 and the
+  *               second to \f$ 1 / M_i \f$;
+  *
+  * - bit 3 = 1 : global epigraph scaling is enabled. One shared factor
+  *               \f$ s = 1 / \sqrt{ M } \f$ is computed with the same
+  *               formula, M being the median of the \f$ M_i \f$ over
   *               all rows (not the maximum, so that a single row far out
   *               of scale does not push all the others below the
   *               tolerances of the solver). In the primal representation
@@ -515,12 +557,15 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * The two scaling modes can be enabled independently or together. Local
   * factors are fixed when each row enters the representation. The global
   * factor is monitored in batches: PFB caches each row measure
-  * max( 1 , || A_i ||_inf , | b_i | ), takes their median, and changes the
-  * shared factor to the inverse square root of this measure only when it
-  * drifts by more than two orders of magnitude from the value used for the
-  * previous scaling. When the factor changes, PFB preserves the existing
-  * abstract Variable and Constraint objects and modifies only the affected
-  * coefficients and row sides in place. Small fluctuations require no
+  * \f$ M_i \f$, takes their median M, and changes the shared factor to
+  * \f$ 1 / \sqrt{ M } \f$ only when M drifts by more than two orders of
+  * magnitude from the value used for the previous scaling, i.e., when the
+  * ratio between the two is outside \f$ [ 10^{-2} , 10^2 ] \f$; the band is
+  * a heuristic choice that makes the rescaling, which rewrites every
+  * coefficient that depends on the scale, an occasional batch operation.
+  * When the factor changes, PFB preserves the existing abstract Variable
+  * and Constraint objects and modifies only the affected coefficients and
+  * row sides in place. Small fluctuations require no
   * abstract update at all.
   *
   * - bit 4 = 1 : the PolyhedralFunctionBlock is initialized without any
@@ -755,6 +800,13 @@ class PolyhedralFunctionBlock : public AbstractBlock
                          c_ModParam issueAMod = eNoBlck ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// the size Variable given by set_size_variable(), nullptr if none
+
+ [[nodiscard]] ColVariable * get_given_size_variable( void ) const override {
+  return( f_lambda );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// add this block's coupling terms to a list of external constraints
  /** In the dual representation of a PolyhedralFunctionBlock, the
   * "coupling" condition
@@ -822,52 +874,128 @@ class PolyhedralFunctionBlock : public AbstractBlock
 
 /*--------------------------------------------------------------------------*/
  /// remove the redundant rows of the PolyhedralFunction
- /** Removes from the PolyhedralFunction all the rows that are redundant, i.e.,
-  * that do not contribute to its value at any point of its domain. Letting
-  * s = -1 if the PolyhedralFunction is convex and s = +1 if it is concave,
-  * there are two kinds of redundant rows:
+ /** Removes from the PolyhedralFunction the rows that are redundant, i.e.,
+  * that do not contribute to its value or to the definition of its domain.
   *
-  * - *parallel* ( dominated ) rows: if a_i == a_k and s b_k >= s b_i for some
-  *   i != k, then row k is dominated by row i. These are removed geometrically
-  *   by PolyhedralFunction::remove_parallel_rows(), which needs no Solver.
+  * If the PolyhedralFunction depends on parameter Variable p, two
+  * different definitions of redundancy are possible, depending on
+  * the value of \p treat_parameters_as_free:
   *
-  * - *inactive* rows: a row k that, although parallel to no other, never
-  *   attains the pointwise maximum ( convex ) / minimum ( concave ). Deciding
-  *   this needs an LP. Writing the convex PolyhedralFunction as the epigraph
-  *   \f[
-  *     \min \{ v : v \ge a_i x + b_i , \; i \in I \}
-  *   \f]
-  *   row k is useless exactly when
-  *   \f[
-  *     \min \{ v - ( a_k x + b_k ) : v \ge a_i x + b_i , \;
-  *             i \in I \setminus \{ k \} \} \ge 0 ,
-  *   \f]
-  *   a negative ( possibly -INF ) optimum meaning that at some point row k
-  *   lies strictly above all the others, so it cannot be removed; the concave
-  *   case is symmetric.
+  * - if true (the default), redundancy is tested with respect to
+  *   both the active Variable x and the parameter Variable p. Hence,
+  *   a row is considered redundant only if it is so independently
+  *   of the values of the parameter Variable;
   *
-  * The LP is solved by the Solver configured by \p solver_config. Since the
-  * "active" x of the PolyhedralFunction are not Variable of this Block ( they
-  * belong to the parent model ), the LP is assembled in a transient
-  * AbstractBlock holding fresh free x, inside which an inner
-  * PolyhedralFunctionBlock shares this' PolyhedralFunction ( via the pointer
-  * constructor ), so that its own linearized representation ( v and the
-  * v >= a_i x + b_i rows ) is reused as the epigraph LP. Cycling over the
-  * rows, the objective is aimed at row h and its own constraint is temporarily
-  * relaxed; a redundant row is recorded and, at the end, delete_rows()-ed from
-  * the PolyhedralFunction, so that the removal Modification reaches the parent
-  * model. The inner Block "plays dumb" ( see set_play_dumb() ) so that the
-  * relaxations are not mirrored back onto the shared PolyhedralFunction; the
-  * inner Block and the AbstractBlock are built and torn down on each call.
+  * - if false, the parameter Variable are assumed to be fixed at
+  *   their current values and redundancy is tested with respect to
+  *   the active Variable x only.
   *
-  * The four tolerances ( absolute and relative, for the parallel and for the
-  * inactive test ) are read, like the other parameters of a
+  * If D is empty, the two alternatives are equivalent.
+  *
+  * There are two kinds of redundant rows:
+  *
+  * - *parallel* (dominated) rows, which are removed geometrically by
+  *   PolyhedralFunction::remove_parallel_rows(), with the same value
+  *   of treat_parameters_as_free as provided to this method.
+  *   This requires no Solver.
+  *
+  * - *inactive* rows, whose removal requires solving an LP as described
+  *   below.
+  *
+  * Letting
+  * \f[
+  *     y = \left( \begin{array}{c} x \\ p \end{array} \right),
+  *     \quad M = [ A \; D ], \quad \beta = \bar{b}
+  * \f]
+  * if D is nonempty and treat_parameters_as_free is true, and
+  * \f[
+  *     y = x, \quad M = A, \quad \beta = b( p )
+  * \f]
+  * otherwise, and denoting by \f$ \delta_i \f$ a coefficient equal
+  * to 1 if row i is a diagonal linearization and 0 if it is a
+  * vertical one, the epigraph of a convex PolyhedralFunction is
+  * described by
+  * \f[
+  *     \delta_i v \ge M_i y + \beta_i
+  *     \qquad i \in I
+  * \f]
+  * together with the global lower bound on v, if any.
+  *
+  * Hence, row h is redundant if
+  * \f[
+  *     \min \{ \delta_h v - M_h y - \beta_h :
+  *             \delta_i v \ge M_i y + \beta_i ,\;
+  *             i \in I \setminus \{ h \} \} \ge 0
+  * \f]
+  * where the global lower bound on v, if any, is also imposed. A
+  * negative (possibly -INF) optimum means that there exists a point
+  * satisfying all the other rows at which row h is violated, whence
+  * it cannot be removed. The concave case is symmetric.
+  *
+  * The LP is solved by the Solver configured by \p solver_config.
+  * Since the active Variable of the PolyhedralFunction belong to the
+  * parent model, the LP is assembled in a transient AbstractBlock
+  * holding fresh free Variable, inside which an inner
+  * PolyhedralFunctionBlock provides the linearized primal representation.
+  *
+  * If D is empty or treat_parameters_as_free is false, the inner
+  * PolyhedralFunctionBlock shares the original PolyhedralFunction
+  * (via the pointer constructor), whose active Variable are
+  * temporarily replaced by the free ones and restored at the end.
+  * The effective constant terms of the original PolyhedralFunction
+  * are therefore used directly.
+  *
+  * Otherwise, the inner PolyhedralFunctionBlock owns a separate
+  * PolyhedralFunction with coefficient matrix M and constant terms
+  * \f$ \bar{b} \f$, whereby the parameter Variable are treated as
+  * additional free active Variable of the auxiliary PolyhedralFunction.
+  * Hence, in this case, the original parameter Variable need not
+  * have been set and their current values are immaterial.
+  *
+  * Note that treating the parameter Variable as free may result in
+  * retaining rows which would be redundant if p were restricted to
+  * some prescribed set of admissible values.
+  *
+  * Cycling over the rows, the objective is aimed at row h and its own
+  * constraint is temporarily relaxed. A redundant row is recorded and,
+  * at the end, all such rows are removed from the original
+  * PolyhedralFunction by means of delete_rows(), so that the appropriate
+  * Modification reaches the parent model. The inner Block "plays dumb"
+  * (see set_play_dumb()) so that the relaxations are not mirrored back
+  * onto the underlying PolyhedralFunction. The inner Block and the
+  * AbstractBlock are built and torn down on each call.
+  *
+  * The four tolerances (absolute and relative, for the parallel and for
+  * the inactive test) are read, like the other parameters of a
   * PolyhedralFunctionBlock, from this Block's BlockConfig: its "extra"
-  * Configuration, a SimpleConfiguration< std::vector< double > > with up to
-  * four entries [ parallel_abs, parallel_rel, optimization_abs,
-  * optimization_rel ]; missing entries default to 0. */
+  * Configuration, a SimpleConfiguration< std::vector< double > > with up
+  * to four entries [ parallel_abs, parallel_rel, optimization_abs,
+  * optimization_rel ]; missing entries default to 0.
+  *
+  * Note that, with zero tolerances, a strict inequality is required
+  * in the LP test for a row to be actually removed.
+  *
+  * @param solver_config the BlockSolverConfig providing the Solver
+  *        to be used for solving the auxiliary LP. 
+  *
+  * @param treat_parameters_as_free specifies whether the parameter
+  *        Variable, if any, have to be treated as additional free
+  *        Variable (true, the default) or as fixed at their current
+  *        values (false).
+  *
+  * @note If treat_parameters_as_free is false, it is the
+  *       responsibility of the caller to ensure that the effective
+  *       constant terms are consistent with the current values of
+  *       the parameter Variable, see
+  *       PolyhedralFunction::update_from_parameters().
+  *       Furthermore, rows removed in this way may no longer be
+  *       redundant for different values of the parameter Variable.
+  */
 
- void remove_redundant_rows( BlockSolverConfig * solver_config );
+ void remove_redundant_rows( BlockSolverConfig * solver_config ,
+			     bool treat_parameters_as_free = true );
+
+/*--------------------------------------------------------------------------*/
 
  const PolyhedralFunction & get_PolyhedralFunction( void ) const
  { return( PF() ); }
@@ -947,15 +1075,22 @@ class PolyhedralFunctionBlock : public AbstractBlock
  /** Gets an R3 Block of the PolyhedralFunctionBlock. The list of currently
   * supported R3 Block is:
   *
-  * - r3bc == nullptr: the copy (a PolyhedralFunctionBlock identical to this)
+  * - r3bc == nullptr: the copy (a PolyhedralFunctionBlock identical to this).
   *
-  *   IMPORTANT NOTE: the copy R3 Block created in this way is not fully
-  *                   functional because the active Variable of the
-  *                   PolyhderalFunction have not been set. This is
-  *                   something that is supposed to be done "externally",
-  *                   outside of the PolyhedralFunctionBlock, and therefore
-  *                   there is no way it can be done here.
-  */
+  * If the PolyhedralFunction depends on parameter Variable, both the
+  * matrix D and the parameter-independent constant terms are copied,
+  * thereby preserving the affine dependence of the constant terms on
+  * the parameter Variable, independently of their current values.
+  *
+  * IMPORTANT NOTE: the copy R3 Block created in this way is not fully
+  *                 functional because the active Variable and, if any,
+  *                 the parameter Variable of the PolyhedralFunction
+  *                 have not been set, unless already provided in base.
+  *                 This is something that is supposed to be done
+  *                 "externally", outside of the PolyhedralFunctionBlock,
+  *                 by means of PolyhedralFunction::set_variables() and
+  *                 PolyhedralFunction::set_parameter_variables(),
+  *                 respectively. */
 
  Block * get_R3_Block( Configuration *r3bc = nullptr ,
 		       Block * base = nullptr , Block * father = nullptr)
@@ -972,6 +1107,28 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * PolyhedralFunctionBlock there will always be both Modification "in
   * flight", and therefore there is no need (and good reasons not) to map
   * both.
+  * 
+  * If the PolyhedralFunction depends on parameter Variable, the
+  * mapping of Modification is performed in such a way as to preserve
+  * the affine dependence of the constant terms on the parameter
+  * Variable, independently of their current values in the two Block.
+  * In particular, whenever rows are added or the numerical data of
+  * the PolyhedralFunction are completely reset, the corresponding
+  * rows of D and the parameter-independent constant terms are copied
+  * to the R3 Block. When existing rows or constant terms are modified,
+  * the parameter-independent constant terms are used, while D is
+  * left unchanged.
+  *
+  * Hence, the effective constant terms of the two PolyhedralFunction
+  * may differ if their parameter Variable have different values.
+  * In particular, a Modification resulting solely from a change in
+  * the values of the parameter Variable of the original Block has
+  * no effect on the R3 Block, provided that the parameter-independent
+  * constant terms of the two PolyhedralFunction are synchronized.
+  * It is the responsibility of the caller to invoke
+  * PolyhedralFunction::update_from_parameters() on each of the two
+  * PolyhedralFunction whenever the values of its parameter Variable
+  * change.
   *
   * In particular, the method handles the following Modification:
   *

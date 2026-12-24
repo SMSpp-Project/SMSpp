@@ -9,6 +9,170 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FunctionMod::shift_of( mod , maximum )`, the shift of the optimal value
+  of a problem changed by `mod`, as its bits of region and objective say
+  (+INF, -INF or NaN), which `LagBFunction` used on its own and which the
+  Functions whose value is that of an inner Block can now share
+
+- `MasterProblemBlock::get_component_mass( k )`, the sum of the
+  multipliers of the diagonal rows of the k-th hard component and of its
+  lower bound, by which `get_aggregated_subgradient( k )`,
+  `get_aggregated_alpha( k )` and the aggregate of `BundleSolver` divide,
+  so that the aggregate is a convex combination of the rows also where the
+  errors of the multipliers are not small with respect to lambda
+
+- `MasterProblemBlock::set_alpha_refresh( r )`: at every r-th move of the
+  reference the constants of the rows are recomputed from the raw constants
+  of the cuts, which the master keeps, with a compensated scalar product
+  and sum, rather than shifted by the move, whose roundings add up over the
+  moves; 0, the default, always shifts them
+
+- `MasterProblemBlock::get_box_multipliers()`, the multipliers of the
+  sides of the box [ L , U ] at the optimum of the master, normalized as
+  `get_z_vector()`, so that z* plus those of the lower sides minus those of
+  the upper ones is the aggregate of the rows of the model: in the dual form
+  the box slacks, in the primal one (proximal and trust region) the
+  difference between the aggregate of the rows and z*
+
+- `C05SumFunction::set_current_combination()`, which makes the current
+  linearization of the group the sum of given diagonal linearizations of
+  the members (or of the horizontal ones at their bounds), whatever their
+  names, so that a solver can build from the pools of the members the
+  largest linearization of the group at a point and store it
+
+- `SMSpp_load_library()` and `SMSpp_library_symbol()` of `SMSFactory.h`,
+  by which a class that wraps an external library opens it when it is
+  used instead of linking it, so that the class is built and runs where
+  the library is not there: the names of the library are tried in the
+  directories given and then where the system looks for libraries, with
+  the decorations of the system, and the library stays loaded until the
+  end
+
+- `SMSpp_set_usable()` and `SMSpp_is_usable()` of `SMSFactory.h`, by which
+  a class that opens an external library when it is used tells the
+  factories how to know whether the library is there, and
+  `Solver::has_Solver()` answers false for a `:Solver` whose library is
+  not there, so that who picks the first `:Solver` of a configuration that
+  can be used (e.g., `MMCFMaxMinSolver`, and the tests) passes over it
+
+- `Misc_unit_test` checks that each class of the core that redefines some
+  `set_par()` or `get_*_par()` has all of them, by index and by name, and
+  that a double reaches the version of the double
+
+- `LagBFunction::computed_at_current_point()`, true if the last `compute()`
+  was done at the current values of the active Variable, i.e., if what the
+  inner Solver holds (e.g., its dual solution) belongs to the current
+  point
+
+- `SMSppSOplugin` of `lib/makefile-shared`, by which the makefile of a
+  module declares a class wrapping an optional external library: where the
+  objects of the module go in its shared library, the class goes in a
+  plugin of its own, `D/obj/lib<name>.so`, made by the rule of that library
+  together with its table, which the tool `smspp_plugin_names` (made by the
+  makefiles too) writes in `obj/` of the core, next to `libSMS++`, and its
+  libraries are taken out of those of the module, as with CMake; a program
+  that links the objects of the module as they are (by its `makefile-s`)
+  links the class and its libraries as before. `SMSppSOlib` leaves as they
+  are the objects that are in no `obj/` of a module (e.g., those of a
+  program), so that a program calls it on its own objects, and takes the
+  object of a module reached by two paths once
+
+- `smspp_backend( <module> <name> <var> )` of `SMSppModule.cmake`, which
+  gives the target of a class wrapping an optional external library: with
+  the shared libraries the plugin `<name>`, linked to the library of the
+  module and taking its version, so that neither the module nor whoever
+  links it needs the external library, and with the static ones the
+  library of the module; and `smspp_link_modules( <target> <name> ... )`,
+  which links `<target>` to the library of each module named that is there
+  and is static, those that are shared being loaded as plugins when the
+  factory is asked for one of their classes
+
+- `SMSppSOload` of `lib/makefile-shared`, the counterpart of
+  `smspp_link_modules()` for the makefiles: after `SMSppSOlib`, a program
+  links only the library of the core and those of the modules whose classes
+  it names, the other libraries of the modules, which the makefiles make
+  with their tables `D.smspp` next to `libSMS++` as CMake does, being
+  loaded by the factory when it is asked for one of their classes
+- the argument `flat` of `AbstractBlock::mirror()`, the indices of the
+  inner Block of the mirrored one that are copied into the copy itself,
+  with all their inner Block, their Objective summed into the one of the
+  copy with the weight of the path; it is what a Solver reading the root
+  of a Block and one component per inner Block, as `BundleSolver`, needs
+  when some inner Block are part of the root; `mirror_of_Block()` is public
+  and gives the copy of any Block of the mirrored tree
+
+- `BendersBFunction::set_pareto()`, a replica of the inner Block whose
+  active Variable hold a core point, whose diagonal linearization, the
+  Pareto-optimal cut of Papadakos, is given as one more after those of the
+  Solver of the inner Block, the core point moving towards the current
+  point each time; and the argument `first` of
+  `BendersBFunction::set_phase_one()`, by which the cut of the phase one
+  comes before the unbounded dual direction of the Solver
+
+- `ConeConstraint`, the Constraint \( F x + g \in K \) with \( K \) a
+  closed convex cone, and its four cones of vectors: `SOConeConstraint`,
+  `RotatedSOConeConstraint`, `ExponentialConeConstraint` (in the order
+  \( ( t , s , r ) \)) and `PowerConeConstraint`, with the
+  `ConeConstraintMod` and `ConeConstraintModVars*` that their setters issue,
+  the violation of each cone and a cut separating a point out of it [see
+  `ConeConstraint.h`]; `SOConeConstraint::quadratic_form()` and
+  `RotatedSOConeConstraint::quadratic_form()` give the `QuadFunction` of
+  the quadratic row of a cone whose F selects and scales Variable, the
+  squared norm of the constant rows of w going to the rhs; the dual of a cone of vectors is a vector kept in
+  `VectorConeConstraint`, empty for zero. The groups of cones are read and
+  written by `RowConstraintSolution` (k values per cone, and the kind and
+  the offsets of each group, serialized only if some group is of cones),
+  found by the inspection, printed and checked by `AbstractBlock` (whose
+  `is_feasible()` checks a direction \( d \) as \( F d \in K \)), given a
+  zero dual by `BoxSolver`, and left empty by the `mirror()` of
+  `AbstractBlock`, which records the issue; `write_lp()`, `write_mps()`,
+  `write_is()` and `serialize()` of `AbstractBlock` refuse a group of cones
+  that is not empty, and `get_R3_Block()`, `reduced_cost()` and the
+  constant of the cut of `BendersBFunction` a cone that is not relaxed,
+  naming the cone.
+
+- `BaseGroup::get_cell_size()`, the number of elements a cell holds, which
+  tells the cell and the position of each element that `for_each()`
+  reaches also for a class derived from the type of the group; `print()`
+  of `AbstractBlock` uses it to name the cones of a dynamic or jagged group
+  of such a class
+
+- support for affine dependence of the constant terms of a
+  `PolyhedralFunction` on parameter Variable, with explicit updates
+  via `update_from_parameters()`. The dependence is preserved by
+  serialization and R3 copies of `PolyhedralFunctionBlock`. Parallel
+  and redundant rows can be removed treating the parameter Variable
+  as either fixed or free.
+
+- `BranchingRule`, the choice of the variable to branch upon and the
+  estimates of the children that a `RelaxationSolver` branching upon
+  fractional variables delegates to it: the strategies `eMostFractional`,
+  `eStrongBranching` (the product score on the first candidates, a child
+  not evaluated counting as no improvement) and `eLearned` (a model read
+  from a file), the log of strong branching, the pseudocosts learned from
+  strong branching and from the bounds the `RelaxationSolver` observes, and
+  the estimates of `PseudoCosts` with the priors of `LearnedPseudoCosts`;
+  the `RelaxationSolver` keeps which variables are candidates, how a child
+  is evaluated and the `Change` of the children [see `BranchingRule.h`].
+
+- the differential override `*file.txt +` of the text format also for a
+  `BlockConfig`, whose body is the number of the slots that change followed
+  by, for each of them, its name (that of its group in netCDF) and its
+  `Configuration`, which replaces that of the file, the other slots and the
+  differential flag being kept; hence, a `BlockConfig` that differs from
+  another one in a slot is written as the other one followed by that slot
+  alone; a negative or unreadable number of slots, more slots announced
+  than given, an unknown slot and a slot without its `Configuration` are
+  refused [see `BlockConfig::merge_overrides()`].
+
+- the differential override `*file.txt +` of the text format also for a
+  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
+  Configuration * > >`: each entry of the body replaces the one of the same
+  key or is added, the others being kept, so that a meta-configuration that
+  differs from another in some classes is written as the other one followed
+  by those classes alone; a negative number of entries and an entry without
+  its `Configuration` are refused.
+
 - `reduced_cost()`, which reconstructs the reduced cost of a `ColVariable`
   out of the dual values stored in the `RowConstraint` where it is active,
   i.e., the derivative of the Lagrangian function with respect to it, with
@@ -155,7 +319,127 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the multipliers kept with the node (any change of the data); the
   defaults say that it cannot, and the driver then solves the node
 
+- `intNoGood` of `BendersBFunction` (default 2), by which the
+  linearizations are the no-good cuts on the active Variable that appear in
+  the mapping, valid when these are binary: the vertical one forbids the
+  current point alone (the weakest combinatorial Benders cut of Codato and
+  Fischetti), the diagonal one is the optimality cut of the integer
+  L-shaped method of Laporte and Louveaux, written with the global lower
+  bound of the function. Bit 0 makes the vertical linearization the no-good
+  cut always, bit 1 makes the no-good cuts those of an inner Solver that
+  gives no dual information (one that is not a `CDASolver`, or a
+  `:MILPSolver` of a mixed-integer inner Block), so that a subproblem
+  without duals gives its cuts to `BundleSolver` like any other; at a point
+  where these Variable are not binary `std::logic_error` is thrown, the cuts
+  being valid there only. They are stored in the global pool with their
+  coefficients and constant, there being no dual solution to compute them
+  out of, are serialized as `BendersBFunction_Coef_X` over the dimension
+  `BendersBFunction_NumCoef`, and are deleted whenever the function changes
+
+- the interval of the change of a `FunctionMod`: `set_shift_interval()`
+  says that the change of the value lies in [ lo , hi ] at every point,
+  `shift()` keeping what it says, and `shift_lower()` / `shift_upper()`
+  combine the interval with `shift()`; `LagBFunction` gives it, with
+  `shift()` NaN as before, when the linear costs of its inner Objective
+  change, from the box of the Variable of the inner Block (the change
+  being w sum_j d_j x_j, w the weight of the Objective), `C05SumFunction`
+  passes it on and adds it up, `FRealObjective` and `FRowConstraint` read
+  the directions of the change from it; `BoxSolver::get_box()` gives the
+  box of a ColVariable in a Block
+
 ### Changed
+
+- `MasterProblemBlock::set_reference()` writes the new constants of the
+  rows of a component by one `PolyhedralFunction::modify_constants()`,
+  instead of one `modify_constant()` per row, and computes no product with
+  the move when the stability centre has not moved; `set_x_bar()`,
+  `set_box()` and `set_t()` write the coefficients of the slacks of the box
+  that change, and `set_x_bar()` the terms of z, by one
+  `DQuadFunction::modify_terms()` instead of one `modify_term()` per
+  coordinate, and the primal box in one channel; the master problem is the
+  same, it reaches the Solver by fewer Modification
+
+- `LagBFunction::is_active()` with more than 16 Lagrangian pairs reads the
+  position of a Variable in a hash index that `set_dual_pairs()`,
+  `add_dual_pairs()` and the `remove_variable[s]()` keep, rather than
+  walking the pairs, so that a batch of k queries over m pairs costs O( k )
+  rather than O( k m ); as it only reads, any number of threads can query
+  the same `LagBFunction` at once
+
+- The Doxygen of `CDASolver::has_dual_solution()`, of `kStopIter` and of
+  `kStopTime` gives the contract of a stop: a CDASolver that has a dual
+  solution after kStopIter or kStopTime gives it at the dual point of its
+  bound (`get_lb()` for a minimization), as after kOK, and says false
+  otherwise, so that the linearization made of the two is valid
+
+- breaking: the weight of the Variable of a `Block` is renamed its
+  constraints weight, `set_variable_weight()` and `get_variable_weight()`
+  (also with `cblock`) being `set_constraints_weight()` and
+  `get_constraints_weight()`, `Solver::handles_variable_weight()` being
+  `handles_constraints_weight()`, `BlockWeightMod::eVariable` being
+  `eConstraints` and the netCDF attribute `VariableWeight` being
+  `ConstraintsWeight`, with no alias for the old names: it is one weight
+  that multiplies the term of the `Block` (the part depending on the
+  Variable of the `Block` and of its sub-`Block`) in every Constraint
+  outside of it that is separable by `Block`, i.e., of the form
+  \( \sum_b g_b( x_b ) \), so that k identical copies of the `Block`
+  contribute \( k g_b( x_b ) \); for a linear Constraint this is
+  multiplying the coefficients of the Variable, as before, and in a
+  Constraint that is not separable by `Block` it has no meaning and a
+  `Solver` refuses it. `AbstractBlock_test` checks the attribute
+
+- The Doxygen of the accuracy parameters gives their tests in LaTeX: those
+  of `Function` (`dblRelAcc`, `dblAbsAcc`, `dblUpCutOff`, `dblLwCutOff`),
+  the tolerance `dblAAccMlt` of `C05Function` on the multipliers, the test
+  of `dblCostTol` of `LagBFunction` on a change of a Lagrangian cost, and
+  the constant \( w \beta - g^\top \bar{x} \) of bit 0 of `intLinComp` of
+  `BendersBFunction`, the optimality cut of Benders' decomposition; the
+  \( \epsilon \)-subgradient of `dblRAccLin` cites Hiriart-Urruty and
+  Lemaréchal (1993), chapter XI.
+- The Doxygen of the representation of `PolyhedralFunctionBlock` gives
+  the row scaling \( 1 / \sqrt{ M_i } \), \( M_i = \max\{ 1 ,
+  \| A_i \|_\infty , | b_i | \} \), with the reason for the square root,
+  and the band \( [ 10^{-2} , 10^2 ] \) that triggers a new global scale.
+- The Doxygen of `MasterProblemBlock` gives `set_C()`, `set_v2_form()` and
+  `set_xref_tol()` in LaTeX, with the identity that makes the master the
+  same for any tolerance of the latter, and cites Lemaréchal, Nemirovskii
+  and Nesterov (1995) for `kLevel` and Fischetti and Lodi (2003) for the
+  local branching constraint.
+- The enum entries of `intInnrSlvr`, `intNoSol`, `intChkState`,
+  `intPushCostToOwner` and `intPoolExtMem` of `LagBFunction`, of
+  `intLinComp` and `intSolverIndex` of `BendersBFunction`, of `intPDSol`
+  of `BoxSolver` and of `strLogFileName` of `Solver` say what the
+  parameter does and its default; that of `intPoolExtMem` states the
+  Jensen gap \( \sum_k \theta_k c( x^k ) \geq c( \bar{x} ) \) that it
+  is about.
+
+- `smspp_copy_runtime()` makes a program depend on the new target
+  `smspp_plugins`, which builds every plugin that `smspp_plugin()` makes,
+  so that building a program alone (`cmake --build --target`) builds the
+  back-ends it may load too, which before were left out and made it stop
+  with a class not present in the factory
+
+- the `std::logic_error` of `AbstractBlock::is_feasible()`, `is_correct()`
+  and `print()` for a Constraint group of no class they take begins with
+  the name of the method and lists `ConeConstraint` among the classes
+  taken; for a group of a `ConeConstraint` that is none of the cones of
+  the core it names the cone
+
+- `RowConstraintSolution::sum()` checks the sizes, the kinds and the
+  offsets of the groups and the number of nested Solutions, on the whole
+  tree of nested Solutions, before it changes any value, so that on a
+  mismatch it throws with this Solution as it was, where it threw part-way
+  through the sum
+
+- the default tolerance of `AbstractBlock::is_feasible()` is documented as
+  `Block::DefaultFeasTol`, the one that the code uses
+
+- `intMaxThread` of `ThinComputeInterface` follows the convention of the
+  solvers of MILP and of OpenMP: 1 means that `compute()` only uses the
+  calling thread, k > 1 at most k threads, the calling one included, and 0
+  as many as the `:ThinComputeInterface` sees fit, up to all the cores, which
+  `ThinComputeInterface::max_thread()` gives; the default of `Solver` and of
+  `Function` is 1, where it was 0, which meant only the calling thread
 
 - `BendersBFunction` asks the `Solver` of its inner `Block` for the dual
   solution of the last `compute()` once, and computes the coefficients of
@@ -246,6 +530,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where it was ON with Clang alone, and OFF with a generator that does not
   build modules (e.g., Unix Makefiles), whose configuration goes on
 
+- `BendersBFunction` asks the Solver of its inner Block for a `CDASolver`
+  only for what is about the dual solutions: its `intMaxIter`, `dblMaxTime`,
+  `dblRelAcc`, `dblAbsAcc` and cutoffs are set on any Solver, while
+  `intLPMaxSz`, `dblRAccLin` and `dblAAccLin` do nothing on a Solver that
+  is not a `CDASolver` [see `intNoGood`]
+
+- `LagBFunction` gives the `LagBFunctionMod` of a `Modification` that moves
+  the optimal value of the inner Block one way only, as
+  `lower_bound_stays_valid()` and `upper_bound_stays_valid()` say, the
+  infinite shift that says which way the value changes, as
+  `BendersBFunction` does, rather than NaN; the shift is still NaN when the
+  direction is not known
+
+- the setters of the sides of `FRowConstraint` and of the `OneVarConstraint`
+  say in their `RowConstraintMod` which way the feasible region moves, one
+  way only when the sides only get tighter or only looser [see
+  `RowConstraintMod::regn_of()`], rather than both: a bound tightened in the
+  inner Block of a `LagBFunction` or of a `BendersBFunction` gave shift NaN,
+  and `BranchAndXSolver` dropped the bounds of all its nodes and its
+  incumbent, where it now takes a bound of a `OneVarConstraint` only
+  tightened as a restriction, which keeps the bounds and drops only the
+  solutions found in the nodes that the bound may cut
+
 ### Removed
 
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
@@ -253,6 +560,214 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `BendersBFunction::compute( false )` at the same point solves the
+  sub-Block again when a parameter has been given to its Solver (an
+  accuracy, a cutoff or a time, as a `BundleSolver` does before evaluating
+  a point again), when the sub-Block has changed or when its Solver is
+  another one, and it does also after a stop on a limit or an error; it
+  returned the status of the last solve whenever the point had not
+  changed, so that the tighter accuracy never reached the Solver
+
+- `MasterProblemBlock::get_FiBLambda( k )` takes k as the index among all
+  the components, as `BundleSolver` gives it, where it took it as the
+  index among the hard ones: with an easy component before a hard one the
+  predicted decrease of the hard one was +INF, or that of another one
+
+- `MasterProblemBlock::set_reference()` keeps the reference value of a
+  component whose new one is not finite (a centre whose value is not known
+  yet, a component found unbounded), where it made the stored constants of
+  its rows NaN
+
+- `MasterProblemBlock::get_gamma( k )` in the primal master is 0 where the
+  bound of v^k is not active, and otherwise lambda less the multipliers of
+  the diagonal rows, also with a global lower bound row (lambda = 1 - r):
+  it was 1 less those multipliers, i.e., r, or the errors of the dual
+  values, which times F_k( x_bar ) - LB^k lowered the constant of the
+  aggregate
+
+- `MasterProblemBlock::get_aggregated_alpha( k )` with k >= 0 in the primal
+  master is < z*[k] , d* > - v*[k], divided by the mass of the rows as
+  `get_aggregated_subgradient( k )` is, where it subtracted lambda v*[k] as
+  if z*[k] were not divided, which with lambda other than 1 gave neither the
+  raw nor the normalized error
+
+- the Doxygen of `MasterProblemBlock` says what the code does:
+  `get_aggregated_alpha()`, `get_raw_aggregated_alpha()`,
+  `get_raw_aggregated_alpha_with_LB()`, `get_z_vector()` and
+  `get_aggregated_subgradient()` on the mass they divide by and the form
+  they work in, `has_pinned_empty_cmp()` on the normalization
+  lambda + r - omega = 1, `set_f_lev()` on the sign of the level term,
+  `set_x_bar()` on what it moves in the primal master, `set_linear_part()`
+  on the term lambda b_j of the coupling rows, `set_C()`, which a caller
+  that translates the bounds itself need not call, `set_v2_form()` on the
+  constants of the iterate form, and the stabilizations that
+  `CreatePrimalMP()` and `CreateDualMP()` build, #kNone included; that of
+  `C05SumFunction::set_member_runner()` gives the thresholds, 10^-3 s
+  without the pool and 10^-5 s with it, of the parallel evaluation
+
+- the aggregate z* of `MasterProblemBlock::get_z_vector()` under the trust
+  region in the primal form multiplies the aggregates of the hard
+  components by the mass of their rows, by which they are divided, where it
+  took them divided, so that it is right also when the global lower bound
+  row takes some of the mass
+
+- `BendersBFunction` computes the coefficients and the constant of a
+  linearization when it stores it in the global pool and keeps them with
+  it, so that a linearization read by name is the one that was stored;
+  before, when the `Solution` of the inner `Block` held no dual values
+  (e.g., a `ColVariableSolution`), every linearization of the pool was read
+  as the one of the last solve. They are computed again out of the
+  `Solution` only after a change of `A`, of `b`, of the sides or of the
+  active Variable, `set_mapping()` included, which kept the constants of the
+  old mapping; the no-good cuts, stored with their coefficients alone, keep
+  them until they are deleted
+
+- `MasterProblemBlock::get_FiBLambda()` and `get_aggregated_alpha()` give
+  the value of an easy component with the weight of each `Objective` of its
+  inner `Block` as seen from the master [see `Block::get_objective_weight()`],
+  as its `:Solver` does, while they ignored the weights (since SMS++ 0.9.0);
+  the weights are read from the inner `Block` down, so that they do not
+  throw when the inner `Block` has been registered by the master of another
+  `Solver` after this one, which is then its father
+
+- `BoxSolver`, `DQuadFunction`, `PolyhedralFunction`, `C05SumFunction`,
+  `LagBFunction`, `BendersBFunction`, `FRealObjective`, `FRowConstraint`,
+  `R3BSolver` and `Solver` keep in view all the `set_par()` and
+  `get_*_par()` of their base, by index and by name, which those they
+  redefine hid when the class is the static type of the call (e.g.,
+  `set_par( "intMaxIter" , 5 )` did not compile); a double given by index to
+  a `BoxSolver` or a `DQuadFunction`, which only redefine the int version,
+  was converted to int (e.g., `set_par( CDASolver::dblRelAcc , 1e-7 )`
+  passed 0 to it). `LagBFunction` and `BendersBFunction` also keep in view
+  the `Block::print()` they do not redefine
+
+- `LagBFunction::global_pool_to_block()` writes into the inner Block only
+  the values of its Variable and keeps the dual values of its Constraint,
+  read with a `RowConstraintSolution` before the write and written back
+  after it: those in the Solution of the pool were never computed for it,
+  and written by `LagrangianDualSolver::get_var_solution()` they replaced
+  those just written by `get_dual_solution()` (e.g., zero prices of the
+  lines in an `InvestmentFunction` over a `LagrangianDualSolver`, which then
+  never invested in lines)
+
+- `cmake/FastFlow.cmake` fetches FastFlow at a fixed commit, the one that
+  the release tarball and the port of the umbrella carry, rather than at
+  the head of its `master`, so that two builds configured on different
+  days use the same FastFlow.
+- `LagBFunction` gives back the lock of the inner `Block` and stops ignoring
+  the `Modification` also when an exception (e.g., a `std::bad_alloc` while
+  the new Lagrangian costs are written) crosses `compute()`,
+  `serialize()` or the flush of the new `Variable` of the objective, so that
+  the next `Solver` can lock the `Block`; `cleanup_inner_objective()` puts
+  back the original costs also when such an exception stopped their writing
+  half-way
+
+- `NcDeferredPuts` keeps its nesting and its deferred data in
+  `SMSnetCDF.cpp` rather than in inline functions, so that a program
+  linked with the shared libraries of Windows has one copy of them: with
+  one per DLL, the data that a `write_stacked()` within an
+  `NcDeferredPuts` of the caller wrote into a part was written after the
+  part was closed, and `NetCDF_test` ended in `NcBadId`
+
+- `LagBFunction::compute_Lipschitz_constant()` tests whether the opposite
+  value of the inner `BoxSolver` is infinite, where it tested the value
+  twice, so that an unbounded side of a box now gives an infinite constant
+
+- the Doxygen of `Block` says that the mirror of `AbstractBlock` is a
+  general R3 Block of any `Block`
+
+- the documentation of the `_t` macros of `SMSFactory.h` no longer says
+  that a class name containing commas must be enclosed in parentheses: the
+  macros take the name as a variable number of arguments, as the
+  registration of `SimpleConfiguration< std::pair< int , int > >` in
+  `Configuration.cpp` shows, and extra parentheses are only accepted;
+  the non-template macros do not accept them, since they paste the name
+  into that of `SMSpp_force_load_<ClassName>`, and the documentation of
+  `new_Block()`, `new_Solver()`, `new_Configuration()`, `new_Solution()`,
+  `new_Change()` and `new_State()`, which told to register a name with
+  parentheses by `_cpp_0` or `_cpp_1`, now points to the `_t` macros
+
+- The Doxygen of `Function::dblAbsAcc` gave the test with `dblRelAcc`,
+  that of `C05Function::dblAAccLin` called it an error on a reported
+  solution, and that of the double parameters of `LagBFunction` said
+  there were none while `dblCostTol` is one; that of
+  `LagBFunction::set_par( double )` said that `dblAbsAcc`, `dblUpCutOff`
+  and `dblLwCutOff` reach the `Solver` of the inner `Block` as they are,
+  while they are divided by the weight of its `Objective`.
+
+- The Doxygen of `RelaxationSolver::branch()` said that the returned
+  vector is never empty, while an empty one is allowed (and used by
+  `BranchAndXSolver` as a leaf) after a `compute()` that has solved the
+  node; it also states the covering that the children have to satisfy.
+- `Block::read_lock()`, after sleeping on the mutex held by a read-write
+  lock of another thread, kept the mutex while trying again, and locked it
+  a second time from the same thread: it now releases it at once, as
+  `lock()` does when its retry fails
+
+- `Block::map_back_Modification()` by default sought the Block of the
+  `Modification`, which is one of the R3 Block, among the sub-Block of
+  this, hence it never mapped anything; it now seeks it among the sub-Block
+  of the R3 Block and asks the sub-Block of this in the same position
+
+- `Block::is_sol_feasible()` and `Block::is_sol_optimal()` saved the state
+  of the Block with `get_Solution()`, which follows the `BlockConfig` and
+  may hold less than the `Solution` checked, leaving in the Block the part
+  it did not hold; the state is now read by a copy of the checked
+  `Solution`, so that all it writes is put back
+
+- `LagBFunction` gave its inner `Solver` the cutoffs c / W, while its value
+  is W v + y b: with constant terms in the relaxed rows the cutoffs are now
+  ( c - y b ) / W
+
+- `LagBFunction::set_par()` refuses an `intLPMaxSz` that is not positive
+  and a negative `intGPMaxSz`, as `BendersBFunction` does; the message of
+  `BendersBFunction` for `intLPMaxSz` says "must be positive"
+
+- `LagBFunction::get_upper_estimate()` with no inner `Solver` returns + INF,
+  nothing being known of the value, instead of - INF
+- the vertical linearization that `BendersBFunction` gives out of its phase
+  one had the coefficients of the unbounded dual direction of the Solver,
+  when there was one, with the constant of the phase one:
+  `store_linearization()` and `write_dual_solution()` wrote the direction
+  over the dual solution of the phase one
+
+- `AbstractBlock::print()` with a verbosity level dereferenced the null
+  Objective of an `AbstractBlock` that has none
+
+- `BendersBFunction::set_par( intGPMaxSz )`, when it shrinks the global
+  pool, reports in its `GlobalPoolRemoved` the names from the new size to
+  the old one; their number was taken after the resize, hence it was 0 and
+  the empty `Subset` meant all of them
+
+- `C05SumFunction::delete_linearizations()` with `ordered == false` sorts
+  the names, as the other `C05Function` do, before handing them to the
+  members and to the `C05FunctionMod` it issues, which wants them in
+  increasing order: the eager deletion of `BundleSolver` with the
+  components gathered in groups (`dblCmpAggr > 0`) gave them in the order
+  of the bundle, which in a build with the assertions threw "unordered or
+  repeated which" and in Release reached the Observer unordered
+
+- `MasterProblemBlock::solve_master()` reads the point at which any cutoff
+  has stopped the `Solver`, if it is feasible, and returns `kCutOff` with
+  no solution read when the `Solver` has none, i.e., when its bound has
+  reached `dblUpCutOff`: with the cutoff of `set_improvement_cutoff()` set
+  that was a `kError`
+
+- the `load()` of a meta-configuration refuses a negative or unreadable
+  number of entries and a key without its Configuration, and deletes the
+  Configuration of a key given twice, and those of the map it empties with
+  a count of 0, instead of leaking them.
+
+- `LagBFunction::has_linearization()` gives a diagonal linearization only if
+  the solution of the inner Solver is feasible [see
+  `Solver::is_var_feasible()`]: c x^* + y ( A x^* + b ) bounds the
+  Lagrangian function only for a feasible x^*, and a LagrangianDualSolver as
+  inner Solver, stopped at a target, has a convexified solution that
+  violates the relaxed Constraint, whose "linearization" cut the function;
+  a LagrangianDualSolver over LagBFunction whose inner Solver is in turn a
+  LagrangianDualSolver, with targets and without easy components, then
+  stopped with an inexact oracle at a wrong value
 
 - `BendersBFunction` gives the CDASolver of its sub-Block `dblAbsAcc`,
   `dblUpCutOff` and `dblLwCutOff` divided by `inner_weight()`, the cutoffs
@@ -364,7 +879,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a deleted pointer; a replaced function is deleted only after the
   replacement
 
-- `LagBFunction` issues a `LagBFunctionMod` with shift NaN also for a
+- `LagBFunction` issues a `LagBFunctionMod` also for a
   `Modification` of the inner Block that only grows its feasible region (say,
   a variable no longer fixed), whose value changes even if no linearization
   is removed: its Solver kept the value found before the change, and a
@@ -448,6 +963,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Block; `lib/makefile-c` passes the include directory of FastFlow by
   `-isystem`, and `lib/makefile-mod` gives the module interfaces also the
   include directories passed so
+
+- a new `LagBFunction` has `intLPMaxSz` at 1, the default of
+  `C05Function`, rather than at 0, which `get_int_par()` gave and
+  `set_par()` refuses
+- `AbstractBlock::mirror()` keeps as the size Variable of the copy the one
+  that any `:Block` has been given, which the new virtual
+  `Block::get_given_size_variable()` returns (nullptr in the base class,
+  the multiplier lambda in `PolyhedralFunctionBlock`), rather than only
+  the one of an `AbstractBlock`: the copy of a `PolyhedralFunctionBlock`
+  sized by lambda took another size Variable, and sized its rows twice
+- the shared library of a module and a plugin made by the makefiles record
+  only the external libraries whose symbols they use, rather than all those
+  of the program that defines them (with which every library of
+  `tools/block_solver` needed Torch, StOpt and MPI), and have the -rpath of
+  the directories -L of those libraries, so that `libSDDPBlock` loads the
+  `libStOpt` it has been linked to rather than the one that the loader finds
+  first (e.g., in `/usr/local/lib`)
+- a library made by the makefiles is linked also against the libraries
+  of its `$(<prefix>LIB)` already defined (e.g., that of the core, which
+  reaches a module built alone through its libraries), which macOS and
+  Windows want: `libUCBlock.dylib` had undefined symbols of the core; and
+  on Windows the tool that writes the tables of the plugins runs with the
+  directories of the DLLs it loads at the head of the `PATH`, there being
+  no run-time path
+- the shared libraries that a library made by the makefiles is linked
+  against, and the tool that writes the tables of the plugins, are
+  order-only prerequisites of it, and the library is linked also against
+  the other libraries of the program that are there already (recording
+  only those it uses, by `-dead_strip_dylibs` on macOS), so that a
+  library linked again by a program in whose order of the modules it
+  follows one it depends on still records it: on macOS and Windows
+  `libLagrangianDualSolver`, linked again by the tests of
+  `CapacitatedFacilityLocationBlock`, lost `libMILPSolver`
 
 ## [0.10.0] - 2026-11-16
 
@@ -637,13 +1185,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.9.0] - 2026-11-03
 
 ### Added
-
-- the differential override `*file.txt +` of the text format also for a
-  "meta"-configuration, `SimpleConfiguration< std::map< std::string ,
-  Configuration * > >`: each entry of the body replaces the one of the same
-  key or is added, the others being kept, so that a meta-configuration that
-  differs from another in some classes is written as the other one followed
-  by those classes alone
 
 - the getters `get_stabilization()`, `is_primal()`, `get_level()`,
   `get_zeroth_quadratic()`, `get_hard_cmp_scaling()` and `get_primal_box()`

@@ -10,7 +10,9 @@
  * a change of the global scale keeps its coefficient in step while leaving
  * the constraint and its LinearFunction the objects they were. They also
  * check that get_row_multiplier() reads the multiplier of the right row, in
- * either linearized representation, after rows are added and deleted.
+ * either linearized representation, after rows are added and deleted, and
+ * that a copy of the abstract representation [see AbstractBlock::mirror()]
+ * keeps the size variable as the one it has been given.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -205,6 +207,34 @@ static void test_rescale( void )
 
 /*--------------------------------------------------------------------------*/
 
+static void test_mirror( void )
+{
+ // a copy of the dual representation, whose rows lambda sizes already,
+ // keeps lambda as the size variable it has been given: it takes it again
+ // changing nothing, and refuses another one, which would size the rows
+ // twice
+ Father f;
+ SimpleConfiguration< int > cfg( dual_global );
+ f.pfb->generate_abstract_variables( & cfg );
+ f.pfb->generate_abstract_constraints();
+ f.pfb->generate_objective();
+ assert( f.pfb->set_size_variable( & f.lambda[ 0 ] ) );
+ assert( f.pfb->get_given_size_variable() == & f.lambda[ 0 ] );
+
+ AbstractBlock copy;
+ copy.mirror( f.pfb );
+ assert( copy.get_given_size_variable() == & f.lambda[ 0 ] );
+
+ ColVariable other;
+ assert( ! copy.set_size_variable( & other ) );
+ assert( copy.set_size_variable( & f.lambda[ 0 ] ) );
+ assert( copy.get_given_size_variable() == & f.lambda[ 0 ] );
+
+ std::cout << "mirror: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 static void test_primal( void )
 {
  // the primal representation takes no size variable
@@ -314,6 +344,7 @@ int main( void )
  test_before();
  test_after();
  test_rescale();
+ test_mirror();
  test_primal();
  test_row_multiplier();
 
