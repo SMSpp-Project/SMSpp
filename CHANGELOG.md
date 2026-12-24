@@ -670,6 +670,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Block::lock()` and `Block::read_lock()` give back what they have taken
+  when they throw (say, a `std::bad_alloc` in `lock_sub_block()` or in the
+  map of the readers, or a `lock()` of a sub-`Block` that throws): the
+  `Block` and its sub-`Block` are left as they were before the call, while
+  they stayed locked forever, and `read_unlock()` that finds no read-lock of
+  this thread gives back the access to the map of the readers before
+  throwing, which it kept, so that every later lock spun forever;
+  `tests_AbstractBlock` checks it
+
 - `Solver::get_Solution()` and `CDASolver::get_Solution()` give the lock of
   the `Block` back also when writing the solution throws, take none (and so
   give none back) when the `Solver` owns the `Block` already, where they

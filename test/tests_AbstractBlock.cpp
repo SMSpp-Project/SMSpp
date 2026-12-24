@@ -42,6 +42,7 @@
 #include <iostream>
 #include <list>
 #include <memory>
+#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1823,6 +1824,78 @@ static void test_block_lock( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A sub-Block whose lock() and read_lock() throw, as a std::bad_alloc in
+ * them would, while f_throw is true. */
+
+class ThrowingLockBlock : public AbstractBlock {
+ public:
+  explicit ThrowingLockBlock( Block * father ) : AbstractBlock( father ) {}
+  bool lock( const void * owner ) override {
+   if( f_throw )
+    throw( std::bad_alloc() );
+   return( AbstractBlock::lock( owner ) );
+   }
+  bool read_lock( void ) override {
+   if( f_throw )
+    throw( std::bad_alloc() );
+   return( AbstractBlock::read_lock() );
+   }
+  bool f_throw = false;
+ };
+
+/* An exception in lock() or read_lock() of a Block, here coming from a
+ * sub-Block, leaves the Block and its other sub-Block as they were before
+ * the call [see Block::lock() and Block::read_lock()]. */
+
+static void test_lock_that_throws( void )
+{
+ auto root = new AbstractBlock;
+ auto first = new AbstractBlock( root );
+ auto bad = new ThrowingLockBlock( root );
+ root->add_nested_Block( first );
+ root->add_nested_Block( bad );
+ const int owner = 0;
+ const int other = 0;
+
+ const auto throws = [ & ]( auto f ) {
+  bad->f_throw = true;
+  bool thrown = false;
+  try {
+   f();
+   }
+  catch( const std::bad_alloc & ) {
+   thrown = true;
+   }
+  bad->f_throw = false;
+  return( thrown );
+  };
+
+ // a read-write lock
+ assert( throws( [ & ]() { root->lock( & owner ); } ) );
+ assert( ( ! root->is_owned_by( & owner ) ) &&
+	 ( ! first->is_owned_by( & owner ) ) );
+ assert( root->lock( & other ) );
+ root->unlock( & other );
+
+ // the first read-only lock
+ assert( throws( [ & ]() { root->read_lock(); } ) );
+ assert( root->lock( & other ) );
+ root->unlock( & other );
+
+ // a read-only lock after another one, which stays
+ assert( root->read_lock() );
+ assert( throws( [ & ]() { root->read_lock(); } ) );
+ root->read_unlock();
+ assert( root->lock( & other ) );
+ root->unlock( & other );
+
+ delete root;
+
+ std::cout << "lock() and read_lock() that throw: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* set_objective() on a Block that has one replaces it: the new one is the
  * Objective of the Block and knows it, and the old one is left to whoever
  * made it, not deleted [see Block::set_objective()]. */
@@ -3441,6 +3514,7 @@ int main( int argc , char ** argv )
  test_check_of_a_Solution_larger_than_the_Block_one();
  test_read_lock_after_a_wait();
  test_block_lock();
+ test_lock_that_throws();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
  test_dual_of_an_LP( Objective::eMin );

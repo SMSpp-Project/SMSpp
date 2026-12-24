@@ -1998,7 +1998,19 @@ class Block : public Observer {
     // long time its takes to (try to) lock all sub-Block, instead of
     // actively looping on the compare_exchange_strong()
 
-    if( lock_sub_block( owner ) ) {  // if all sub-Block can be owned
+    // if locking the sub-Block throws (say, std::bad_alloc), what has been
+    // taken is given back before the exception leaves [see lock_sub_block()]
+    bool ok;
+    try {
+     ok = lock_sub_block( owner );
+     }
+    catch( ... ) {
+     f_owner = nullptr;
+     f_mutex.unlock();
+     throw;
+     }
+
+    if( ok ) {  // if all sub-Block can be owned
      f_owner_thread_id = std::this_thread::get_id();   // record own id
      return( true );                                   // all done
      }
@@ -2076,8 +2088,19 @@ class Block : public Observer {
      // (possibly) after having slept on the mutex, try to own the Block
      current_owner = nullptr;
      if( f_owner.compare_exchange_strong( current_owner , owner ) ) {
-      // no owner came in and beat us, the Block can be owned
-      if( lock_sub_block( owner ) ) {  // ... if all sub-Block can be owned
+      // no owner came in and beat us, the Block can be owned, and what is
+      // taken is given back if locking the sub-Block throws
+      bool ok;
+      try {
+       ok = lock_sub_block( owner );
+       }
+      catch( ... ) {
+       f_owner = nullptr;
+       f_mutex.unlock();
+       throw;
+       }
+
+      if( ok ) {  // ... if all sub-Block can be owned
        f_owner_thread_id = std::this_thread::get_id();  // record own id
        return( true );                                  // all done
        }
@@ -2186,8 +2209,15 @@ class Block : public Observer {
 
     // insert the first element in v_owners: the id of the current thread
     // and the counter of how many readers are there in this thread (1)
-    v_owners.insert( std::make_pair< std::thread::id , unsigned short >(
-     std::this_thread::get_id() , 1 ) );
+    // (if this throws, say std::bad_alloc, the Block is un-owned again)
+    try {
+     v_owners.insert( std::make_pair< std::thread::id , unsigned short >(
+      std::this_thread::get_id() , 1 ) );
+     }
+    catch( ... ) {
+     f_owner = nullptr;
+     throw;
+     }
 
     // immediately release the active lock on v_owners
     f_owner = ReadOnlyLock();
@@ -2220,7 +2250,14 @@ class Block : public Observer {
        // find the record corresponding to thread::id if there is any, or
        // create one with count 0 (the default value of short int) otherwise,
        // and then increase the counter
-       v_owners[ std::this_thread::get_id() ]++;
+       // (if this throws, say std::bad_alloc, v_owners is as it was)
+       try {
+	v_owners[ std::this_thread::get_id() ]++;
+	}
+       catch( ... ) {
+	f_owner = ReadOnlyLock();
+	throw;
+	}
 
        // release the active lock on v_owners
        f_owner = ReadOnlyLock();
@@ -7445,19 +7482,31 @@ class Block : public Observer {
 
   auto sb = v_Block.begin();
   auto oit = locked.begin();
-  for( ; sb != v_Block.end() ; ++sb , ++oit )
-   if( ( *sb )->is_owned_by( owner ) )
-    *oit = false;
-   else
-    if( !( *sb )->lock( owner ) ) {
-     success = false;
-     break;
-     }
+  auto release = [ & ]() {             // re-unlock those that were locked
+   while( sb-- != v_Block.begin() )    // before *sb, except those that were
+    if( *( --oit ) )                   // owned already
+     ( *sb )->unlock( owner );
+   };
+
+  // a lock() of a sub-Block that throws has taken nothing, and those taken
+  // before it are given back before the exception leaves
+  try {
+   for( ; sb != v_Block.end() ; ++sb , ++oit )
+    if( ( *sb )->is_owned_by( owner ) )
+     *oit = false;
+    else
+     if( !( *sb )->lock( owner ) ) {
+      success = false;
+      break;
+      }
+   }
+  catch( ... ) {
+   release();
+   throw;
+   }
 
   if( ! success )   // some of the sub-Block could not be locked
-   while( sb-- != v_Block.begin() )  // re-unlock those that were locked
-    if( *( --oit ) )                   // except those were owned already
-     ( *sb )->unlock( owner );
+   release();
 
   return( success );
   }
@@ -7471,19 +7520,31 @@ class Block : public Observer {
   bool success = true;
   // visit the Block tree depth-first, left-to-right order
   auto sb = v_Block.begin();
-  for( ; sb != v_Block.end(); ++sb )
-   if( !( *sb )->read_lock() ) {
-    success = false;
-    break;
-    }
+  auto release = [ & ]() {
+   while( sb-- != v_Block.begin() )  // re-read-unlock the read-locked ones
+    ( *sb )->read_unlock();
+
+   guts_of_read_unlock();  // read-unlock the Block
+   };
+
+  // a read_lock() of a sub-Block that throws has taken nothing, and what
+  // has been taken before it is given back before the exception leaves
+  try {
+   for( ; sb != v_Block.end(); ++sb )
+    if( !( *sb )->read_lock() ) {
+     success = false;
+     break;
+     }
+   }
+  catch( ... ) {
+   release();
+   throw;
+   }
 
   if( success )     // all the sub-Block could be read-locked
    return( true );  // return success
 
-  while( sb-- != v_Block.begin() )  // re-read-unlock the read-locked ones
-   ( *sb )->read_unlock();
-
-  guts_of_read_unlock();  // read-unlock the Block
+  release();
 
   return( false );        // return failure
   }
@@ -7516,8 +7577,10 @@ class Block : public Observer {
     // v_owner was active-unlocked, active lock successfully acquired
     // find the record corresponding to the thread::id, it must be there
     auto it = v_owners.find( std::this_thread::get_id() );
-    if( it == v_owners.end() )
+    if( it == v_owners.end() ) {
+     f_owner = ReadOnlyLock();  // release the active lock on v_owners
      throw( std::logic_error( "unbalanced read lock/unlock" ) );
+     }
     if( ! --( it->second ) ) {
      // decrease the counter, and if it reached 0 erase the record
      v_owners.erase( it );
