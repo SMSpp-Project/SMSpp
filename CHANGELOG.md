@@ -693,6 +693,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `C05SumFunction_test` checks a pool shared with another user and two
   groups on the same members
 
+- the global pool of `LagBFunction` follows every Variable and Constraint
+  added to or removed from the inner Block, by a Modification issued alone
+  or nested at any depth in a `GroupModification` (a removal issued in a
+  channel, say), abstract or physical alike [see
+  `Modification::changes_structure()`]: each Solution is passed to
+  `Solution::adapt()` for each of them in the order they were issued, and
+  only then checked; before, only a removal of dynamic `ColVariable` issued
+  alone was, so that after one in a channel the values of the removed
+  Variable were written on those that took their place, and the entry was
+  kept on a point that was nobody's, or deleted; the removal of a
+  Constraint, which does not ask the check, adapts the pool all the same
+
 - `QuadFunction::is_convex()` and `is_concave()` follow the changes of the
   diagonal made by `modify_term()`, `modify_terms()` and `add_variable[s]()`
   of `DQuadFunction`, and by `clear()`, which once left the convexity found

@@ -104,35 +104,57 @@ template< class F > class OnExit {
  };
 
 /*--------------------------------------------------------------------------*/
-/// tells which dynamic Variable a Modification says have been removed
-/** Writes in cell the address of the cell of the group of dynamic Variable
- * they were removed from and in positions the positions they had in it, with
- * all telling that the whole cell went. Returns false if the Modification is
- * not one that removes ColVariable saying which ones. */
+/// true if mod, or a Modification nested in it, adds or removes elements
+/** True if the Modification, or any of those nested in it at any depth if
+ * it is a GroupModification, adds or removes Variable or Constraint, be it
+ * an abstract one or a physical one that says so [see
+ * Modification::changes_structure()]: those that a Solution may have to be
+ * adapted to [see Solution::adapt()]. */
 
-bool rmvd_vars( const Modification * mod , const void * & cell ,
-		Block::Subset & positions , bool & all )
+bool changes_structure_within( const Modification * mod )
 {
- if( const auto tmod =
-     memo_cast< const BlockModRmvRngd< ColVariable > * >( mod ) ) {
-  cell = static_cast< const void * >( & tmod->whc() );
-  const auto & rng = tmod->range();
-  positions.clear();
-  for( Block::Index i = rng.first ; i < rng.second ; ++i )
-   positions.push_back( i );
-  all = false;
-  return( true );
+ if( const auto gmod = memo_cast< const GroupModification * >( mod ) ) {
+  for( const auto & sub : gmod->sub_Modifications() )
+   if( changes_structure_within( sub.get() ) )
+    return( true );
+  return( false );
   }
 
- if( const auto tmod =
-     memo_cast< const BlockModRmvSbst< ColVariable > * >( mod ) ) {
-  cell = static_cast< const void * >( & tmod->whc() );
-  positions = tmod->subset();
-  all = positions.empty();   // an empty subset means all of them
-  return( true );
+ return( Modification::changes_structure( mod->changes() ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// adapts sol to the Modification in mod that add or remove elements
+/** Passes to Solution::adapt() each Modification in mod, at any depth of
+ * the GroupModification and in the order they have been issued, that adds
+ * or removes Variable or Constraint [see changes_structure_within()], so
+ * that sol fits block after each of them; the others are not passed, since
+ * a physical one that changes the data only would get kInvalid from a
+ * Solution that reads the physical Modification without dropping anything
+ * for it. The answer is kInvalid as soon as one is, kAdapted if one is and
+ * kUnchanged otherwise, as that of Solution::adapt(). */
+
+Solution::adapt_result adapt_to_structure( Solution * sol ,
+					   const Block * block ,
+					   const Modification * mod )
+{
+ if( const auto gmod = memo_cast< const GroupModification * >( mod ) ) {
+  auto res = Solution::kUnchanged;
+  for( const auto & sub : gmod->sub_Modifications() ) {
+   const auto r = adapt_to_structure( sol , block , sub.get() );
+   if( r == Solution::kInvalid )
+    return( r );
+   if( r == Solution::kAdapted )
+    res = r;
+   }
+  return( res );
   }
 
- return( false );
+ if( ! Modification::changes_structure( mod->changes() ) )
+  return( Solution::kUnchanged );
+
+ std::vector< double > dropped;
+ return( sol->adapt( block , *mod , dropped ) );
  }
 
 }  // end( unnamed namespace )
@@ -1559,23 +1581,27 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
  // pool for feasibility; any one found to be unfeasible is deleted, and if
  // this happen an appropriate C05FunctionMod is issued- - - - - - - - - - - -
 
- if( auto what = guts_of_add_Modification( mod.get() , chnl ) ) {
-  f_Lc = -1;      // the Lipschitz constant must be computed
+ const auto what = guts_of_add_Modification( mod.get() , chnl );
+
+ /* If Variable or Constraint of the inner Block have been added or removed,
+  * by this Modification or by one nested in it at any depth if it is a
+  * GroupModification, abstract or physical alike, each Solution of the
+  * global pool is adapted to each of them in the order they have been
+  * issued [see Solution::adapt()]: the values of the removed Variable would
+  * otherwise be written on the Variable that have taken their place, and
+  * the check would be made on a point that is nobody's. A Solution that
+  * cannot be adapted is not checked but deleted, since what it holds only
+  * fits the inner Block as it was. This is done even if the Modification
+  * does not require the check, as the removal of a Constraint, which only
+  * grows the feasible region, does not: the values that a Solution holds of
+  * the Constraint have to follow them all the same. */
+ const bool adapt = ( ! NoSol ) && changes_structure_within( mod.get() );
+
+ if( what || adapt ) {
+  if( what )
+   f_Lc = -1;     // the Lipschitz constant must be computed
   Index cnt = 0;  // how many linearizations are there
   Subset which;   // which ones get eliminated
-
-  /* If dynamic Variable of the inner Block have been removed, what each
-   * Solution of the global pool holds for them has to go with them: the
-   * values that are left would otherwise be written on the Variable that
-   * have taken their place, and the check would be made on a point that is
-   * nobody's [see Solution::drop_dynamic_values()]. A Solution that cannot
-   * drop them is not checked but deleted, since what it holds only fits the
-   * inner Block as it was. */
-  const void * rmvd_cell = nullptr;
-  Subset rmvd_positions;
-  bool rmvd_all = false;
-  const bool rmvd = rmvd_vars( mod.get() , rmvd_cell , rmvd_positions ,
-			       rmvd_all );
 
   // only run the elimination loop if Solution are there, otherwise assume
   // the worst and remove everything, which the Solver above has to be told
@@ -1594,19 +1620,17 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
     if( g_pool[ i ].sol ) {  // a Solution is there
      ++cnt;
 
-     // the values of the Variable that are gone go with them, and an entry
-     // that cannot let them go does not fit the inner Block any more [see
-     // Solution::adapt()]
+     // the Solution follows the Variable and the Constraint added or
+     // removed, and an entry that cannot does not fit the inner Block any
+     // more [see adapt_to_structure()]
      bool feas = true;
-     if( rmvd ) {
-      std::vector< double > dropped;
-      feas = ( g_pool[ i ].sol->adapt( v_Block.front() , *mod , dropped ) !=
-	       Solution::kInvalid );
-      }
+     if( adapt )
+      feas = ( adapt_to_structure( g_pool[ i ].sol , v_Block.front() ,
+				   mod.get() ) != Solution::kInvalid );
 
      // check it's still a feasible solution/direction: the Solution says
      // which of the two it is and the Block answers with one method
-     if( feas )
+     if( feas && what )
       feas = check_Solution( g_pool[ i ].sol );
      if( ! feas ) {              // if not
       // the handlers of eColumnPurged may take the Solution before it is
@@ -1628,8 +1652,14 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
    }
 
   // if somebody is listening (assuming issueMod == eModBlck), issue a
-  // LagBFunctionMod; the Modification is forwarded to the father anyway
-  if( f_Observer && f_Observer->issue_mod( eModBlck ) ) {
+  // LagBFunctionMod; the Modification is forwarded to the father anyway.
+  // If the Modification did not require the check, what it changes has
+  // already been told [see guts_of_guts_of_add_Modification()], and only
+  // the entries that could not be adapted, if any, are: the LagBFunctionMod
+  // says that the structure of the inner Block has changed (32), with no
+  // shift
+  if( f_Observer && f_Observer->issue_mod( eModBlck ) &&
+      ( what || ( ! which.empty() ) ) ) {
    // issue a LagBFunctionMod: if some linearizations have been removed it has
    // type() == GlobalPoolRemoved, otherwise it has type() == NothingChanged
    // note: the explicit definition of type here was originally avoided by
@@ -1653,14 +1683,15 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
 
    f_Observer->add_Modification(
      std::make_shared< LagBFunctionMod >( this , type , std::move( which ) ,
-					  what ,
-					  FunctionMod::shift_of( *mod ,
-								 IsConvex ) ,
+					  what ? what : char( 32 ) ,
+					  what ? FunctionMod::shift_of( *mod ,
+								IsConvex )
+					       : 0 ,
 					  true ) ,
      chnl );
    }
 
-  }  // end( if( checking is required ) )
+  }  // end( if( checking or adapting is required ) )
 
  // finally, if the father Block of LagBFunction is defined, forward the
  // Modification there; this is done, e.g., for the case where the sub-Block

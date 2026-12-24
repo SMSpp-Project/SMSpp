@@ -35,6 +35,12 @@
  * shrunk and then grown, for a minimization and a maximization inner
  * Block, the fixing deleting the linearization of a point it cuts off.
  *
+ * The Solution of a linearization in the global pool is checked to follow
+ * two removals of dynamic Variable of the inner Block, one after the
+ * other, issued alone, inside a channel and inside a channel nested in
+ * another: the linearization is kept, and the Solution written back in the
+ * inner Block gives each Variable that is left the value it had.
+ *
  * A change of the quadratic coefficients of a DQuadFunction Objective is
  * checked to update the constant of each linearization of the global pool
  * with a single point to its cost at the new coefficients, and to delete a
@@ -91,6 +97,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <list>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -2178,6 +2185,83 @@ static void test_cutoffs_and_nan( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* The inner Block has a dynamic group of three ColVariable, with values 10,
+ * 20 and 30 when a linearization is stored in the global pool; then the
+ * first one is removed, and the second of those left after it (the one
+ * with 30). The removals are issued alone (how 0), both inside a channel
+ * (how 1), or the first inside a channel nested in the one of the second
+ * (how 2), so that the LagBFunction receives them as two Modification, as
+ * one GroupModification, or as one GroupModification inside another. In
+ * all cases the linearization stays in the pool, and its Solution, written
+ * back in the inner Block, gives 20 to the only Variable left: one that has
+ * not followed the removals in the order they were issued would give it
+ * 10 or 30, or it would not be there. */
+
+static void test_pool_follows_removed_variables( int how )
+{
+ const std::string where = std::string( "dynamic Variable removed " ) +
+  ( how == 0 ? "alone" : how == 1 ? "in a channel" : "in a nested channel" );
+
+ std::list< ColVariable > d( 3 );  // outlives the Block of f
+ Fixture f;
+ f.inner->add_dynamic_variable( d , "d" );
+ f.lbf->set_par( LagBFunction::intPoolExtMem , 1 );
+ f.lbf->set_par( C05Function::intGPMaxSz , 1 );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+
+ check_at( f , { -3 , -1 } , { 0 , 1 } , where + ", before" );
+ double v = 10;
+ for( auto & dj : d ) {
+  dj.set_value( v );
+  v += 10;
+  }
+ f.lbf->store_linearization( 0 , eNoMod );
+ assert( f.lbf->is_linearization_there( 0 ) );
+
+ bool thrown = false;
+ try {
+  if( how == 0 ) {
+   f.inner->remove_dynamic_variables( d , Subset( { 0 } ) );
+   f.inner->remove_dynamic_variables( d , Subset( { 1 } ) );
+   }
+  else {
+   const auto chnl = f.inner->open_channel();
+   const auto par = Observer::make_par( eModBlck , chnl );
+   if( how == 2 )
+    f.inner->open_channel( chnl );
+   f.inner->remove_dynamic_variables( d , Subset( { 0 } ) , false , par );
+   if( how == 2 )
+    f.inner->close_channel( chnl );
+   f.inner->remove_dynamic_variables( d , Subset( { 1 } ) , false , par );
+   f.inner->close_channel( chnl );
+   }
+  }
+ catch( const std::exception & e ) {
+  thrown = true;
+  std::cout << e.what() << std::endl;
+  }
+ expect( ! thrown , where + ": the removal throws" );
+ assert( d.size() == 1 );
+
+ expect( f.lbf->is_linearization_there( 0 ) ,
+	 where + ": the linearization is deleted" );
+ if( f.lbf->is_linearization_there( 0 ) ) {
+  // another point, then the linearization of the pool, which writes its
+  // Solution in the inner Block
+  check_at( f , { 2 , 0.5 } , { 0 , 1 } , where + ", after" );
+  d.front().set_value( -1 );
+  double g[ 2 ];
+  f.lbf->get_linearization_coefficients( g , Block::INFRange , 0 );
+  expect( equal( d.front().get_value() , 20 ) , where + ": the Variable "
+	  "left has " + std::to_string( d.front().get_value() ) +
+	  " in the Solution of the pool, expected 20" );
+  }
+
+ std::cout << where << ": done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -2208,6 +2292,8 @@ int main( int argc , char ** argv )
  test_unfixing_told( true );
  test_no_solution_flush();
  test_cost_cancellation();
+ for( int how : { 0 , 1 , 2 } )
+  test_pool_follows_removed_variables( how );
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );

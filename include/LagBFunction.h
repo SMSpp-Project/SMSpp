@@ -1881,6 +1881,15 @@ class LagBFunction : public C05Function , public Block
   *
   *   in order to reduce the number of produced LagBFunctionMod.
   *
+  * - Each Solution of the global pool is adapted [see Solution::adapt()] to
+  *   every Modification that adds or removes Variable or Constraint of the
+  *   inner Block [see Modification::changes_structure()], abstract or
+  *   physical, issued alone or nested at any depth in a GroupModification,
+  *   in the order they have been issued, and before it is checked for
+  *   feasibility; one that cannot be adapted is deleted, since what it
+  *   holds only fits the inner Block as it was. Its values are then never
+  *   written on the Variable that have taken the place of the removed ones.
+  *
   * - If the intNoSol parameter is set to nonzero (true), then basically all
   *   changes made to the inner Block will result in a C05FunctionMod
   *   (actually, LagBFunctionMod) with type() == GlobalPoolRemoved and
