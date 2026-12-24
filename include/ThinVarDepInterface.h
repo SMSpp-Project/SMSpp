@@ -27,6 +27,7 @@
 #include <iterator>
 #include <vector>
 #include "Modification.h"
+#include "SMSTypedefs.h"
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- NAMESPACE ------------------------------------*/

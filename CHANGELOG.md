@@ -641,6 +641,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BoxSolver.h` includes `Block.h`, and `ThinVarDepInterface.h`
+  includes `SMSTypedefs.h`, whose `Block` and `Inf()` they use: neither
+  compiled when included first
+
 - `LagBFunction::set_par( intPushCostToOwner )` on a function whose inner
   Block holds the Lagrangian costs gives the Objective back its original
   costs before the costs are rebuilt for the new choice, and rebuilds them
