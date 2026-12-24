@@ -2727,7 +2727,7 @@ int LagBFunction::compute( bool changedvars )
   name_idx_pars( is );
 
  // a new inner Solver gets all the parameters given [see f_allCC]
- const bool new_slv = ( is != f_last_slv );
+ const bool new_slv = ! same_slv( is );
 
  // if required, check if b == 0 or not- - - - - - - - - - - - - - - - - - - -
  if( f_yb == INF ) {
@@ -3010,6 +3010,7 @@ int LagBFunction::compute( bool changedvars )
   if( ! f_allCC->empty() )
    is->set_ComputeConfig( f_allCC );
   f_last_slv = is;
+  f_last_slv_version = v_Block.front()->get_Solver_version();
   }
 
  // if some parameters have been changed, set them - - - - - - - - - - - - - -
@@ -6206,6 +6207,10 @@ void LagBFunction::compute_Lipschitz_constant( void )
  if( ! f_BS )                     // if the BoxSolver is not there yet
   f_BS = new BoxSolver;           // do it now
 
+ // the BoxSolver comes and goes, and the inner Solver stays the same one
+ // [see same_slv()]
+ const bool same = same_slv( inner_Solver() );
+
  ib->register_Solver( f_BS );     // register the BoxSolver to the inner Block
 
  // now start a loop: for each LinearFunction in the vector of Lagrangian
@@ -6236,6 +6241,8 @@ void LagBFunction::compute_Lipschitz_constant( void )
 
  // unregister the BoxSolver from the inner Block
  ib->unregister_Solver( f_BS );
+ if( same )
+  f_last_slv_version = ib->get_Solver_version();
 
  }  // end( LagBFunction::compute_Lipschitz_constant )
 

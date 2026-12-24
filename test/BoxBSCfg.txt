@@ -3,7 +3,8 @@
 #
 # A txt description of a BlockSolverConfig that registers a BoxSolver, with
 # no ComputeConfig, in addition to the Solver the Block already has; it is
-# read by tests_BendersBFunction.cpp through BBFCfg-Box.txt
+# the "extra" Configuration of BBFCfg-Box.txt and LagBFCfg-Box.txt, and
+# tests_LagBFunction.cpp also gives it to set_lazy_inner_BlockSolverConfig()
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

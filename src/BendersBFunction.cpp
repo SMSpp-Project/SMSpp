@@ -1230,7 +1230,7 @@ void BendersBFunction::push_parameters( Solver * solver )
 
  // a new Solver gets them all, the same one only what has changed: f_CC is
  // differential, so that what it does not have is left as it is
- if( f_CC_changed || ( solver != f_last_solver ) ) {
+ if( f_CC_changed || ( ! same_solver( solver ) ) ) {
   if( ! f_CC.empty() )
    solver->set_ComputeConfig( & f_CC );
   f_CC_changed = false;
@@ -3044,7 +3044,7 @@ int BendersBFunction::compute( bool changedvars ) {
  // it is a final one: after a stop on a limit, or an error, the Solver is
  // asked again, so that it can go on from where it stopped
  if( ( ! changedvars ) && f_constraints_are_updated && ( ! f_solver_changed )
-     && ( solver == f_last_solver ) &&
+     && same_solver( solver ) &&
      ( ( f_solver_status == Solver::kOK ) ||
        ( f_solver_status == Solver::kUnbounded ) ||
        ( f_solver_status == Solver::kInfeasible ) ) ) {
@@ -3084,6 +3084,7 @@ int BendersBFunction::compute( bool changedvars ) {
  // TODO can we assume that the variables of the sub-Block haven't changed?
  f_solver_status = solver->compute( true );
  f_last_solver = solver;
+ f_last_solver_version = v_Block.front()->get_Solver_version();
  f_solver_changed = false;
 
  // an "unbounded" inner Block that the phase one finds infeasible is so

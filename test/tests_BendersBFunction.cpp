@@ -1552,6 +1552,18 @@ static void test_parameters_before_Solver( void )
 	 recorded( rs2->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) ,
 	 "the Solver chosen by intSolverIndex did not get the parameters" );
 
+ // a Solver unregistered and registered again, whose parameters may have
+ // been changed meanwhile, is a new one even at the same address (as one
+ // deleted and another allocated there): it gets them all again
+ f.inner->unregister_Solver( rs2 );
+ rs2->set_par( Solver::intMaxIter , 99 );
+ f.inner->register_Solver( rs2 );
+ rs2->f_int.clear();
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( recorded( rs2->f_int , idx( Solver::intMaxIter ) , 7 ) ,
+	 "a Solver registered again at the same address did not get the "
+	 "parameters" );
+
  // a reset needs no Solver, and forgets those kept for it
  {
   Fixture g( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,

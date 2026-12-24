@@ -116,6 +116,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generic names collide with nothing, for the installers of the modules,
   which otherwise download them from the umbrella
 
+- `Block::get_Solver_version()`, a number that grows each time a `Solver`
+  is registered, unregistered or replaced in the `Block`, so that one who
+  keeps a pointer to a registered `Solver` can tell a new one allocated at
+  the address of a deleted one
+
 - `ThinComputeInterface::set_value_estimate( lo , up )`: the caller tells
   the next `compute()` that the value it computes (the optimal value of the
   `Objective` of the `Block`, for a `Solver`; the value at the current
@@ -1068,6 +1073,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LagBFunction::set_par()` of a NaN `dblUpCutOff`, `dblLwCutOff` or
   `dblAbsAcc` after a value gives the inner Solver back no cutoff and no
   absolute accuracy, and left it the old ones
+
+- `BendersBFunction` takes a `Solver` of the inner `Block` for the one of
+  the last solve only if `Block::get_Solver_version()` is also the same:
+  a new `Solver` at the address of a deleted one (as the recovery `Solver`
+  of `BendersDecompositionSolver`) got only the changed parameters, and
+  `compute( false )` could give the status of the old one without solving
+
+- `LagBFunction` takes its inner `Solver` for the one it last gave the
+  parameters only if `Block::get_Solver_version()` of the inner `Block`
+  is also the same (the `BoxSolver` of the Lipschitz constant, which comes
+  and goes, aside): a new `Solver` at the address of a deleted one did not
+  get them
 
 - `BendersBFunction` writes NaN as all the dual values of the inner `Block`
   before asking them, and a dual value that the `Solver` has not written

@@ -2507,6 +2507,18 @@ static void test_parameters_new_Solver( void )
 				       ThinComputeInterface::intMaxIter ) ) );
  assert( f.lbf->compute() == Solver::kOK );
  check( s1 , 88 , "the new inner Solver" );
+
+ // the same Solver unregistered and registered again, whose parameters may
+ // have changed meanwhile, is a new one even at the same address (as one
+ // deleted and another allocated there): it gets them all again
+ f.inner->unregister_Solver( s1 );
+ s1->set_par( Solver::intMaxIter , 5 );
+ f.inner->register_Solver( s1 );
+ s1->ints.clear();
+ assert( f.lbf->compute() == Solver::kOK );
+ expect( s1->ints[ Solver::intMaxIter ] == 88 ,
+	 "the inner Solver registered again has intMaxIter " +
+	 std::to_string( s1->ints[ Solver::intMaxIter ] ) );
  const double expected = closed_form( { -1 , 0.25 } , { 0 , 1 } );
  expect( equal( f.lbf->get_value() , expected ) ,
 	 "with the new inner Solver l( y ) = " +
@@ -2592,9 +2604,9 @@ static void test_parameters_new_Solver( void )
   k.inner->unregister_Solvers( true );
   k.inner->register_Solver( new FakeSolver );
   auto lb = dynamic_cast< BlockSolverConfig * >(
-			      Configuration::deserialize( "LagBFBSCfg-Box.txt" ) );
+			      Configuration::deserialize( "BoxBSCfg.txt" ) );
   if( ! lb ) {
-   expect( false , "LagBFBSCfg-Box.txt is not a BlockSolverConfig" );
+   expect( false , "BoxBSCfg.txt is not a BlockSolverConfig" );
    return;
    }
   k.lbf->set_lazy_inner_BlockSolverConfig( lb );
@@ -2673,9 +2685,9 @@ static void test_lazy_index_and_log( void )
  auto old = new RenameBoxSolver;
  k.inner->register_Solver( old );
  auto lb = dynamic_cast< BlockSolverConfig * >(
-			      Configuration::deserialize( "LagBFBSCfg-Box.txt" ) );
+			      Configuration::deserialize( "BoxBSCfg.txt" ) );
  if( ! lb ) {
-  expect( false , "LagBFBSCfg-Box.txt is not a BlockSolverConfig" );
+  expect( false , "BoxBSCfg.txt is not a BlockSolverConfig" );
   return;
   }
  k.lbf->set_lazy_inner_BlockSolverConfig( lb );

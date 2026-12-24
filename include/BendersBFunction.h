@@ -2567,11 +2567,18 @@ void print( std::ostream & output ) override {
  /**< Set by any Modification of the sub-Block that is not ignored, by a
   * new ComputeConfig and by intSolverIndex; compute( false ) returns the
   * status of the last solve without solving again only if this is false,
-  * the Solver is the same [see f_last_solver], no parameter of it has
+  * the Solver is the same [see same_solver()], no parameter of it has
   * changed [see f_CC] and the status is final [see compute()]. */
 
  Solver * f_last_solver = nullptr;
  ///< the Solver of the sub-Block at the last solve, nullptr if none
+
+ unsigned long f_last_solver_version = 0;
+ ///< the Block::get_Solver_version() of the sub-Block at the last solve
+ /**< A Solver of the sub-Block is the one of the last solve only if both
+  * its address and this version are the same [see same_solver()]: a Solver
+  * deleted by someone else and a new one allocated at its address are
+  * thus told apart. */
 
  ComputeConfig f_CC;
  ///< the parameters given to the Solver of the sub-Block
@@ -3396,6 +3403,15 @@ void print( std::ostream & output ) override {
   * changed or if \p solver is not the one of the last solve. */
 
  void push_parameters( Solver * solver );
+
+/*--------------------------------------------------------------------------*/
+ /// whether solver is the Solver of the sub-Block at the last solve
+
+ bool same_solver( Solver * solver ) const {
+  return( ( solver == f_last_solver ) && ( ! v_Block.empty() ) &&
+          ( v_Block.front()->get_Solver_version() ==
+            f_last_solver_version ) );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// writes NaN as the dual value of every Constraint of the sub-Block
