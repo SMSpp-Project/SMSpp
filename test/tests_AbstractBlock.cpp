@@ -1769,6 +1769,60 @@ static void test_read_lock_after_a_wait( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A BlockLock gives the lock back exactly once, also when an exception
+ * leaves its scope, takes nothing when the owner owns the Block already, and
+ * tells when the lock cannot be taken [see BlockLock]. */
+
+static void test_block_lock( void )
+{
+ AbstractBlock block;
+ const int owner = 0;
+ const int other = 0;
+
+ // a read-write lock given back by an exception
+ try {
+  BlockLock lck( & block , & owner );
+  assert( lck && lck.owns_lock() && block.is_owned_by( & owner ) );
+  throw( std::runtime_error( "out" ) );
+  }
+ catch( const std::runtime_error & ) {}
+ assert( ! block.is_owned_by( & owner ) );
+ assert( block.lock( & other ) );
+ block.unlock( & other );
+
+ // a read-only lock given back by an explicit unlock(), only once
+ {
+  BlockLock lck( & block , & owner , true );
+  assert( lck && lck.owns_lock() );
+  assert( ! block.lock( & other ) );  // read-locked by this very thread
+  lck.unlock();
+  assert( ( ! lck ) && ( ! lck.owns_lock() ) );
+  lck.unlock();
+  }
+ assert( block.lock( & other ) );
+ block.unlock( & other );
+
+ // an owner that owns the Block already takes nothing, and keeps it
+ assert( block.lock( & owner ) );
+ {
+  BlockLock lck( & block , & owner );
+  assert( lck && ( ! lck.owns_lock() ) );
+  }
+ assert( block.is_owned_by( & owner ) );
+
+ // the lock of another entity of this thread cannot be taken
+ {
+  BlockLock lck( & block , & other );
+  assert( ( ! lck ) && ( ! lck.owns_lock() ) );
+  }
+ assert( block.is_owned_by( & owner ) );
+ block.unlock( & owner );
+
+ std::cout << "BlockLock: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* set_objective() on a Block that has one replaces it: the new one is the
  * Objective of the Block and knows it, and the old one is left to whoever
  * made it, not deleted [see Block::set_objective()]. */
@@ -3386,6 +3440,7 @@ int main( int argc , char ** argv )
  test_check_of_a_Solution_that_throws();
  test_check_of_a_Solution_larger_than_the_Block_one();
  test_read_lock_after_a_wait();
+ test_block_lock();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
  test_dual_of_an_LP( Objective::eMin );

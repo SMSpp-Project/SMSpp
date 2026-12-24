@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BlockLock`, in `Block.h`: a scoped lock of a `Block` that takes the
+  `lock()` (or the `read_lock()`) on behalf of an owner unless the owner
+  already owns the `Block`, as the comments to `Block::is_owned_by()`
+  advise, and gives it back exactly once, by `unlock()` or by its
+  destructor, hence also when an exception leaves the stretch; `operator
+  bool()` tells if the `Block` can be used, `owns_lock()` if the lock has
+  to be given back; `tests_AbstractBlock` checks it
+
 - `MasterProblemBlock::get_vertical_count( k )`, the number of vertical
   rows in the bundle of the k-th hard component, the twin of
   `get_diagonal_count( k )`; `get_vertical_count()` is their sum, and the
@@ -661,6 +669,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `Solver::get_Solution()` and `CDASolver::get_Solution()` give the lock of
+  the `Block` back also when writing the solution throws, take none (and so
+  give none back) when the `Solver` owns the `Block` already, where they
+  gave back the lock of its owner, and throw `std::runtime_error` when the
+  `Block` cannot be locked; `BendersBFunction::compute()` unlocks the inner
+  `Block` also when updating the constraints throws
 
 - `Block::unlock()` forgets the thread of the owner: the one of a former
   owner stayed recorded, and a `lock()` or `read_lock()` from that thread,

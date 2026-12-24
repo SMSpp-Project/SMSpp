@@ -2140,15 +2140,15 @@ int BendersBFunction::compute( bool changedvars ) {
  if( changedvars || ( ! f_constraints_are_updated ) ) {
   // update the constraints
 
-  // try to lock the inner Block: if this does not work
-  auto owned = v_Block.front()->is_owned_by( f_id );
-  if( ( ! owned ) && ( ! v_Block.front()->lock( f_id ) ) )
-   return( kError );     // that's clearly an error
+  // try to lock the inner Block: if this does not work, that's clearly
+  // an error; it is unlocked also if updating the constraints throws
+  BlockLock lck( v_Block.front() , f_id );
+  if( ! lck )
+   return( kError );
 
   update_constraints();
 
-  if( ! owned )
-   v_Block.front()->unlock( f_id );  // unlock the inner Block
+  lck.unlock();  // unlock the inner Block
  }
 
  // the phase one is asked anew at the new point [see phase_one_cut()], and

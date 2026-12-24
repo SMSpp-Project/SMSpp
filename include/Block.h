@@ -1742,6 +1742,9 @@ class Block : public Observer {
  *     THAT ALL LOCK/UNLOCK STRETCHES THAT MAY THROW EXCEPTION SHOULD
  *     BE ENCLOSED INSIDE A try - catch BLOCK OR ANALOGOUS CONSTRUCT
  *
+ * the simplest such construct being a BlockLock, which gives the lock back
+ * however its scope is left [see BlockLock].
+ *
  * While all this is mostly useful for asynchronous approaches, in general
  * even in a synchronous setting it may not be trivial to ensure that
  * different parts of a complex solution process "agree" on what kind of
@@ -1872,7 +1875,10 @@ class Block : public Observer {
   *
   * Of course, this puts the onus on the entity that originally write
   * lock()d the Block not to release the lock while any of the involved
-  * [sub-]Solver need to keep it. */
+  * [sub-]Solver need to keep it.
+  *
+  * Both schemes are implemented by the class BlockLock, which also gives
+  * the lock back when an exception leaves the stretch [see BlockLock]. */
 
  bool is_owned_by( const void * owner ) { return( f_owner == owner ); }
 
@@ -8835,6 +8841,116 @@ struct Block::methods_factory_accessor<
   return( Block::queries_dbl2_factory() );
  }
 };
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- CLASS BlockLock -----------------------------*/
+/*--------------------------------------------------------------------------*/
+/// a scoped lock of a Block, given back however the scope is left
+/** The class BlockLock implements as a scoped object the call scheme that
+ * the comments to Block::is_owned_by() advise: the constructor lock()s the
+ * Block on behalf of an owner, or read_lock()s it, unless the owner already
+ * owns it, and the lock so taken is given back exactly once, either by an
+ * explicit call to unlock() or by the destructor. Hence, the lock is given
+ * back also when an exception crosses the scope of the BlockLock, which is
+ * what the comments to the lock/unlock mechanism of Block require of every
+ * lock/unlock stretch that may throw. A typical use is
+ *
+ *     BlockLock lck( block , me );         // or ( block , me , true )
+ *     if( ! lck )                          // to only read_lock() it
+ *      < something happens, typically a disaster >
+ *
+ *     < block is mine, do whatever I want with it, throw included >
+ *
+ *     lck.unlock();  // only if needed at this point: else, the destructor
+ *
+ * where the explicit unlock() serves when the Block has to be given back
+ * at a precise point, say before a mutex is released or before another
+ * entity has to lock() it in turn. Since read-only locks are counted per
+ * thread [see Block::read_unlock()], a BlockLock that read_lock()s a Block
+ * has to be unlock()-ed, or destroyed, by the thread that constructed it. */
+
+class BlockLock {
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- PUBLIC PART OF BlockLock -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ public:
+
+/*--------------------------------------------------------------------------*/
+ /// lock (or read_lock) block on behalf of owner, unless owner owns it
+ /** If \p block is already owned by \p owner [see Block::is_owned_by()],
+  * nothing is done, and the BlockLock will give nothing back. Otherwise,
+  * \p block is lock()-ed by \p owner, or read_lock()-ed if \p read is
+  * true, and the BlockLock will give the lock back if it has obtained it.
+  * Whether \p block can now be used is told by operator bool(). */
+
+ BlockLock( Block * block , const void * owner , bool read = false )
+  : f_block( block ) , f_owner( owner ) , f_read( read ) ,
+    f_ok( block->is_owned_by( owner ) ) {
+  if( ! f_ok )
+   f_ok = f_mine = ( read ? block->read_lock() : block->lock( owner ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the lock back, if the BlockLock has taken it and still has it
+ /** An error in giving the lock back (which can only come from someone
+  * else having unlock()-ed the Block meanwhile) cannot be reported by a
+  * destructor, which therefore ignores it; unlock() reports it. */
+
+ ~BlockLock() {
+  try {
+   unlock();
+   }
+  catch( ... ) {}
+  }
+
+ BlockLock( const BlockLock & ) = delete;
+ BlockLock & operator=( const BlockLock & ) = delete;
+
+/*--------------------------------------------------------------------------*/
+ /// true if the Block can be used, being owned already or locked now
+
+ explicit operator bool( void ) const { return( f_ok ); }
+
+/*--------------------------------------------------------------------------*/
+ /// true if the BlockLock has taken the lock, and has still to give it back
+
+ bool owns_lock( void ) const { return( f_mine ); }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the lock back now, if the BlockLock has taken it
+ /** Gives the lock back if the BlockLock has taken it in the constructor
+  * and not yet given it back, and does nothing otherwise, so that it can be
+  * called any number of times; after it the Block can no longer be used
+  * [see operator bool()], unless it was owned already. */
+
+ void unlock( void ) {
+  if( ! f_mine )
+   return;
+  f_mine = false;
+  f_ok = false;
+  if( f_read )
+   f_block->read_unlock();
+  else
+   f_block->unlock( f_owner );
+  }
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- PRIVATE PART OF BlockLock -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ private:
+
+ Block * f_block;       ///< the Block
+ const void * f_owner;  ///< the owner on whose behalf it is lock()-ed
+ bool f_read;           ///< true if it is read_lock()-ed
+ bool f_ok;             ///< true if the Block can be used
+ bool f_mine = false;   ///< true if the lock has to be given back
+
+/*--------------------------------------------------------------------------*/
+
+ };  // end( class( BlockLock ) )
 
 /*--------------------------------------------------------------------------*/
 /*---------------------------- CLASS BlockMod ------------------------------*/

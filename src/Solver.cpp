@@ -215,20 +215,23 @@ Solver::OFValue Solver::get_var_value( void ) {
 
 Solution * Solver::get_Solution( Configuration * solc )
 {
- if( this->has_var_solution() ) {
-  f_Block->lock( f_id );
+ const bool has_sol = this->has_var_solution();
+ if( ( ! has_sol ) && ( ! this->has_var_direction() ) )
+  return( nullptr );
+
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  throw( std::runtime_error( "Solver::get_Solution: unable to lock the "
+			     "Block" ) );
+
+ if( has_sol )
   this->get_var_solution( solc );
-  }
  else
-  if( this->has_var_direction() ) {
-   f_Block->lock( f_id );
-   this->get_var_direction( solc );
-   }
-  else
-   return( nullptr );
+  this->get_var_direction( solc );
 
  auto sol = f_Block->get_Solution( solc , false );
- f_Block->unlock( f_id );
+ lck.unlock();
  return( sol );
  }
 
