@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `FlagLock`, a scoped active lock on a `std::atomic_flag`, which clears it
-  however the scope is left, also by an exception
+  by `unlock()` or however the scope is left, also by an exception
 
 - `BlockLock`, in `Block.h`: a scoped lock of a `Block` that takes the
   `lock()` (or the `read_lock()`) on behalf of an owner unless the owner

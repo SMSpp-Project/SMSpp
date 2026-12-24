@@ -336,13 +336,13 @@ using KD_c_Vec_List_p_Const = const boost::multi_array< List_p_Const , K >;
 /*--------------------------------------------------------------------------*/
 /// a scoped active lock on a std::atomic_flag
 /** The object spins on the std::atomic_flag until it sets it, and clears it
- * when it is destroyed, so that the flag is given back however the scope is
- * left, also by an exception (say, the std::bad_alloc of a push_back()):
+ * when it is destroyed, unless unlock() has cleared it already, so that the
+ * flag is given back however the scope is left, also by an exception (say,
+ * the std::bad_alloc of a push_back()):
  *
- *     {
- *      FlagLock lck( f_mod_lock );
- *      v_mod.push_back( mod );
- *      }
+ *     FlagLock lck( f_mod_lock );
+ *     v_mod.push_back( mod );
+ *     lck.unlock();  // or at the end of the scope
  *
  * The flags protecting short critical sections, such as the one of the
  * queue of the Modification of a Solver, are meant to be taken this way. */
@@ -357,10 +357,19 @@ class FlagLock {
   FlagLock( const FlagLock & ) = delete;
   FlagLock & operator=( const FlagLock & ) = delete;
 
-  ~FlagLock() { f_flag.clear( std::memory_order_release ); }
+  ~FlagLock() { unlock(); }
+
+  /// clears the flag, if it is still held
+  void unlock( void ) {
+   if( f_held ) {
+    f_flag.clear( std::memory_order_release );
+    f_held = false;
+    }
+   }
 
  private:
   std::atomic_flag & f_flag;  ///< the flag that is held
+  bool f_held = true;         ///< true until the flag is cleared
  };
 
 } // end( namespace SMS_di_unipi_it )
