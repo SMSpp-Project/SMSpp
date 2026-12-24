@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MasterProblemBlock::get_vertical_count( k )`, the number of vertical
+  rows in the bundle of the k-th hard component, the twin of
+  `get_diagonal_count( k )`; `get_vertical_count()` is their sum, and the
+  tester of `tests/SMS++/MasterProblemBlock` checks both against its data
+
+- `C05SumFunction::set_equal_shares()`, which shares out an absolute
+  accuracy asked of the group (`dblAbsAcc`, `dblAAccLin`, `dblAAccMlt`) in
+  equal parts among its members instead of in proportion to what each of
+  them was worth at its last evaluation, the default; a setter and not a
+  parameter, since every int parameter of the group goes to the members;
+  `tests_C05SumFunction` checks both shares
+
 - `SMSpp_resolve_class()`, which `Block::new_Block()` and
   `Solver::new_Solver()` call with a class that no plugin has, before they
   throw as before: if the map of the classes of the modules has it, a line

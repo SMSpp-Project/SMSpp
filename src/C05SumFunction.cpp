@@ -759,12 +759,13 @@ std::vector< double > C05SumFunction::accuracy_shares( void )
   * equal parts are used until there is one, or when what the members are
   * worth says nothing (one of them is infinite, or they are all worth
   * nothing). No member is left without a share, whatever it is worth: a
-  * share of zero would ask it for an exact answer. */
+  * share of zero would ask it for an exact answer. With set_equal_shares()
+  * the parts are equal anyway. */
 
  const auto k = v_members.size();
  std::vector< double > shares( k , 1.0 / double( k ) );
 
- if( v_last.size() != k )
+ if( f_equal_shares || ( v_last.size() != k ) )
   return( shares );
 
  double total = 0;

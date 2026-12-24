@@ -13,7 +13,9 @@
  *
  * The tests then check what the sum computes: its value and its
  * linearization are the sums of those of the members, a member with no
- * Variable included, and what the sum does not allow is rejected.
+ * Variable included, the share of an absolute accuracy that each member is
+ * given, proportional or equal, and what the sum does not allow is
+ * rejected.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -311,6 +313,59 @@ static void test_sum_of_linear( void )
  assert( one.get_num_active_var() == 0 );
  assert( one.compute( true ) == Function::kOK );
  assert( one.get_value() == -7 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a LinearFunction that writes down the dblAbsAcc it is given
+
+class AbsAccRecorder : public LinearFunction
+{
+ public:
+
+ using LinearFunction::LinearFunction;
+ using LinearFunction::set_par;
+
+ void set_par( idx_type par , double value ) override {
+  if( par == dblAbsAcc )
+   f_abs = value;
+  LinearFunction::set_par( par , value );
+  }
+
+ double f_abs = -1;  ///< the last dblAbsAcc given
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The absolute accuracy asked of the sum is shared out among the members:
+ * in equal parts at the first compute(), when what they are worth is not
+ * known, then in proportion to what each of them was worth, and in equal
+ * parts again after set_equal_shares(). */
+
+static void test_accuracy_shares( void )
+{
+ std::vector< ColVariable > x( 1 );
+ x[ 0 ].set_value( 1 );
+
+ AbsAccRecorder big( { { & x[ 0 ] , 99 } } , 1 );  // worth 100
+ AbsAccRecorder small( {} , 1 );                   // worth 1
+
+ C05SumFunction sum( { & big , & small } , false );
+ sum.set_par( Function::dblAbsAcc , 1e-3 );
+
+ assert( sum.compute( true ) == Function::kOK );
+ assert( ( big.f_abs == 5e-4 ) && ( small.f_abs == 5e-4 ) );
+
+ // proportional, with the floor 1 / ( 10 k ) of a share
+ assert( sum.compute( true ) == Function::kOK );
+ assert( big.f_abs > 9 * small.f_abs );
+ assert( std::abs( big.f_abs + small.f_abs - 1e-3 ) <= 1e-15 );
+
+ sum.set_equal_shares();
+ assert( sum.compute( true ) == Function::kOK );
+ assert( ( big.f_abs == 5e-4 ) && ( small.f_abs == 5e-4 ) );
+
+ sum.set_equal_shares( false );
+ assert( sum.compute( true ) == Function::kOK );
+ assert( big.f_abs > 9 * small.f_abs );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -618,6 +673,7 @@ int main( void )
 
  test_value_and_linearization();
  test_sum_of_linear();
+ test_accuracy_shares();
  test_what_is_not_allowed();
 
  std::cout << "All tests passed!!" << std::endl;

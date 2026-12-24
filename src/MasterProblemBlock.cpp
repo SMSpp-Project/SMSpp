@@ -3420,20 +3420,31 @@ bool MasterProblemBlock::is_subgradient( int k , int slot ) const
 
 /*--------------------------------------------------------------------------*/
 
+int MasterProblemBlock::get_vertical_count( int k ) const
+{
+ if( k < 0 || k >= int( HardCmps.size() ) )
+  return( 0 );
+ const auto pfb =
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ if( ! pfb )
+  return( 0 );
+ auto & pf = const_cast< PolyhedralFunctionBlock * >( pfb )
+                 ->get_PolyhedralFunction();
+ const auto n = pf.get_nrows();
+ int total = 0;
+ for( PolyhedralFunction::Index i = 0 ; i < n ; ++i )
+  if( pf.is_row_vertical( i ) )
+   ++total;
+ return( total );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int MasterProblemBlock::get_vertical_count( void ) const
 {
  int total = 0;
- for( const auto * b : HardCmps ) {
-  const auto pfb = memo_cast< const PolyhedralFunctionBlock * >( b );
-  if( ! pfb )
-   continue;
-  auto & pf = const_cast< PolyhedralFunctionBlock * >( pfb )
-                  ->get_PolyhedralFunction();
-  const auto n = pf.get_nrows();
-  for( PolyhedralFunction::Index i = 0 ; i < n ; ++i )
-   if( pf.is_row_vertical( i ) )
-    ++total;
-  }
+ for( int k = 0 ; k < int( HardCmps.size() ) ; ++k )
+  total += get_vertical_count( k );
  return( total );
  }
 

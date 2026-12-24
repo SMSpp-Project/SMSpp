@@ -1159,11 +1159,21 @@ class MasterProblemBlock : public Block {
 
 /*--------------------------------------------------------------------------*/
  /// returns the total number of vertical (feasibility) cuts across all B^k
- /** Scans every HardCmps[k] and counts the rows i for which
-  * PolyhedralFunction::is_row_vertical(i) is true, returning the global
-  * tally. O(sum_k get_bundle_size(k)). */
+ /** The sum over k of get_vertical_count( k ), i.e., the number of rows of
+  * every HardCmps[ k ] for which PolyhedralFunction::is_row_vertical() is
+  * true. O(sum_k get_bundle_size(k)). */
 
  [[nodiscard]] int get_vertical_count( void ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// returns the number of *vertical* rows in B^k, the cuts of HardCmps[ k ]
+ /** The rows of HardCmps[ k ] for which
+  * PolyhedralFunction::is_row_vertical() is true, i.e., the feasibility
+  * cuts of the k-th component, the complement of get_diagonal_count( k ) in
+  * get_bundle_size( k ); 0 if k is not the index of a hard component.
+  * O(get_bundle_size(k)). */
+
+ [[nodiscard]] int get_vertical_count( int k ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns the number of *diagonal* rows in B^k, the cuts of HardCmps[ k ]

@@ -352,6 +352,18 @@ class C05SumFunction : public C05Function , public Observer
  void set_seed( unsigned int seed ) { f_rnd.seed( seed ); }
 
 /*--------------------------------------------------------------------------*/
+ /// whether the absolute accuracies are shared out in equal parts
+ /** An absolute accuracy asked of the group (dblAbsAcc, dblAAccLin and
+  * dblAAccMlt) is split among the members, whose errors add up. By default
+  * the share of member h is proportional to what it was worth at its last
+  * evaluation [see accuracy_shares()]; with true, each of the k members is
+  * given 1 / k of it, whatever it is worth. The choice is not a parameter
+  * of the group because every int parameter is handed down to the members,
+  * and it is made by whoever forms the groups. */
+
+ void set_equal_shares( bool equal = true ) { f_equal_shares = equal; }
+
+/*--------------------------------------------------------------------------*/
 /*--------------- METHODS FOR HANDLING THE PARAMETERS ----------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -767,6 +779,11 @@ class C05SumFunction : public C05Function , public Observer
 
  std::mt19937 f_rnd;
  ///< the generator of the vectors [see set_seed()]
+
+ bool f_equal_shares = false;
+ ///< true if the absolute accuracies are shared out in equal parts rather
+ ///< than in proportion to what the members are worth
+ ///< [see set_equal_shares()]
 
  Index f_solo = Inf< Index >();
  ///< when < Inf, the current linearization is the vertical one of this
