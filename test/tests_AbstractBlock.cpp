@@ -1895,6 +1895,43 @@ static void test_lock_that_throws( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* The lock of a Block can be given back by another thread than the one that
+ * has taken it: a read-write lock by unlock(), which is thread-independent,
+ * and a read-only one by the last reader, which need not be the first [see
+ * Block::unlock() and Block::read_unlock()]. */
+
+static void test_unlock_from_another_thread( void )
+{
+ AbstractBlock block;
+ const int owner = 0;
+
+ assert( block.lock( & owner ) );
+ std::thread( [ & block , & owner ]() { block.unlock( & owner ); } ).join();
+ assert( block.lock( & owner ) );  // the Block is free again
+ block.unlock( & owner );
+
+ assert( block.read_lock() );  // the first reader, this thread
+ std::atomic< int > step( 0 );
+ std::thread last( [ & block , & step ]() {
+  assert( block.read_lock() );  // the second reader
+  step = 1;
+  while( step != 2 )
+   std::this_thread::yield();
+  block.read_unlock();          // the last reader
+  } );
+ while( step != 1 )
+  std::this_thread::yield();
+ block.read_unlock();
+ step = 2;
+ last.join();
+ assert( block.lock( & owner ) );  // the Block is free again
+ block.unlock( & owner );
+
+ std::cout << "unlock from another thread: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* set_objective() on a Block that has one replaces it: the new one is the
  * Objective of the Block and knows it, and the old one is left to whoever
  * made it, not deleted [see Block::set_objective()]. */
@@ -3718,6 +3755,7 @@ int main( int argc , char ** argv )
  test_read_lock_after_a_wait();
  test_block_lock();
  test_lock_that_throws();
+ test_unlock_from_another_thread();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
  test_dual_of_an_LP( Objective::eMin );

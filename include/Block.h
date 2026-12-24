@@ -122,6 +122,7 @@
 #include <filesystem>
 #include <list>
 #include <netcdf>
+#include <semaphore>
 #include <span>
 #include <type_traits>
 
@@ -1983,7 +1984,7 @@ class Block : public Observer {
     // this may still fail because in order to own a Block all of its
     // sub-Block must also be owned: try to do that
 
-    f_mutex.lock();  // first of all, lock the mutex: this is a bit weird
+    f_mutex.acquire();  // first of all, lock the mutex: this is a bit weird
     // because the Block should be "free", but it is done
     // immediately so that other Block willing to take ownership from
     // different threads can sleep on the mutex even during the potentially
@@ -1998,7 +1999,7 @@ class Block : public Observer {
      }
     catch( ... ) {
      f_owner = nullptr;
-     f_mutex.unlock();
+     f_mutex.release();
      throw;
      }
 
@@ -2009,7 +2010,7 @@ class Block : public Observer {
 
     // it was not possible to lock all the sub-Block;
     f_owner = nullptr;  // release ownership of the Block
-    f_mutex.unlock();   // release the mutex
+    f_mutex.release();   // release the mutex
     return( false );    // failed to lock the Block
     }
    else  // an owner already existed
@@ -2070,7 +2071,7 @@ class Block : public Observer {
      // runs in a different thread, or it is a bunch of read-locks, all of
      // which run in a different thread
 
-     f_mutex.lock();  // first of all, lock the mutex
+     f_mutex.acquire();  // first of all, lock the mutex
      // one expects the mutex to be locked, so that the thread will go to
      // sleep; in the weird case where the entity having taken ownership of
      // the Block has not succeeded to lock the mutex already, the next step
@@ -2088,7 +2089,7 @@ class Block : public Observer {
        }
       catch( ... ) {
        f_owner = nullptr;
-       f_mutex.unlock();
+       f_mutex.release();
        throw;
        }
 
@@ -2099,7 +2100,7 @@ class Block : public Observer {
 
       // it was not possible to lock all the sub-Block;
       f_owner = nullptr;  // release ownership of the Block
-      f_mutex.unlock();   // release the mutex
+      f_mutex.release();   // release the mutex
       return( false );    // failed to lock the Block
       }
      else {
@@ -2108,7 +2109,7 @@ class Block : public Observer {
       // the only solution is to give up the mutex to allow it do that,
       // and then repeat everything (try the atomic swap, fail, go to
       // sleep on the mutex, rinse and repeat)
-      f_mutex.unlock();
+      f_mutex.release();
       }
      }
    }  // end infinite loop
@@ -2158,7 +2159,7 @@ class Block : public Observer {
   // an owner running in it, and they would fail rather than wait
   f_owner_thread_id = std::thread::id();
   f_owner = nullptr;  // release ownership of the Block
-  f_mutex.unlock();   // release the mutex
+  f_mutex.release();   // release the mutex
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2225,7 +2226,7 @@ class Block : public Observer {
     // immediately release the active lock on v_owners
     f_owner = ReadOnlyLock();
 
-    f_mutex.lock();  // lock the mutex: this is a bit weird because the
+    f_mutex.acquire();  // lock the mutex: this is a bit weird because the
     // Block is surely "free", but it is done
     // immediately so that other Block willing to take a read-write lock from
     // different threads can sleep on the mutex even during the potentially
@@ -2291,11 +2292,11 @@ class Block : public Observer {
     if( f_owner_thread_id == std::this_thread::get_id() )
      return( false );  // the only recourse is to fail
 
-    f_mutex.lock();  // go to sleep on the mutex, which should be locked
+    f_mutex.acquire();  // go to sleep on the mutex, which should be locked
     // once woken up, release the mutex at once: it belongs to whoever gets
     // the Block next, possibly this very read-lock as the first reader,
     // which locks it again; then go try again your luck with the lock
-    f_mutex.unlock();
+    f_mutex.release();
     }
    }  // end infinite loop
   }  // end( read-lock() )
@@ -7624,7 +7625,7 @@ class Block : public Observer {
      // if there are no longer readers for the Block
      if( v_owners.empty() ) {
       f_owner = nullptr;  // entirely release the lock
-      f_mutex.unlock();   // release the mutex
+      f_mutex.release();   // release the mutex
       break;
       }
      }
@@ -8510,7 +8511,15 @@ class Block : public Observer {
  std::atomic< std::thread::id > f_owner_thread_id;
  ///< the thread::id of the owner
 
- std::mutex f_mutex;            ///< the std::mutex of this Block
+ std::binary_semaphore f_mutex{ 1 };
+ ///< the "mutex" of this Block, on which the would-be owners sleep
+ /**< f_mutex is taken by the first lock() or read_lock() of the Block and
+  * given back by the unlock() or by the last read_unlock(), which may run
+  * in another thread than the one that has taken it: a read-write unlock()
+  * is thread-independent, and the last of the readers need not be the
+  * first. A std::mutex must be unlocked by the thread that has locked it,
+  * hence f_mutex is a std::binary_semaphore, which any thread can
+  * release(). */
 
  Vec_Block v_Block;
  ///< vector of pointers of the nested blocks inside the Block

@@ -983,6 +983,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Block` under its active lock, while the threads that push into it raced
   with the clear
 
+- The mutex of a `Block`, on which the would-be owners sleep, is a
+  `std::binary_semaphore` rather than a `std::mutex`: it is taken by the
+  first `lock()` or `read_lock()` and given back by `unlock()`, which is
+  thread-independent, or by the last `read_unlock()`, whose reader need not
+  be the first, hence possibly by another thread than the one that has
+  taken it, which a `std::mutex` does not allow (say, a
+  `LagrangianDualSolver` whose `compute()` runs by `compute_async()` and
+  unlocks the components that the caller has locked); `tests_AbstractBlock`
+  checks it
+
 - The active lock on the queue of the `Modification` of a `Solver` is
   given back also when an operation under it throws: a `std::bad_alloc` of
   the `push_back()` in `Solver::add_Modification()` left the flag set, and
