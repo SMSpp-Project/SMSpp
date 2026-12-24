@@ -5814,6 +5814,24 @@ class Block : public Observer {
  [[nodiscard]] Modification::ModConcern concerned( void ) const override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// true if all those listening to the Block take a VariableGroupMod whole
+ /** True if each of those who read the removal of Variable
+  * (Modification::eModVarSet) among the Block itself [see concerned_by()],
+  * its Solver [see Solver::concerned_by()] and those listening to its
+  * father also reads Modification::eVariableOp, i.e., takes a
+  * VariableGroupMod whole: then a VariableGroupMod of removed Variable
+  * needs not carry the Modification of the Constraint (linear, quadratic,
+  * conic or other) and of the Objective they are active in, since whoever
+  * gets it deletes the columns, and the coefficients with them, and the
+  * Block may remove the Variable from all that "stuff" without any
+  * Modification [see remove_dynamic_variables()]. If any of them does not
+  * declare it, the answer is false and the individual Modification are
+  * issued as usual. A Block that passes its Modification to others than its
+  * father redefines it, as it does with concerned(). */
+
+ [[nodiscard]] virtual bool variable_ops_taken_whole( void ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// tell a Block if someone "listening to" its father
  /** This method has to be called by the father Block to inform each of his
   * sons whether or not there is someone "listening to him", and therefore

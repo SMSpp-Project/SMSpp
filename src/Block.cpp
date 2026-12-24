@@ -744,6 +744,26 @@ Modification::ModConcern Block::concerned( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+bool Block::variable_ops_taken_whole( void ) const
+{
+ // who does not read the deletion of Variable does not get the
+ // VariableGroupMod, hence it has no use for what is inside either
+ const auto whole = []( Modification::ModConcern c ) {
+  return( ( ! ( c & Modification::eModVarSet ) ) ||
+          ( c & Modification::eVariableOp ) );
+  };
+
+ if( ! whole( concerned_by() ) )
+  return( false );
+ for( auto slvr : v_Solver )
+  if( ! whole( slvr->concerned_by() ) )
+   return( false );
+ return( f_Block ? f_Block->variable_ops_taken_whole() : true );
+
+ }  // end( Block::variable_ops_taken_whole )
+
+/*--------------------------------------------------------------------------*/
+
 Block * Block::resolve_sub_Block_path( const std::string & path )
 {
  if( path.empty() )

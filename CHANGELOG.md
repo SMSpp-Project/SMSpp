@@ -346,6 +346,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passes it on and adds it up, `FRealObjective` and `FRowConstraint` read
   the directions of the change from it; `BoxSolver::get_box()` gives the
   box of a ColVariable in a Block
+- `Modification::eVariableOp`, a bit of what a `Solver` reads
+  [see `Solver::concerned_by()`] that is never in what a `Modification`
+  changes: a `VariableGroupMod` says that a `Variable`, or a set of them,
+  has just been added or removed, and holds all the `Modification` of the
+  changes this causes in the model (linear, quadratic, conic or other
+  `Constraint`, and the `Objective`); a `Solver` declaring the bit takes it
+  whole, i.e., for removed `Variable` it is enough to be told that the
+  columns are gone. It implies `eModVarSet`.
+  `Block::variable_ops_taken_whole()` (redefined by `MasterProblemBlock` as
+  `concerned()`) tells whether all those who read the removal of `Variable`
+  among the `Block`, its `Solver` and those listening to its father declare
+  it, and the dual representation of `PolyhedralFunctionBlock` then deletes
+  its rows, i.e., its columns, without the removal of the coefficients from
+  each row and from the `Objective`, a `Solver` that does not declare the
+  bit getting them all as before; the deletion of a subset of rows is
+  issued inside a `VariableGroupMod`, as that of a range already was
 
 ### Changed
 
