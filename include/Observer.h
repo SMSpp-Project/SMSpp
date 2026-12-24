@@ -27,6 +27,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include "Modification.h"
+#include "SMSTypedefs.h"
 
 #include <atomic>
 #include <limits>
