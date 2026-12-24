@@ -428,16 +428,23 @@ class RelaxationSolver : public virtual ChangeSolver
  *
  * The bound so obtained can be passed on: once shifted, \f$ D( \nu ) \f$
  * and the value kept in the certificate are valid under the new data, and
- * the next change shifts them again from there. The protocol is the
+ * the next change shifts them again from there, as long as each change
+ * shifts them (see below). The protocol is the
  * following. The driver asks, right after the compute() of a node, for the
  * certificate of the bound the RelaxationSolver has given there [see
  * get_bound_certificate()], and keeps it with the node. Once the data have
  * changed it calls prepare_bound_shift(), once and before any compute(),
  * and then, for each node it wants to bound again, it moves the
  * RelaxationSolver to the node and calls shifted_bound() with the bound of
- * the node and its certificate. A RelaxationSolver that can do none of
- * this keeps the defaults, which say so, and the driver then solves the
- * nodes again.
+ * the node and its certificate. A certificate refers to the data under
+ * which it has been given or last shifted, and the next shifted_bound()
+ * adds to it only the changes since the last compute(): the driver keeps it
+ * only while it refers to the data of the last solve, i.e., it drops the
+ * certificate of a node that it solves again without asking for a new one,
+ * and those that it does not shift at a change (say, because it does not
+ * call prepare_bound_shift() then, or because that returns false). A
+ * RelaxationSolver that can do none of this keeps the defaults, which say
+ * so, and the driver then solves the nodes again.
  *  @{ */
 
 /*--------------------------------------------------------------------------*/
