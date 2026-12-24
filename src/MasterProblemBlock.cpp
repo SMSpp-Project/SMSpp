@@ -1837,7 +1837,9 @@ void MasterProblemBlock::generate_dual_objective( void )
 
  z_obj_idx.clear();
  z_obj_idx.reserve( NumVars );
- const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+ const double quad_coeff = has_quad ? - sgn * ( ( ( true_level &&
+                                                    ! is_lambda_fixed() ) ||
+                                                  z_scaled() )
                                                 ? 0.5 : t_stab / 2.0 )
                                       : 0.0;
  for( int j = 0 ; j < NumVars ; ++j ) {
@@ -3948,9 +3950,12 @@ std::vector< double > MasterProblemBlock::get_d_vector( void ) const
 
  if( uses_pure_level_aggregation() ) {
   // In pure level Var_z already stores eta z*, so the physical step is
-  // d* = -eta z* = -Var_z rather than the proximal -t z* identity.
+  // d* = -eta z* = -Var_z rather than the proximal -t z* identity; with
+  // lambda fixed the master is the proximal one with the step scale t eta
+  // [see is_lambda_fixed()], whence d* = -t Var_z.
+  const double ts = is_lambda_fixed() ? t_stab : 1.0;
   for( const auto & zj : Var_z )
-   out.push_back( - zj.get_value() );
+   out.push_back( - ts * zj.get_value() );
   return( out );
   }
 
@@ -5454,7 +5459,9 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+ const double quad_coeff = has_quad ? - sgn * ( ( ( true_level &&
+                                                    ! is_lambda_fixed() ) ||
+                                                  z_scaled() )
                                                 ? 0.5 : t_stab / 2.0 )
                                     : 0.0;
  const bool iterate = ( f_v2_form != 0 );
@@ -6037,7 +6044,9 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad = has_quad ? - sgn * ( ( true_level || z_scaled() )
+ const double quad = has_quad ? - sgn * ( ( ( true_level &&
+                                              ! is_lambda_fixed() ) ||
+                                            z_scaled() )
                                           ? 0.5 : t_stab / 2.0 ) : 0.0;
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ! iterate && ( f_xref_tol > 0.0 ) &&
@@ -6739,7 +6748,9 @@ void MasterProblemBlock::remove_initial_level_objective( void )
     const double lin_coeff = dqf->get_linear_coefficient(
                                       DQuadFunction::Index( z_obj_idx[ j ] ) );
     dqf->modify_term( DQuadFunction::Index( z_obj_idx[ j ] ) ,
-                      lin_coeff , - sgn * 0.5 , eNoBlck );
+                      lin_coeff , - sgn * ( is_lambda_fixed() ?
+                                            t_stab / 2.0 : 0.5 ) ,
+                      eNoBlck );
     }
 
    if( omega_obj_idx >= 0 ) {
@@ -7942,12 +7953,15 @@ void MasterProblemBlock::set_t( double t )
 
  // From here on only the dual MP is handled. Pure #kNone has no
  // stabilization; true pure #kLevel uses no t, but the one-shot level probe is
- // proximal and must keep the z quadratic synchronized with t_stab.
+ // proximal and must keep the z quadratic synchronized with t_stab, and so
+ // does the pure #kLevel with lambda fixed, a proximal master as well [see
+ // is_lambda_fixed()].
  if( StblType == kNone ) {
   issue_t_mod();
   return;
   }
- if( StblType == kLevel && ! has_initial_level_objective() ) {
+ if( StblType == kLevel && ! has_initial_level_objective() &&
+     ! is_lambda_fixed() ) {
   issue_t_mod();
   return;
   }

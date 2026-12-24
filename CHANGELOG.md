@@ -662,6 +662,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the dual `MasterProblemBlock` under `kLevel` with lambda fixed to 1 [see
+  `is_lambda_fixed()`] is the proximal one with the t of `set_t()`, the
+  quadratic term of z being - t / 2 || z ||^2 instead of - 1 / 2 || z ||^2
+  in `generate_dual_objective()`, `set_x_bar()`,
+  `append_coordinate_objective()` and `remove_initial_level_objective()`,
+  `set_t()` changing it, `get_step_scale()` being t omega and
+  `get_d_vector()` - t z*: the master had the step scale 1 + r whatever t,
+  so that the noise reduction of the solver driving it could not change
+  its solution
+
 - `QuadFunction::is_convex()` and `is_concave()` follow the changes of the
   diagonal made by `modify_term()`, `modify_terms()` and `add_variable[s]()`
   of `DQuadFunction`, and by `clear()`, which once left the convexity found

@@ -2265,11 +2265,12 @@ class MasterProblemBlock : public Block {
   * Then lambda + r - omega = 0 gives omega = 1 + r under #kLevel, and
   * lambda + r - omega = 1 gives omega = r under #kDoublyStabilized: the
   * level f_lev only shifts the objective by - f_lev omega, and the MP is
-  * the proximal one with the step scale omega [see get_step_scale()],
-  * whose solution does not depend on f_lev and which no level makes
-  * empty. The aggregate of get_z_vector() is then divided by a mass of at
-  * least 1 under #kLevel. Always false in the primal MP; meaningful after
-  * the abstract Variable of the MP have been generated. */
+  * the proximal one, under #kLevel with the t of set_t() and the step
+  * scale t omega [see get_step_scale()], whose solution does not depend on
+  * f_lev and which no level makes empty. The aggregate of get_z_vector()
+  * is then divided by a mass of at least 1 under #kLevel. Always false in
+  * the primal MP; meaningful after the abstract Variable of the MP have
+  * been generated. */
 
  [[nodiscard]] bool is_lambda_fixed( void ) const
   { return( ( ! IsPrimal ) && Var_lambda.is_fixed() ); }
@@ -2359,7 +2360,8 @@ class MasterProblemBlock : public Block {
 
  [[nodiscard]] double get_step_scale( void ) const {
   if( uses_pure_level_aggregation() )
-   return( get_level_multiplier() );
+   return( is_lambda_fixed() ? t_stab * get_level_multiplier()
+                             : get_level_multiplier() );
   if( ( StblType == kTrustRegion ) || ( StblType == kNone ) )
    return( t_stab );
   return( t_stab * aggregate_mass() );
