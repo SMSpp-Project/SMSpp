@@ -13,8 +13,9 @@
 #   package of conda only if a record of conda-meta lists its library;        #
 # - the probe built against the core of SOURCE_ROOT configured in             #
 #   <root>/build with prefix <root>, built and installed, as INSTALL.sh does, #
-#   which reads the table of <root>/build, and does not where anyone may      #
-#   write in its directory (where the permissions are those of POSIX).        #
+#   which reads the table of <root>/build, and refuses it where others may    #
+#   write in its directory (by the permissions of POSIX, or by an entry of    #
+#   the access list of Windows for the Authenticated Users).                  #
 #                                                                             #
 # The builds take the compiler CXX, the flags CXXFLAGS and LDFLAGS and the    #
 # initial cache entries of INIT (the paths of the dependencies) of the tree.  #
@@ -35,6 +36,17 @@ if (NOT _tmp)
 endif ()
 string(RANDOM LENGTH 8 _id)
 set(_work "${_tmp}/smspp-plugin-build-dir-${_id}")
+
+# on Windows a program built against an installed core finds it by the
+# PATH, in the bin of its prefix (a copy next to the program would not find
+# the map and the tables of the prefix), and the DLLs of the dependencies
+# in the directory of the probe of the tree, where they are copied
+set(_path "$ENV{PATH}")
+if (CMAKE_HOST_WIN32)
+    get_filename_component(_bin "${PROBE}" DIRECTORY)
+    file(TO_NATIVE_PATH "${_bin}" _bin)
+    set(_path "${_path};${_bin}")
+endif ()
 
 # the table and the installations go also when the test fails
 function(_fail)
@@ -90,8 +102,14 @@ find_package(SMS++ REQUIRED)
 add_executable(probe \"${_src}\")
 target_link_libraries(probe PRIVATE SMS++::SMS++)
 smspp_keep_modules()
-smspp_copy_runtime(probe)
+if (NOT WIN32)
+    smspp_copy_runtime(probe)
+endif ()
 ")
+    if (CMAKE_HOST_WIN32)
+        file(TO_NATIVE_PATH "${prefix}/bin" _core)
+        set(ENV{PATH} "${_core};${_path}")
+    endif ()
     _run(${CMAKE_COMMAND} ${_gen} -S "${dir}/src" -B "${dir}/build"
          "-DSMS++_ROOT=${prefix}")
     _run(${CMAKE_COMMAND} --build "${dir}/build" ${_config})
@@ -160,11 +178,14 @@ file(MAKE_DIRECTORY "${_plugins}")
 file(WRITE "${_plugins}/${_class}.smspp"
      "${_class} ${_class}-missing-plugin\n")
 _probe("${_exe}" found)
-if (NOT CMAKE_HOST_WIN32)
+if (CMAKE_HOST_WIN32)
+    file(TO_NATIVE_PATH "${_plugins}" _native)
+    _run(icacls "${_native}" /grant "*S-1-5-11:(OI)(CI)(M)")
+else ()
     file(CHMOD "${_plugins}" DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE
          OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_WRITE
          WORLD_EXECUTE)
-    _probe("${_exe}" none)
 endif ()
+_probe("${_exe}" refused)
 
 file(REMOVE_RECURSE "${_work}")

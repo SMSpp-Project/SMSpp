@@ -28,6 +28,7 @@
 #define BOOST_DLL_USE_STD_FS
 
 #include "SMSFactory.h"
+#include "SMSFactoryDir.h"
 
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/dll/shared_library.hpp>
@@ -63,6 +64,8 @@ namespace {
 struct Plugins {
  bool read = false;
  std::map< std::string , fs::path > table;  ///< class -> plugin
+ /// class -> the directory open to others by which its table is not read
+ std::map< std::string , fs::path > refused;
  std::map< fs::path , boost::dll::shared_library > loaded;
  };
 
@@ -90,33 +93,21 @@ bool is_within( const fs::path & file , const fs::path & dir ) {
  }
 
 /*--------------------------------------------------------------------------*/
-/// whether the directory dir is there and anyone may write in it, where the
-/// permissions are those of POSIX: on Windows, std::filesystem only tells
-/// whether a file is read-only, and the directories are guarded by their
-/// access lists
+/// the last directory from dir up to anchor (or dir alone, if it is not in
+/// anchor) that is open to others, or an empty path if none is: who is not
+/// the owner could put a directory of his in the chain only through one
+/// above it that is open to him [see SMSFactoryDir.h], and the last one is
+/// told, since closing it closes those below it that inherit from it
 
-bool open_to_others( const fs::path & dir ) {
- if( fs::path::preferred_separator == '\\' )
-  return( false );
- std::error_code ec;
- const auto s = fs::status( dir , ec );
- return( ( ! ec ) && fs::exists( s ) &&
-	 ( ( s.permissions() & fs::perms::others_write ) != fs::perms::none ) );
- }
-
-/*--------------------------------------------------------------------------*/
-/// whether no directory from dir up to anchor (or dir alone, if it is not in
-/// anchor) is open to others: who is not the owner could put a directory of
-/// his in the chain only through one above it that is open to him, so that
-/// no ownership has to be looked at, which std::filesystem does not tell
-
-bool closed_up_to( const fs::path & dir , const fs::path & anchor ) {
+fs::path open_up_to( const fs::path & dir , const fs::path & anchor )
+{
+ fs::path open;
  for( auto d = dir.lexically_normal() ; ; d = d.parent_path() ) {
-  if( open_to_others( d ) )
-   return( false );
+  if( SMSpp_dir_open_to_others( d ) )
+   open = d;
   if( ( ! is_within( d , anchor ) ) || is_within( anchor , d ) ||
       ( d.parent_path() == d ) )
-   return( true );
+   return( open );
   }
  }
 
@@ -182,17 +173,28 @@ Place place( void ) {
  }
 
 /*--------------------------------------------------------------------------*/
+/// a directory of the tables, and the one open to others by which they are
+/// not read (empty if they are)
+
+struct TableDir
+{
+ fs::path dir;
+ fs::path open;
+ };
+
+/*--------------------------------------------------------------------------*/
 /// the directories of the tables, in the order in which they are read
 
-std::vector< fs::path > plugin_dirs( void ) {
- std::vector< fs::path > dirs;
+std::vector< TableDir > plugin_dirs( void )
+{
+ std::vector< TableDir > dirs;
  if( const char * env = std::getenv( "SMSpp_PLUGIN_PATH" ) ) {
   // the separator of PATH: ';' where the directories are separated by '\'
   const char sep = ( fs::path::preferred_separator == '\\' ) ? ';' : ':';
   std::stringstream ss( env );
   for( std::string d ; std::getline( ss , d , sep ) ; )
    if( ! d.empty() )
-    dirs.emplace_back( d );
+    dirs.push_back( { d , {} } );
   }
 
  const auto pl = place();
@@ -203,35 +205,38 @@ std::vector< fs::path > plugin_dirs( void ) {
  // the directory of the plugins of the build tree, only to a file of that
  // tree or of the installation that holds the tree [see place()], and only
  // if no directory from it up to that tree or prefix is open to others
+ // (else it is not read, which is told if a class is only there)
  #ifdef SMSpp_PLUGIN_BUILD_DIR
-  if( ( ! pl.tree.empty() ) &&
-      closed_up_to( SMSpp_PLUGIN_BUILD_DIR ,
-		    pl.root.empty() ? pl.tree : pl.root ) )
-   dirs.emplace_back( SMSpp_PLUGIN_BUILD_DIR );
+  if( ! pl.tree.empty() )
+   dirs.push_back( { SMSpp_PLUGIN_BUILD_DIR ,
+		     open_up_to( SMSpp_PLUGIN_BUILD_DIR ,
+				 pl.root.empty() ? pl.tree : pl.root ) } );
  #endif
 
  // the directory of the library of SMS++, and the one of the libraries of
  // its installation, if it is in that of the programs (as a DLL is), as
  // they are reached and not as their links resolve
- dirs.push_back( self.parent_path() );
+ dirs.push_back( { self.parent_path() , {} } );
  #ifdef SMSpp_PLUGIN_FROM_BIN
   const auto lib = ( self.parent_path() /
 		     SMSpp_PLUGIN_FROM_BIN ).lexically_normal();
-  if( lib != dirs.back().lexically_normal() )
-   dirs.push_back( lib );
+  if( lib != dirs.back().dir.lexically_normal() )
+   dirs.push_back( { lib , {} } );
  #endif
 
  return( dirs );
  }
 
 /*--------------------------------------------------------------------------*/
-/// reads the tables: a class is taken from the first directory that has it
+/// reads the tables: a class is taken from the first directory that has it;
+/// a table where others may write could name a library of anyone, and the
+/// classes it names are only kept with the directory open to others, to
+/// tell why they are not there
 
 void read_tables( Plugins & p ) {
- for( const auto & d : plugin_dirs() ) {
-  // a table where anyone may write could name a library of anyone
-  if( open_to_others( d ) )
-   continue;
+ for( auto & [ d , open ] : plugin_dirs() ) {
+  if( open.empty() && SMSpp_dir_open_to_others( d ) )
+   open = d;
   std::error_code ec;
   for( fs::directory_iterator it( d , ec ) , end ;
        ( ! ec ) && ( it != end ) ; it.increment( ec ) ) {
@@ -247,8 +252,12 @@ void read_tables( Plugins & p ) {
     while( ( ! file.empty() ) && std::isspace(
 				  static_cast< unsigned char >( file.back() ) ) )
      file.pop_back();
-    if( ! file.empty() )
+    if( file.empty() )
+     continue;
+    if( open.empty() )
      p.table.emplace( name , it->path().parent_path() / file );
+    else
+     p.refused.emplace( name , open );
     }
    }
   }
@@ -279,7 +288,17 @@ bool SMSpp_di_unipi_it::SMSpp_load_plugin( const std::string & classname )
   }
 
  const auto it = p.table.find( classname );
- if( ( it == p.table.end() ) || p.loaded.count( it->second ) )
+ if( it == p.table.end() ) {
+  const auto r = p.refused.find( classname );
+  if( r == p.refused.end() )
+   return( false );
+  throw( std::runtime_error( "SMSpp_load_plugin: " + classname +
+			     " is only in tables that are not read, since"
+			     " others may write in " +
+			     r->second.string() + " (closed by: " +
+			     SMSpp_dir_closing_command( r->second ) + ")" ) );
+  }
+ if( p.loaded.count( it->second ) )
   return( false );
 
  // its symbols are global and resolved at once, as if it were linked, and
@@ -436,8 +455,9 @@ void read_ways( ClassMap & m , const fs::path & file ) {
 /// and the ways of the channels of channels.tsv next to it
 
 void read_map( ClassMap & m ) {
- for( const auto & d : plugin_dirs() ) {
-  if( open_to_others( d ) || open_to_others( d / "smspp" ) )
+ for( const auto & [ d , open ] : plugin_dirs() ) {
+  if( ( ! open.empty() ) || SMSpp_dir_open_to_others( d ) ||
+      SMSpp_dir_open_to_others( d / "smspp" ) )
    continue;
   std::ifstream f( d / "smspp" / "smspp-classes.tsv" );
   if( ! f )

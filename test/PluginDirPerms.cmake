@@ -1,0 +1,116 @@
+# --------------------------------------------------------------------------- #
+# PluginDirPerms.cmake                                                        #
+#                                                                             #
+# Run with cmake -P by PluginDirPerms_test [see CMakeLists.txt]: puts in a    #
+# directory of SMSpp_PLUGIN_PATH a table that names a class with a plugin     #
+# that does not exist, and checks that the probe PROBE reads it while only    #
+# the user may write in the directory, refuses it, with the command that      #
+# closes the directory, once others may write in it (by the permissions of    #
+# POSIX, or by an entry of the access list of Windows that grants the right   #
+# to change it to the Authenticated Users), reads it again after that         #
+# command, and on Windows also with an entry that lets the Authenticated      #
+# Users read it [see SMSFactoryDir.h].                                        #
+# --------------------------------------------------------------------------- #
+
+set(_class SMSppPluginDirPermsProbe)
+
+# out of the build tree, in the temporary files of the user (those of
+# Windows, where a shell of MSYS2 may give a TMPDIR of its own)
+set(_vars TMPDIR TEMP TMP)
+if (CMAKE_HOST_WIN32)
+    set(_vars TEMP TMP)
+endif ()
+foreach (_var ${_vars})
+    if (DEFINED ENV{${_var}})
+        set(_tmp "$ENV{${_var}}")
+        break()
+    endif ()
+endforeach ()
+if (NOT _tmp)
+    set(_tmp /tmp)
+endif ()
+string(RANDOM LENGTH 8 _id)
+set(_work "${_tmp}/smspp-plugin-dir-perms-${_id}")
+set(_dir "${_work}/tables")
+file(TO_NATIVE_PATH "${_dir}" _native)
+
+function(_fail)
+    file(REMOVE_RECURSE "${_work}")
+    message(FATAL_ERROR ${ARGN})
+endfunction()
+
+function(_run)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE _rc
+            OUTPUT_VARIABLE _out ERROR_VARIABLE _out)
+    if (NOT _rc EQUAL 0)
+        _fail("${ARGN} failed:\n${_out}")
+    endif ()
+endfunction()
+
+# runs the probe, which is to give expected, and keeps its error in _err
+function(_probe expected)
+    execute_process(COMMAND "${PROBE}" ${_class} RESULT_VARIABLE _rc
+            OUTPUT_VARIABLE _out ERROR_VARIABLE _e
+            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
+    if (NOT (_rc EQUAL 0 AND _out STREQUAL expected))
+        _fail("${PROBE} gives \"${_out}\" (exit ${_rc}), "
+              "\"${expected}\" expected:\n${_e}")
+    endif ()
+    message(STATUS "${expected}: ${_e}")
+    set(_err "${_e}" PARENT_SCOPE)
+endfunction()
+
+file(MAKE_DIRECTORY "${_dir}")
+# on Windows the directory closed to the others, as the temporary files may
+# not be (e.g., those of MSYS2), by its own access list, which grants the
+# full control to the user only
+if (CMAKE_HOST_WIN32)
+    # the whoami of Windows, not that of MSYS2
+    file(TO_CMAKE_PATH "$ENV{SystemRoot}" _sys)
+    find_program(_whoami whoami PATHS "${_sys}/System32" NO_DEFAULT_PATH
+                 REQUIRED)
+    execute_process(COMMAND "${_whoami}" /user /fo csv /nh
+                    OUTPUT_VARIABLE _who)
+    if (NOT _who MATCHES "(S-1-[0-9-]+)")
+        _fail("whoami gives no SID of the user: ${_who}")
+    endif ()
+    _run(icacls "${_native}" /inheritance:r
+         /grant:r "*${CMAKE_MATCH_1}:(OI)(CI)F")
+endif ()
+file(WRITE "${_dir}/${_class}.smspp" "${_class} ${_class}-missing-plugin\n")
+set(ENV{SMSpp_PLUGIN_PATH} "${_native}")
+
+_probe(found)
+
+# others may write in it
+if (CMAKE_HOST_WIN32)
+    _run(icacls "${_native}" /grant "*S-1-5-11:(OI)(CI)(M)")
+else ()
+    file(CHMOD "${_dir}" DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE
+         OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_WRITE
+         WORLD_EXECUTE)
+endif ()
+_probe(refused)
+
+# the command that the error tells closes it
+if (NOT _err MATCHES "closed by: (.*)\\)$")
+    _fail("the error tells no command that closes ${_dir}: ${_err}")
+endif ()
+set(_cmd "${CMAKE_MATCH_1}")
+if (CMAKE_HOST_WIN32)
+    file(WRITE "${_work}/close.cmd" "@${_cmd}\r\n")
+    file(TO_NATIVE_PATH "${_work}/close.cmd" _script)
+    _run(cmd /c "${_script}")
+else ()
+    file(WRITE "${_work}/close.sh" "${_cmd}\n")
+    _run(sh "${_work}/close.sh")
+endif ()
+_probe(found)
+
+# reading is not writing
+if (CMAKE_HOST_WIN32)
+    _run(icacls "${_native}" /grant "*S-1-5-11:(OI)(CI)(RX)")
+    _probe(found)
+endif ()
+
+file(REMOVE_RECURSE "${_work}")

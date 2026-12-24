@@ -132,7 +132,11 @@ smspp_install_rpath()
 
 # ----- Library ------------------------------------------------------------- #
 # With the BUILD_SHARED_LIBS variable we can specify if the library will
-# be STATIC or SHARED, so no reason to do it now.
+# be STATIC or SHARED, so no reason to do it now. A DLL exports all its
+# symbols, as in the umbrella, and as a shared library does elsewhere (where
+# the variable is ignored), also when the core is built alone.
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON CACHE BOOL
+        "Force export of all symbols of a DLL")
 add_library(${modName})
 target_compile_features(${modName} PUBLIC cxx_std_20)
 
@@ -195,6 +199,16 @@ target_sources(${modName} PRIVATE
         src/Solver.cpp
         src/ThinComputeInterface.cpp
         src/Variable.cpp)
+
+# Whether others may write in a directory of the tables of the plugins is
+# told by the permissions of POSIX, or by the access lists of Windows, read
+# by the library of the system that holds them [see SMSFactoryDir.h].
+if (WIN32)
+    target_sources(${modName} PRIVATE src/SMSFactoryDir-windows.cpp)
+    target_link_libraries(${modName} PRIVATE advapi32)
+else ()
+    target_sources(${modName} PRIVATE src/SMSFactoryDir-posix.cpp)
+endif ()
 
 # When using target_include_directories(), PUBLIC means that any targets
 # that link to this target also need that include directory.

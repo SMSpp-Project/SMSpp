@@ -70,6 +70,7 @@ SMS++OBJ = $(SMS++SDR)/obj/AbstractBlock.o \
 	$(SMS++SDR)/obj/RBlockConfig.o \
 	$(SMS++SDR)/obj/RowConstraintSolution.o \
 	$(SMS++SDR)/obj/SMSFactory.o \
+	$(SMS++SDR)/obj/SMSFactoryDir.o \
 	$(SMS++SDR)/obj/SMSnetCDF.o \
 	$(SMS++SDR)/obj/Solver.o \
 	$(SMS++SDR)/obj/Solution.o \
@@ -123,6 +124,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/RowConstraint.h \
 	$(SMS++SDR)/include/RowConstraintSolution.h \
 	$(SMS++SDR)/include/SMSFactory.h \
+	$(SMS++SDR)/include/SMSFactoryDir.h \
 	$(SMS++SDR)/include/SMSnetCDF.h \
 	$(SMS++SDR)/include/SMSStreams.h \
 	$(SMS++SDR)/include/SMSTerminate.h \
@@ -219,9 +221,23 @@ $(SMS++SDR)/obj/Block.o: $(SMS++SDR)/src/Block.cpp $(intBlockINC) \
 	$(CC) -c $(SMS++SDR)/src/Block.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/SMSFactory.o: $(SMS++SDR)/src/SMSFactory.cpp \
-	$(SMS++SDR)/include/SMSFactory.h
+	$(SMS++SDR)/include/SMSFactory.h $(SMS++SDR)/include/SMSFactoryDir.h
 	$(CC) -c $(SMS++SDR)/src/SMSFactory.cpp -o $@ $(SMS++INC) $(SW) \
 	$(SMSppMKTREE)
+
+# the permissions of POSIX, or the access lists of Windows, whose library
+# the compilers of Windows link by default [see SMSFactoryDir.h]
+ifeq ($(OS),Windows_NT)
+    SMSppFACTORYDIR = windows
+else
+    SMSppFACTORYDIR = posix
+endif
+
+$(SMS++SDR)/obj/SMSFactoryDir.o: \
+	$(SMS++SDR)/src/SMSFactoryDir-$(SMSppFACTORYDIR).cpp \
+	$(SMS++SDR)/include/SMSFactoryDir.h
+	$(CC) -c $(SMS++SDR)/src/SMSFactoryDir-$(SMSppFACTORYDIR).cpp -o $@ \
+	$(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/SMSnetCDF.o: $(SMS++SDR)/src/SMSnetCDF.cpp $(intTypedefsINC)
 	$(CC) -c $(SMS++SDR)/src/SMSnetCDF.cpp -o $@ $(SMS++INC) $(SW)

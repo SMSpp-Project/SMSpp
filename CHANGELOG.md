@@ -142,6 +142,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps a pointer to a registered `Solver` can tell a new one allocated at
   the address of a deleted one
 
+- `SMSpp_dir_open_to_others()` and `SMSpp_dir_closing_command()` in
+  `SMSFactoryDir.h`, by which the loader of the plugins tells whether
+  others may write in a directory of the tables, and which command closes
+  it: by the permissions of POSIX (`SMSFactoryDir-posix.cpp`), or by the
+  owner and the access list of Windows (`SMSFactoryDir-windows.cpp`), where
+  the others are all but the user, the administrators, the system and
+  TrustedInstaller, and an entry counts if it grants them the right to
+  write, to append, to delete a child, or to change the list or the owner;
+  the build compiles the source of its system; `PluginDirPerms_test`
+  checks that a directory of `SMSpp_PLUGIN_PATH` is read while only the
+  user may write in it, refused once others may, and read again after the
+  command that the error tells, and `PluginBuildDir_test` refuses the
+  directory of the plugins of a build tree that others may write in also on
+  Windows
+
 - `ThinComputeInterface::set_value_estimate( lo , up )`: the caller tells
   the next `compute()` that the value it computes (the optimal value of the
   `Objective` of the `Block`, for a `Solver`; the value at the current
@@ -582,6 +597,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`c_INF_shift_keeps_pool`), until the meaning of a non-finite shift for
   `BundleSolver` is settled: those still give the NaN shift
 
+- `SMSpp_load_plugin()` throws `std::runtime_error` if the class is
+  named only by tables that are not read since others may write in their
+  directory (or, for the directory of the plugins of the build tree, in one
+  above it), telling the directory and the command that closes it, where it
+  returned false and the factory said that the class was not there
+
 - `MasterProblemBlock::set_reference()` writes the new constants of the
   rows of a component by one `PolyhedralFunction::modify_constants()`,
   instead of one `modify_constant()` per row, and computes no product with
@@ -811,6 +832,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- The core built alone as a DLL (`BUILD_SHARED_LIBS`, out of the umbrella)
+  exports all its symbols (`CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS`, as the
+  umbrella sets it), so that MSVC writes its import library `SMS++.lib`:
+  without it, nothing could link the core (`PluginBuildDir_test`).
 
 - `R3BSolver` makes the R3 `Block`, `BlockConfig`-ures it and registers its
   `Solver` while the original `Block` is `read_lock()`-ed with the identity
@@ -1658,6 +1684,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the build and put there a table that names a library of theirs;
   an installed core no longer reads that directory, but in the prefix that
   holds its tree, nor any directory that anyone may write in [see Fixed]
+
+- on Windows the loader of the plugins read the tables of any directory,
+  as it looked only at the permissions of POSIX to tell whether others may
+  write in it: since `C:\` lets every authenticated user change what is in
+  a directory that he has not made, as the `C:\smspp-project` of
+  `INSTALL.ps1`, any local user could put there a table that makes the
+  programs of the others load a library of his; the loader reads the owner
+  and the access list of each directory [see Added]
 
 ## [0.10.0] - 2026-11-16
 

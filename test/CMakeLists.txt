@@ -207,7 +207,9 @@ else ()
 endif ()
 
 # The directory of the plugins of the build tree is read by a program of the
-# tree and not by one of an installed core [see PluginBuildDir.cmake].
+# tree and not by one of an installed core [see PluginBuildDir.cmake], and a
+# directory of the tables is not read where others may write in it [see
+# PluginDirPerms.cmake].
 add_executable(PluginBuildDir_probe tests_PluginBuildDir.cpp)
 target_link_libraries(PluginBuildDir_probe PRIVATE SMS++::SMS++)
 smspp_install(PluginBuildDir_probe)
@@ -217,7 +219,8 @@ if (NOT CMAKE_CROSSCOMPILING)
     set(_init "${CMAKE_CURRENT_BINARY_DIR}/PluginBuildDir-init.cmake")
     file(WRITE "${_init}" "")
     foreach (_var CMAKE_PREFIX_PATH BOOST_ROOT Eigen3_ROOT netCDF_ROOT
-             netCDFCxx_ROOT)
+             netCDFCxx_ROOT CMAKE_TOOLCHAIN_FILE VCPKG_TARGET_TRIPLET
+             VCPKG_INSTALLED_DIR)
         if (${_var})
             file(APPEND "${_init}"
                  "set(${_var} [[${${_var}}]] CACHE STRING \"\")\n")
@@ -243,6 +246,10 @@ if (NOT CMAKE_CROSSCOMPILING)
              -P ${CMAKE_CURRENT_SOURCE_DIR}/PluginBuildDir.cmake)
     set_tests_properties(PluginBuildDir_test PROPERTIES TIMEOUT 3600)
 endif ()
+add_test(NAME PluginDirPerms_test
+         COMMAND ${CMAKE_COMMAND}
+         -DPROBE=$<TARGET_FILE:PluginBuildDir_probe>
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/PluginDirPerms.cmake)
 
 # A class of a module that is not there gives the line that says how to get
 # it [see ClassMap.cmake].

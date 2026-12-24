@@ -266,20 +266,26 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * (or the program that a static one is linked into) is in the build tree,
  * or in the prefix of an installation that holds the tree (as the one of
  * INSTALL.sh, whose tree is the build directory of the prefix), and if no
- * directory from it up to that tree or prefix is writable by anyone; the
+ * directory from it up to that tree or prefix is writable by others; the
  * real paths of the file at run time are compared with those that the
  * tree and the prefix have when the tree is configured, which are never
  * looked up again. Thus, a copy installed elsewhere (e.g., by a package
  * recipe) never reads it, whether the tree is gone, stale, or made again
  * at the same path by someone else (e.g., in the directory of the
  * temporary files, where a recipe builds). A directory of the search path
- * that anyone may write in is skipped, where the permissions are those of
- * POSIX.
+ * that others may write in is not read either, where on Windows "others"
+ * are those that are not the user, the administrators or the system, as
+ * its access list tells [see SMSpp_dir_open_to_others() in
+ * SMSFactoryDir.h]; a directory that INSTALL.ps1 makes is closed to them,
+ * and one that it finds open is closed when it runs again.
  *
  * Returns true if a plugin has been loaded, false if no table has the name
  * or its plugin is already loaded (and then the class is not there);
  * throws std::runtime_error if the plugin cannot be loaded, e.g., because
- * an external library it needs is not found. */
+ * an external library it needs is not found, and if the name is only in
+ * tables that are not read since others may write in their directory (or
+ * in one above it, for that of the build tree), the error telling the
+ * directory and the command that closes it. */
 
 bool SMSpp_load_plugin( const std::string & classname );
 

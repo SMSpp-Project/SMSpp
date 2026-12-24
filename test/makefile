@@ -7,10 +7,10 @@
 #   The unit tests of the core that CMake builds, each from its              #
 #   tests_*.cpp; the others have a makefile of their own: Module_test        #
 #   is built by makefile-Module, the test of the factory by                  #
-#   ClassFactory/makefile, while PluginBuildDir_test and ClassMap_test       #
-#   are scripts of CMake [see CMakeLists.txt]. LagBFunction_unit_test        #
-#   and Misc_unit_test are to be run from this directory, whose files        #
-#   they read.                                                               #
+#   ClassFactory/makefile, while PluginBuildDir_test, PluginDirPerms_test    #
+#   and ClassMap_test are scripts of CMake [see CMakeLists.txt].             #
+#   LagBFunction_unit_test and Misc_unit_test are to be run from this        #
+#   directory, whose files they read.                                        #
 #                                                                            #
 #                              Antonio Frangioni                             #
 #                          Dipartimento di Informatica                       #
