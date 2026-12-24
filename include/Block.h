@@ -2131,6 +2131,11 @@ class Block : public Observer {
   for( auto sb = v_Block.end() ; sb != v_Block.begin() ; )
    ( *( --sb ) )->unlock( owner );
 
+  // forget the thread of the owner before the ownership: a stale one would
+  // be taken by a lock() from that thread, in the instant between the
+  // ownership taken by a new owner and its thread recorded, for an owner
+  // running in it, and the lock() would fail rather than wait
+  f_owner_thread_id = std::thread::id();
   f_owner = nullptr;  // release ownership of the Block
   f_mutex.unlock();   // release the mutex
   }

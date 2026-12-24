@@ -662,6 +662,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Block::unlock()` forgets the thread of the owner: the one of a former
+  owner stayed recorded, and a `lock()` or `read_lock()` from that thread,
+  in the instant between the ownership taken by a new owner (of another
+  thread) and its thread recorded, failed as if the `Block` were owned in
+  its own thread, rather than waiting, which with a pool of threads that
+  take turns on the same `Block` could happen at any time; `BlockLock_test`
+  holds the instant open by a sub-`Block` whose `lock()` pauses
+
 - `C05SumFunction::compute()`, when it computes the members together and
   one of them throws (the one it runs itself or one run on another thread),
   rethrows the exception only after every member that has been started has

@@ -38,6 +38,12 @@ smspp_install(AbstractBlock_test)
 add_test(NAME AbstractBlock_test
          COMMAND AbstractBlock_test)
 
+add_executable(BlockLock_test tests_BlockLock.cpp)
+target_link_libraries(BlockLock_test PRIVATE SMS++::SMS++)
+smspp_install(BlockLock_test)
+add_test(NAME BlockLock_test
+         COMMAND BlockLock_test)
+
 add_executable(AbstractPath_test tests_AbstractPath.cpp)
 target_link_libraries(AbstractPath_test PRIVATE SMS++::SMS++)
 smspp_install(AbstractPath_test)

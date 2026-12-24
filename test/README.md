@@ -29,6 +29,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   out-of-range `Range`, empty and unordered `Subset`, adding nothing,
   removing everything, lists in the cells of a vector) with the
   `BlockModAdd` and `BlockModRmv*` each of them issues.
+- `BlockLock_test` covers `lock()` and `read_lock()` of a `Block` taken by
+  turns from two threads: made from the thread of the former owner while a
+  new owner has taken the `Block` but is still locking its sub-`Block`, they
+  wait for it rather than fail.
 - `ColVariable_test` covers `Variable` and `ColVariable`.
 - `ReducedCost_test` covers `reduced_cost()`, on dual values written by hand
   from a known optimal dual solution: a linear program, as a minimization
