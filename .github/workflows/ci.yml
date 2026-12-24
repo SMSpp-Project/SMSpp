@@ -20,6 +20,11 @@ jobs:
     container:
       image: ghcr.io/smspp-project/smspp-project:latest
     steps:
+      # the state of the job on the commit of GitLab, at the start and at the
+      # end [see .github/actions/gitlab-status of the umbrella]
+      - uses: SMSpp-Project/smspp-project/.github/actions/gitlab-status@develop
+        with: { token: "${{ secrets.GITLAB_STATUS_TOKEN }}" }
+
       - name: Check out the repository
         uses: actions/checkout@v4
 
@@ -31,3 +36,9 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -V -C Release --no-tests=error
+
+      - if: always()
+        uses: SMSpp-Project/smspp-project/.github/actions/gitlab-status@develop
+        with:
+          token: ${{ secrets.GITLAB_STATUS_TOKEN }}
+          state: ${{ job.status }}
