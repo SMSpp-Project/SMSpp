@@ -43,6 +43,7 @@
 #include <list>
 #include <memory>
 #include <new>
+#include <semaphore>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1898,7 +1899,11 @@ static void test_lock_that_throws( void )
 /* The lock of a Block can be given back by another thread than the one that
  * has taken it: a read-write lock by unlock(), which is thread-independent,
  * and a read-only one by the last reader, which need not be the first [see
- * Block::unlock() and Block::read_unlock()]. */
+ * Block::unlock() and Block::read_unlock()]. The interleaving of the
+ * readers is forced by semaphores: A read_lock(), B read_lock(), A
+ * read_unlock(), B read_unlock(), so that the mutex of the Block, taken by
+ * A as the first reader, is given back by B as the last one; then A reads
+ * again as the first reader, and a lock() from a third thread follows. */
 
 static void test_unlock_from_another_thread( void )
 {
@@ -1910,22 +1915,38 @@ static void test_unlock_from_another_thread( void )
  assert( block.lock( & owner ) );  // the Block is free again
  block.unlock( & owner );
 
- assert( block.read_lock() );  // the first reader, this thread
- std::atomic< int > step( 0 );
- std::thread last( [ & block , & step ]() {
-  assert( block.read_lock() );  // the second reader
-  step = 1;
-  while( step != 2 )
-   std::this_thread::yield();
-  block.read_unlock();          // the last reader
-  } );
- while( step != 1 )
-  std::this_thread::yield();
- block.read_unlock();
- step = 2;
- last.join();
- assert( block.lock( & owner ) );  // the Block is free again
- block.unlock( & owner );
+ for( int round = 0 ; round < 2 ; ++round ) {
+  std::binary_semaphore a_read( 0 ) , b_read( 0 ) , a_unread( 0 );
+  std::atomic< bool > ok( true );
+  std::thread a( [ & ]() {
+   if( ! block.read_lock() )  // A, the first reader
+    ok = false;
+   a_read.release();
+   b_read.acquire();
+   block.read_unlock();       // A, not the last one
+   a_unread.release();
+   } );
+  std::thread b( [ & ]() {
+   a_read.acquire();
+   if( ! block.read_lock() )  // B, the second reader
+    ok = false;
+   b_read.release();
+   a_unread.acquire();
+   block.read_unlock();       // B, the last reader
+   } );
+  a.join();
+  b.join();
+  assert( ok );
+  }
+
+ // the Block is free again, for a read-write lock from a third thread
+ std::atomic< bool > locked( false );
+ std::thread( [ & ]() {
+  locked = block.lock( & owner );
+  if( locked )
+   block.unlock( & owner );
+  } ).join();
+ assert( locked );
 
  std::cout << "unlock from another thread: OK" << std::endl;
  }
