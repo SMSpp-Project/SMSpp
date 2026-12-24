@@ -2148,7 +2148,7 @@ class Block : public Observer {
   * found owned by owner already: these remain owned by owner, which gives
   * them back by their own unlock(). A sub-Block that is not owned by owner,
   * e.g., because it has been added after the lock(), is left alone (since
-  * SMS++ 0.11.0; before, every sub-Block was unlocked with the Block, and
+  * SMS++ 0.9.0; before, every sub-Block was unlocked with the Block, and
   * one not owned by owner made unlock() throw halfway).
   *
   * In most cases, there should be no reason for derived classes to mess up
@@ -2211,7 +2211,7 @@ class Block : public Observer {
   * not read-locked, as lock() does with the sub-Block owned by its owner:
   * an entity that holds a sub-Block and read-locks the Block that includes
   * it neither fails nor sleeps on its own sub-Block, which it can read
-  * anyway (since SMS++ 0.11.0). read_unlock() leaves them alone, as they are
+  * anyway (since SMS++ 0.9.0). read_unlock() leaves them alone, as they are
   * not read-locked. The Block itself is read-locked in any case: a caller
   * that may own it checks is_owned_by() first, as BlockLock does.
   *
@@ -2347,7 +2347,7 @@ class Block : public Observer {
   * means, either an unlocked Block or a read-write-locked one): if this is
   * attempted, exception will be thrown. A sub-Block that this thread has
   * not read-locked, e.g., because it has been added after the read_lock(),
-  * is left alone (since SMS++ 0.11.0; before, it made read_unlock() throw
+  * is left alone (since SMS++ 0.9.0; before, it made read_unlock() throw
   * halfway).
   *
   * However, note that
