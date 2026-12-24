@@ -72,6 +72,51 @@ Plugins & plugins( void ) {
  }
 
 /*--------------------------------------------------------------------------*/
+/// whether file is in the directory dir, both absolute and normal
+
+bool is_within( const fs::path & file , const fs::path & dir ) {
+ auto f = file.begin();
+ for( auto d = dir.begin() ; d != dir.end() ; ++d , ++f ) {
+  if( d->empty() )  // the trailing separator of a directory
+   continue;
+  if( ( f == file.end() ) || ( *f != *d ) )
+   return( false );
+  }
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether the directory dir is there and anyone may write in it, where the
+/// permissions are those of POSIX: on Windows, std::filesystem only tells
+/// whether a file is read-only, and the directories are guarded by their
+/// access lists
+
+bool open_to_others( const fs::path & dir ) {
+ if( fs::path::preferred_separator == '\\' )
+  return( false );
+ std::error_code ec;
+ const auto s = fs::status( dir , ec );
+ return( ( ! ec ) && fs::exists( s ) &&
+	 ( ( s.permissions() & fs::perms::others_write ) != fs::perms::none ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether no directory from dir up to anchor (or dir alone, if it is not in
+/// anchor) is open to others: who is not the owner could put a directory of
+/// his in the chain only through one above it that is open to him, so that
+/// no ownership has to be looked at, which std::filesystem does not tell
+
+bool closed_up_to( const fs::path & dir , const fs::path & anchor ) {
+ for( auto d = dir.lexically_normal() ; ; d = d.parent_path() ) {
+  if( open_to_others( d ) )
+   return( false );
+  if( ( ! is_within( d , anchor ) ) || is_within( anchor , d ) ||
+      ( d.parent_path() == d ) )
+   return( true );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the directories of the tables, in the order in which they are read
 
 std::vector< fs::path > plugin_dirs( void ) {
@@ -85,23 +130,53 @@ std::vector< fs::path > plugin_dirs( void ) {
     dirs.emplace_back( d );
   }
 
- #ifdef SMSpp_PLUGIN_BUILD_DIR
-  dirs.emplace_back( SMSpp_PLUGIN_BUILD_DIR );
+ // the file that holds this code: the library of SMS++, or the program
+ // that a static one is linked into
+ std::error_code ec;
+ const auto self = boost::dll::this_line_location( ec );
+ if( ec )
+  return( dirs );
+
+ // the directory of the plugins of the build tree, only to a file of that
+ // tree or of the installation that holds the tree (as the one of
+ // INSTALL.sh does, the tree being a directory of the prefix), and only if
+ // no directory from it up to that tree or prefix is open to others: the
+ // real paths of the tree and of the prefix are taken when the tree is
+ // configured, and the one of the file at run time, while those of the tree
+ // are never looked up, so that a copy installed elsewhere (e.g., by a
+ // package recipe), whose build tree may be gone, stale or made again by
+ // someone else, never reads a table there
+ #if defined( SMSpp_PLUGIN_BUILD_DIR ) && defined( SMSpp_PLUGIN_BUILD_TREE )
+  if( const auto real = fs::canonical( self , ec ) ; ! ec ) {
+   const auto file = real.lexically_normal();
+   const auto tree = fs::path( SMSpp_PLUGIN_BUILD_TREE ).lexically_normal();
+   fs::path anchor;
+   if( is_within( file , tree ) )
+    anchor = tree;
+   #ifdef SMSpp_PLUGIN_INSTALL_ROOT
+    else {
+     const auto root =
+      fs::path( SMSpp_PLUGIN_INSTALL_ROOT ).lexically_normal();
+     if( is_within( file , root ) )
+      anchor = root;
+     }
+   #endif
+   if( ( ! anchor.empty() ) &&
+       closed_up_to( SMSpp_PLUGIN_BUILD_DIR , anchor ) )
+    dirs.emplace_back( SMSpp_PLUGIN_BUILD_DIR );
+   }
  #endif
 
  // the directory of the library of SMS++, and the one of the libraries of
- // its installation, if it is in that of the programs (as a DLL is)
- std::error_code ec;
- const auto self = boost::dll::this_line_location( ec );
- if( ! ec ) {
-  dirs.push_back( self.parent_path() );
-  #ifdef SMSpp_PLUGIN_FROM_BIN
-   const auto lib = ( self.parent_path() /
-		      SMSpp_PLUGIN_FROM_BIN ).lexically_normal();
-   if( lib != dirs.back().lexically_normal() )
-    dirs.push_back( lib );
-  #endif
-  }
+ // its installation, if it is in that of the programs (as a DLL is), as
+ // they are reached and not as their links resolve
+ dirs.push_back( self.parent_path() );
+ #ifdef SMSpp_PLUGIN_FROM_BIN
+  const auto lib = ( self.parent_path() /
+		     SMSpp_PLUGIN_FROM_BIN ).lexically_normal();
+  if( lib != dirs.back().lexically_normal() )
+   dirs.push_back( lib );
+ #endif
 
  return( dirs );
  }
@@ -111,6 +186,9 @@ std::vector< fs::path > plugin_dirs( void ) {
 
 void read_tables( Plugins & p ) {
  for( const auto & d : plugin_dirs() ) {
+  // a table where anyone may write could name a library of anyone
+  if( open_to_others( d ) )
+   continue;
   std::error_code ec;
   for( fs::directory_iterator it( d , ec ) , end ;
        ( ! ec ) && ( it != end ) ; it.increment( ec ) ) {

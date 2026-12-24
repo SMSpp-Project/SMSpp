@@ -599,6 +599,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tightened as a restriction, which keeps the bounds and drops only the
   solutions found in the nodes that the bound may cut
 
+- the tests of the core have the label `SMS++`, as those of a module have
+  its name, so that `ctest -L SMS++` (e.g., the pipeline of the umbrella
+  started for a commit of the core) runs them with the system tests that
+  exercise the core
+
 ### Removed
 
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
@@ -1104,6 +1109,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   follows one it depends on still records it: on macOS and Windows
   `libLagrangianDualSolver`, linked again by the tests of
   `CapacitatedFacilityLocationBlock`, lost `libMILPSolver`
+- an installed core (e.g., one built by a package recipe) no longer reads
+  the tables of the directory of the plugins of its build tree, whose path
+  it keeps, and which it read whenever it was there, stale or not: that
+  directory is read only by a library of SMS++ (or by a program that a
+  static one is linked into) that is in the build tree, or in the prefix of
+  an installation that holds the tree, as INSTALL.sh does (so that a module
+  built again there is found without installing it again), and only if no
+  directory from it up to that tree or prefix is writable by anyone, the
+  real paths of the file and of the tree being compared with those of the
+  configuration [see `SMSpp_load_plugin()` in `SMSFactory.h`]; a directory
+  of the search path writable by anyone is skipped; `PluginBuildDir_test`
+  checks a core installed out of the tree and one installed as INSTALL.sh
+  does
+
+### Security
+
+- a program of a user could load a library of another local user through
+  the directory of the plugins of the build tree, which an installed core
+  read: where a recipe builds in the directory of the temporary files (as
+  Homebrew does, in `/private/tmp`), anyone can create that directory again
+  after the build and put there a table that names a library of theirs;
+  an installed core no longer reads that directory, but in the prefix that
+  holds its tree, nor any directory that anyone may write in [see Fixed]
 
 ## [0.10.0] - 2026-11-16
 

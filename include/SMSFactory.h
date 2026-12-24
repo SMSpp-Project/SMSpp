@@ -261,7 +261,20 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * the library of SMS++ and in that of the libraries of its installation
  * (which differ where the library is a DLL, installed with the programs),
  * where the plugins are installed; a name is taken
- * from the first directory whose tables have it.
+ * from the first directory whose tables have it. The directory of the
+ * plugins of the build tree is read only if the library of SMS++ that runs
+ * (or the program that a static one is linked into) is in the build tree,
+ * or in the prefix of an installation that holds the tree (as the one of
+ * INSTALL.sh, whose tree is the build directory of the prefix), and if no
+ * directory from it up to that tree or prefix is writable by anyone; the
+ * real paths of the file at run time are compared with those that the
+ * tree and the prefix have when the tree is configured, which are never
+ * looked up again. Thus, a copy installed elsewhere (e.g., by a package
+ * recipe) never reads it, whether the tree is gone, stale, or made again
+ * at the same path by someone else (e.g., in the directory of the
+ * temporary files, where a recipe builds). A directory of the search path
+ * that anyone may write in is skipped, where the permissions are those of
+ * POSIX.
  *
  * Returns true if a plugin has been loaded, false if no table has the name
  * or its plugin is already loaded (and then the class is not there);

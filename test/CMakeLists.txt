@@ -185,12 +185,57 @@ smspp_install(NetCDF_test)
 add_test(NAME NetCDF_test
          COMMAND NetCDF_test)
 
+# The directory of the plugins of the build tree is read by a program of the
+# tree and not by one of an installed core [see PluginBuildDir.cmake].
+add_executable(PluginBuildDir_probe tests_PluginBuildDir.cpp)
+target_link_libraries(PluginBuildDir_probe PRIVATE SMS++::SMS++)
+smspp_install(PluginBuildDir_probe)
+if (NOT CMAKE_CROSSCOMPILING)
+    # the paths by which the dependencies are found, for the builds of the
+    # test, in a file of initial cache entries
+    set(_init "${CMAKE_CURRENT_BINARY_DIR}/PluginBuildDir-init.cmake")
+    file(WRITE "${_init}" "")
+    foreach (_var CMAKE_PREFIX_PATH BOOST_ROOT Eigen3_ROOT netCDF_ROOT
+             netCDFCxx_ROOT)
+        if (${_var})
+            file(APPEND "${_init}"
+                 "set(${_var} [[${${_var}}]] CACHE STRING \"\")\n")
+        endif ()
+    endforeach ()
+    add_test(NAME PluginBuildDir_test
+             COMMAND ${CMAKE_COMMAND}
+             -DPROBE=$<TARGET_FILE:PluginBuildDir_probe>
+             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests_PluginBuildDir.cpp
+             -DCORE=${PROJECT_BINARY_DIR}
+             -DPLUGIN_DIR=${SMSpp_PLUGIN_DIR}
+             -DCONFIG=$<CONFIG>
+             -DGENERATOR=${CMAKE_GENERATOR}
+             -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
+             -DCXX=${CMAKE_CXX_COMPILER}
+             "-DCXXFLAGS=${CMAKE_CXX_FLAGS}"
+             "-DLDFLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+             -DINIT=${_init}
+             -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+             -DMAKE=${CMAKE_MAKE_PROGRAM}
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/PluginBuildDir.cmake)
+    set_tests_properties(PluginBuildDir_test PROPERTIES TIMEOUT 3600)
+endif ()
+
 if (SMSpp_BUILD_MODULE)
     add_executable(Module_test tests_Module.cpp)
     target_link_libraries(Module_test PRIVATE SMS++::SMS++_module)
     smspp_install(Module_test)
     add_test(NAME Module_test
              COMMAND Module_test)
+endif ()
+
+# ----- the label of the tests of the core ---------------------------------- #
+# The label lets the umbrella select the tests of the core with
+# `ctest -L SMS++` (see tests/cmake/TestLabels.cmake in the umbrella for the
+# system tests that exercise it).
+get_property(_tests DIRECTORY PROPERTY TESTS)
+if (_tests)
+    set_tests_properties(${_tests} PROPERTIES LABELS "${modName}")
 endif ()
 
 # --------------------------------------------------------------------------- #

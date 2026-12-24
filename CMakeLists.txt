@@ -229,16 +229,39 @@ target_link_libraries(${modName} PUBLIC
 
 # The loader of the plugins opens the shared libraries by the library of the
 # system that does it, and looks for their tables in the directory of the
-# plugins of the build tree and, where the library of SMS++ is installed, in
-# its directory and in the one of the libraries next to that of the
-# programs, where a DLL goes [see SMSFactory.h and SMSppModule.cmake].
+# plugins of the build tree, only when the library of SMS++ that runs (or
+# the program that a static one is in) is in the build tree or in the
+# prefix of the installation that holds the tree (as INSTALL.sh has it),
+# whose real paths are taken here, and in the directory of that library and
+# in the one of the libraries next to that of the programs, where a DLL goes
+# [see SMSFactory.h and SMSppModule.cmake].
 target_link_libraries(${modName} PRIVATE ${CMAKE_DL_LIBS})
 file(RELATIVE_PATH _smspp_bin_to_lib ${CMAKE_INSTALL_FULL_BINDIR}
         ${CMAKE_INSTALL_FULL_LIBDIR})
+file(REAL_PATH "${CMAKE_BINARY_DIR}" _smspp_tree)
+cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${SMSpp_PLUGIN_DIR}" NORMALIZE _in)
+if (_in)
+    file(RELATIVE_PATH _rel "${CMAKE_BINARY_DIR}" "${SMSpp_PLUGIN_DIR}")
+    cmake_path(APPEND _smspp_tree "${_rel}" OUTPUT_VARIABLE _smspp_plugins)
+else ()
+    set(_smspp_plugins "${SMSpp_PLUGIN_DIR}")
+endif ()
 set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-        "SMSpp_PLUGIN_BUILD_DIR=\"${SMSpp_PLUGIN_DIR}\""
+        "SMSpp_PLUGIN_BUILD_DIR=\"${_smspp_plugins}\""
+        "SMSpp_PLUGIN_BUILD_TREE=\"${_smspp_tree}\""
         "SMSpp_PLUGIN_FROM_BIN=\"${_smspp_bin_to_lib}\"")
+file(REAL_PATH "${CMAKE_INSTALL_PREFIX}" _smspp_root)
+cmake_path(IS_PREFIX _smspp_root "${_smspp_tree}" NORMALIZE _in)
+if (_in)
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "SMSpp_PLUGIN_INSTALL_ROOT=\"${_smspp_root}\"")
+endif ()
 unset(_smspp_bin_to_lib)
+unset(_smspp_tree)
+unset(_smspp_plugins)
+unset(_smspp_root)
+unset(_rel)
+unset(_in)
 
 if (GETOPT_LIBRARY)
     target_link_libraries(${modName} PUBLIC ${GETOPT_LIBRARY})

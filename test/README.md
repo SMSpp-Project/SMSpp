@@ -158,6 +158,13 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   through the image of a netCDF file in memory (`NcMemFile`), against the
   one through a file on disk, before and after its data are changed, with
   several `Block` in one image and with what is not an image.
+- `PluginBuildDir_test` puts in the directory of the plugins of a build tree
+  a table that names a class with a plugin that does not exist, and checks
+  that `SMSpp_load_plugin()` reads it in a program of the build tree, not
+  in the same program built against the core installed out of the tree (as
+  a package recipe does), and again in the one built against a core
+  installed as INSTALL.sh does, with the tree in the prefix, unless anyone
+  may write in that directory [see `SMSFactory.h`].
 
 These are built and run through CMake / ctest (there is no makefile here);
 all of them passing is a good sign that no regressions have been introduced
