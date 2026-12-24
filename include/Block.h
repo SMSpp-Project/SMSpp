@@ -1984,6 +1984,10 @@ class Block : public Observer {
       ( owner == v_ownersLock() ) )
    throw( std::logic_error( "invalid owner in lock()" ) );
 
+  // what lock_sub_block() needs is allocated before anything is taken, so
+  // that a std::bad_alloc leaves the Block as it was
+  std::vector< bool > locked( v_Block.size() );
+
   for( ; ; ) {  // this may have to be repeated many times
    const void * current_owner = nullptr;
    if( f_owner.compare_exchange_strong( current_owner, owner ) ) {
@@ -2002,7 +2006,7 @@ class Block : public Observer {
     // taken is given back before the exception leaves [see lock_sub_block()]
     bool ok;
     try {
-     ok = lock_sub_block( owner );
+     ok = lock_sub_block( owner , locked );
      }
     catch( ... ) {
      f_owner = nullptr;
@@ -2092,7 +2096,7 @@ class Block : public Observer {
       // taken is given back if locking the sub-Block throws
       bool ok;
       try {
-       ok = lock_sub_block( owner );
+       ok = lock_sub_block( owner , locked );
        }
       catch( ... ) {
        f_owner = nullptr;
@@ -2201,23 +2205,34 @@ class Block : public Observer {
   * maximal flexibility this method is virtual. */
 
  virtual bool read_lock( void ) {
+  // the record of this thread in v_owners, when one is needed, is allocated
+  // while nothing is taken, so that a std::bad_alloc leaves the Block as it
+  // was: whoever finds that it needs one and has none gives back what it
+  // has taken, allocates it and tries again (with the record, inserting it
+  // in v_owners allocates nothing)
+  decltype( v_owners )::node_type record;
+  const auto new_record = [ & record ]() {
+   decltype( v_owners ) one;
+   one.emplace( std::this_thread::get_id() , 0 );
+   record = one.extract( one.begin() );
+   };
+
   for( ; ; ) {  // this may have to be repeated many times
    const void * current_owner = nullptr;
    if( f_owner.compare_exchange_strong( current_owner , v_ownersLock() ) ) {
     // the Block was un-owned: the first read-lock has been successfully
     // acquired, and v_owners has been "active locked" at the same time
 
+    if( record.empty() ) {  // the record has still to be allocated
+     f_owner = nullptr;     // give the Block back
+     new_record();          // allocate it
+     continue;              // and try again
+     }
+
     // insert the first element in v_owners: the id of the current thread
     // and the counter of how many readers are there in this thread (1)
-    // (if this throws, say std::bad_alloc, the Block is un-owned again)
-    try {
-     v_owners.insert( std::make_pair< std::thread::id , unsigned short >(
-      std::this_thread::get_id() , 1 ) );
-     }
-    catch( ... ) {
-     f_owner = nullptr;
-     throw;
-     }
+    record.mapped() = 1;
+    v_owners.insert( std::move( record ) );
 
     // immediately release the active lock on v_owners
     f_owner = ReadOnlyLock();
@@ -2247,16 +2262,21 @@ class Block : public Observer {
       current_owner = ReadOnlyLock();
       if( f_owner.compare_exchange_strong( current_owner , v_ownersLock() ) ) {
        // v_owner was active-unlocked, active lock successfully acquired
-       // find the record corresponding to thread::id if there is any, or
-       // create one with count 0 (the default value of short int) otherwise,
-       // and then increase the counter
-       // (if this throws, say std::bad_alloc, v_owners is as it was)
-       try {
-	v_owners[ std::this_thread::get_id() ]++;
-	}
-       catch( ... ) {
-	f_owner = ReadOnlyLock();
-	throw;
+       // find the record corresponding to thread::id if there is any, and
+       // increase the counter, or insert the one allocated, with count 1;
+       // if it has still to be allocated, give the active lock back,
+       // allocate it and try again
+       auto it = v_owners.find( std::this_thread::get_id() );
+       if( it != v_owners.end() )
+	++( it->second );
+       else {
+	if( record.empty() ) {
+	 f_owner = ReadOnlyLock();
+	 new_record();
+	 continue;
+	 }
+	record.mapped() = 1;
+	v_owners.insert( std::move( record ) );
 	}
 
        // release the active lock on v_owners
@@ -7469,16 +7489,17 @@ class Block : public Observer {
 /** @name Protected methods for locking and unlocking
  *  @{ */
 
- bool lock_sub_block( const void * owner ) {
+ bool lock_sub_block( const void * owner , std::vector< bool > & locked ) {
   if( v_Block.empty() )
    return( true );
 
   // visit the Block tree depth-first, left-to-right order
   // note that we need to keep track if a sub-Block was already owned by
-  // owner in order to avoid unlocking it in case of failure
+  // owner in order to avoid unlocking it in case of failure, in locked,
+  // which the caller has allocated with one entry per sub-Block
 
   bool success = true;
-  std::vector< bool > locked( v_Block.size() , true );
+  locked.assign( v_Block.size() , true );
 
   auto sb = v_Block.begin();
   auto oit = locked.begin();

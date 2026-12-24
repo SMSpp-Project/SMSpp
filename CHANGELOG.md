@@ -670,6 +670,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Block::lock()` and `Block::read_lock()` allocate what they need before
+  they take anything: `lock()` the flags of `lock_sub_block()` (which takes
+  them from its caller) before it owns the `Block`, `read_lock()` the record
+  of its thread in the map of the readers before the access to the map,
+  giving the access back and trying again when it finds that it needs one,
+  so that a `std::bad_alloc` cannot leave the `Block` taken, nor the others
+  spinning on the access to the map
+
 - `Block::lock()` and `Block::read_lock()` give back what they have taken
   when they throw (say, a `std::bad_alloc` in `lock_sub_block()` or in the
   map of the readers, or a `lock()` of a sub-`Block` that throws): the
