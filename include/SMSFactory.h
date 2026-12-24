@@ -284,6 +284,37 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
 bool SMSpp_load_plugin( const std::string & classname );
 
 /*--------------------------------------------------------------------------*/
+/// says how to get the class with the given name, which no plugin has
+/** Block::new_Block() and Solver::new_Solver() call this function with the
+ * (normalised) name of a class that neither the factory nor a plugin has
+ * [see SMSpp_load_plugin()], before throwing. The map of the classes of the
+ * modules, the file smspp-classes.tsv, written by the umbrella out of the
+ * sources of the modules, installed with the core and looked for where the
+ * tables are, gives the module that has the class, the target of its
+ * library and the external libraries that it needs; if the class is there,
+ * one line on std::cerr says so, and how to get it where this core runs:
+ *
+ * - from the build tree of the umbrella, the commands of CMake that build
+ *   it there, with -DBUILD_<module>=ON;
+ * - from the installation of INSTALL.sh (INSTALL.ps1 on Windows), which
+ *   holds the tree, the same commands followed by cmake --install, or the
+ *   option of the script that installs the external libraries it needs;
+ * - from a conda environment (a directory conda-meta above the one of the
+ *   library), or from the package of a channel, named at build time by the
+ *   option SMSpp_CHANNEL of the core (e.g., apt or vcpkg) or at run time by
+ *   the environment variable of the same name, which comes first, the
+ *   package of the module, or the umbrella if the channel has none;
+ * - in a program that a static core is linked into, the library to link;
+ * - otherwise, the umbrella, with -DBUILD_<module>=ON.
+ *
+ * The line is written once per name, and nothing is written for a name
+ * that the map has not (e.g., one of a class of the program). Returns
+ * whether the class has been made available, which the caller then looks
+ * for again: it is not, hence false, and the caller throws. */
+
+bool SMSpp_resolve_class( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
 /// loads an external shared library, which then stays loaded until the end
 /** A class may wrap an external library (e.g., a solver) that it does not
  * link, and open it when it is used, so that it can be built and run where

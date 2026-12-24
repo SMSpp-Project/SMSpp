@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SMSpp_resolve_class()`, which `Block::new_Block()` and
+  `Solver::new_Solver()` call with a class that no plugin has, before they
+  throw as before: if the map of the classes of the modules has it, a line
+  on `std::cerr` says which module (or which target of a built module) has
+  it, the external libraries it needs, and how to get it where the core
+  runs: the commands of CMake with `-DBUILD_<module>=ON` in the build tree,
+  the same with `cmake --install`, or `INSTALL.sh` (`INSTALL.ps1`) without
+  the `--without-<name>` of the library it needs, in the installation of
+  INSTALL.sh, the package of the module in the channel named by the option
+  `SMSpp_CHANNEL` of the build or by the environment variable of the same
+  name (e.g., `sudo apt install libsmspp-<acronym>`), the umbrella for a
+  conda environment and for a channel with no package of it, the library
+  to link with a static core; once per class, and nothing for a class that
+  the map has not, nor from `Solver::has_Solver()`
+
+- `lib/smspp-classes.tsv`, the map of the classes of the modules (module,
+  target, acronym of the packages, modules needed, external libraries,
+  access), written out of the sources of the modules by
+  `packaging/gen_class_map.py` of the umbrella, copied by CMake in the
+  directory of the plugins of the build tree and by the makefiles next to
+  `libSMS++`, and installed next to the tables of the plugins, where
+  `SMSpp_resolve_class()` looks for it as `SMSpp_load_plugin()` does for
+  the tables; `ClassMap_test` checks the line of each case
+
+- `lib/deps.tsv`, `lib/packages.tsv` and `lib/toolchains.tsv`, copies of
+  the tables of the umbrella that `packaging/gen_class_map.py` writes and
+  checks with the map, installed next to it for the installers of the
+  modules, which otherwise download them from the umbrella
+
 - `ThinComputeInterface::set_value_estimate( lo , up )`: the caller tells
   the next `compute()` that the value it computes (the optimal value of the
   `Objective` of the `Block`, for a `Solver`; the value at the current

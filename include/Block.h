@@ -957,7 +957,10 @@ class Block : public Observer {
  /// construct a :Block of specific type using the Block factory
  /** Use the Block factory to construct a :Block object of type specified by
   * classname (a std::string with the name of the class inside). If there is
-  * no class with the given name, exception is thrown. The optional parameter
+  * no class with the given name, also in the plugins [see
+  * SMSpp_load_plugin()], exception is thrown, after a line on std::cerr
+  * that says which module has it, if a module of SMS++ does, and how to get
+  * it [see SMSpp_resolve_class()]. The optional parameter
   * father is the pointer to the father Block, that (if provided) is passed
   * to the :Block constructor inside the factory.
   *
@@ -1014,6 +1017,9 @@ class Block : public Observer {
    SMSpp_load_plugin( classname_ );
    f = find_in_factory( classname_ );
    }
+  // in no plugin: says which module has it [see SMSFactory.h]
+  if( ( ! f ) && SMSpp_resolve_class( classname_ ) )
+   f = find_in_factory( classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Block factory" ) );

@@ -263,6 +263,25 @@ unset(_smspp_root)
 unset(_rel)
 unset(_in)
 
+# The map of the classes of the modules, which SMSpp_resolve_class() reads
+# where the tables are, in the directory of the plugins of the build tree
+# and next to the installed library, whether the tree is one of the
+# umbrella, and the channel whose package the core is, by which it says how
+# to get a module [see SMSFactory.h].
+configure_file(lib/smspp-classes.tsv "${SMSpp_PLUGIN_DIR}/smspp-classes.tsv"
+        COPYONLY)
+if (NOT PROJECT_IS_TOP_LEVEL)
+    # a tree of the umbrella, which builds a module by its option
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS SMSpp_UMBRELLA_TREE)
+endif ()
+set(SMSpp_CHANNEL "" CACHE STRING
+        "The channel whose package this is (e.g., apt), empty if none")
+if (SMSpp_CHANNEL)
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS "SMSpp_CHANNEL=\"${SMSpp_CHANNEL}\"")
+endif ()
+
 if (GETOPT_LIBRARY)
     target_link_libraries(${modName} PUBLIC ${GETOPT_LIBRARY})
 endif ()
@@ -330,6 +349,11 @@ install(TARGETS ${modName} smspp_plugin_names
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} # .dll
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # .so .dylib
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}) # .lib
+
+# Install the map of the classes, next to the tables of the plugins, and
+# the tables of the umbrella that the installers of the modules read
+install(FILES lib/smspp-classes.tsv lib/deps.tsv lib/packages.tsv
+        lib/toolchains.tsv DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
 # Install the module, whose interface is compiled again by each importer
 if (SMSpp_BUILD_MODULE)

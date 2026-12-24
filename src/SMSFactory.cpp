@@ -3,9 +3,10 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Implementation of SMSpp_load_plugin(), which loads the shared library
- * that registers a class that the factories do not hold, and of
- * SMSpp_load_library(), which loads an external library that a class opens
- * when it is used.
+ * that registers a class that the factories do not hold, of
+ * SMSpp_resolve_class(), which says how to get one that no plugin has, and
+ * of SMSpp_load_library(), which loads an external library that a class
+ * opens when it is used.
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
@@ -35,7 +36,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -117,6 +120,58 @@ bool closed_up_to( const fs::path & dir , const fs::path & anchor ) {
  }
 
 /*--------------------------------------------------------------------------*/
+/// where the core runs: the file that holds this code (the library of
+/// SMS++, or the program that a static one is linked into), the build tree
+/// of the core if the file is in that tree, and the prefix of the
+/// installation that holds the tree (as the one of INSTALL.sh does, the
+/// tree being a directory of the prefix) if the file is in that prefix
+
+struct Place {
+ fs::path self;  ///< the file, as it is reached; empty if unknown
+ fs::path tree;  ///< the build tree, if the file is in it or in the prefix
+ fs::path root;  ///< the prefix of the installation, if the file is in it
+ bool fixed = false;  ///< whether the file is the program
+ };
+
+Place place( void ) {
+ Place pl;
+ std::error_code ec;
+ pl.self = boost::dll::this_line_location( ec );
+ if( ec ) {
+  pl.self.clear();
+  return( pl );
+  }
+ const auto prog = boost::dll::program_location( ec );
+ pl.fixed = ( ! ec ) && fs::equivalent( pl.self , prog , ec ) && ( ! ec );
+
+ // the real paths of the tree and of the prefix are taken when the tree is
+ // configured, and the one of the file at run time, while those of the
+ // tree are never looked up, so that a copy installed elsewhere (e.g., by a
+ // package recipe), whose build tree may be gone, stale or made again by
+ // someone else, is in neither
+ #ifdef SMSpp_PLUGIN_BUILD_TREE
+  if( const auto real = fs::canonical( pl.self , ec ) ; ! ec ) {
+   const auto file = real.lexically_normal();
+   const auto tree = fs::path( SMSpp_PLUGIN_BUILD_TREE ).lexically_normal();
+   if( is_within( file , tree ) )
+    pl.tree = tree;
+   #ifdef SMSpp_PLUGIN_INSTALL_ROOT
+    else {
+     const auto root =
+      fs::path( SMSpp_PLUGIN_INSTALL_ROOT ).lexically_normal();
+     if( is_within( file , root ) ) {
+      pl.tree = tree;
+      pl.root = root;
+      }
+     }
+   #endif
+   }
+ #endif
+
+ return( pl );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the directories of the tables, in the order in which they are read
 
 std::vector< fs::path > plugin_dirs( void ) {
@@ -130,41 +185,19 @@ std::vector< fs::path > plugin_dirs( void ) {
     dirs.emplace_back( d );
   }
 
- // the file that holds this code: the library of SMS++, or the program
- // that a static one is linked into
- std::error_code ec;
- const auto self = boost::dll::this_line_location( ec );
- if( ec )
+ const auto pl = place();
+ if( pl.self.empty() )
   return( dirs );
+ const auto & self = pl.self;
 
  // the directory of the plugins of the build tree, only to a file of that
- // tree or of the installation that holds the tree (as the one of
- // INSTALL.sh does, the tree being a directory of the prefix), and only if
- // no directory from it up to that tree or prefix is open to others: the
- // real paths of the tree and of the prefix are taken when the tree is
- // configured, and the one of the file at run time, while those of the tree
- // are never looked up, so that a copy installed elsewhere (e.g., by a
- // package recipe), whose build tree may be gone, stale or made again by
- // someone else, never reads a table there
- #if defined( SMSpp_PLUGIN_BUILD_DIR ) && defined( SMSpp_PLUGIN_BUILD_TREE )
-  if( const auto real = fs::canonical( self , ec ) ; ! ec ) {
-   const auto file = real.lexically_normal();
-   const auto tree = fs::path( SMSpp_PLUGIN_BUILD_TREE ).lexically_normal();
-   fs::path anchor;
-   if( is_within( file , tree ) )
-    anchor = tree;
-   #ifdef SMSpp_PLUGIN_INSTALL_ROOT
-    else {
-     const auto root =
-      fs::path( SMSpp_PLUGIN_INSTALL_ROOT ).lexically_normal();
-     if( is_within( file , root ) )
-      anchor = root;
-     }
-   #endif
-   if( ( ! anchor.empty() ) &&
-       closed_up_to( SMSpp_PLUGIN_BUILD_DIR , anchor ) )
-    dirs.emplace_back( SMSpp_PLUGIN_BUILD_DIR );
-   }
+ // tree or of the installation that holds the tree [see place()], and only
+ // if no directory from it up to that tree or prefix is open to others
+ #ifdef SMSpp_PLUGIN_BUILD_DIR
+  if( ( ! pl.tree.empty() ) &&
+      closed_up_to( SMSpp_PLUGIN_BUILD_DIR ,
+		    pl.root.empty() ? pl.tree : pl.root ) )
+   dirs.emplace_back( SMSpp_PLUGIN_BUILD_DIR );
  #endif
 
  // the directory of the library of SMS++, and the one of the libraries of
@@ -257,6 +290,289 @@ bool SMSpp_di_unipi_it::SMSpp_load_plugin( const std::string & classname )
   }
 
  return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/*--------------------------------------------------------------------------*/
+/// a record of the map of the classes [see SMSpp_resolve_class()]: the
+/// module, the target of its library, the acronym of its packages ("-" if
+/// none), the modules it needs, the externals of the class, its access
+
+struct Record {
+ std::string module , target , acronym , needs , externals , access;
+ };
+
+/// the map, read once, and the names already said, with their lock
+
+struct ClassMap {
+ std::mutex mutex;
+ bool read = false;
+ std::map< std::string , Record > records;
+ std::set< std::string > said;
+ };
+
+ClassMap & class_map( void ) {
+ static ClassMap * m = new ClassMap;
+ return( *m );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// reads the map in the first directory of the tables that has it
+
+void read_map( ClassMap & m ) {
+ for( const auto & d : plugin_dirs() ) {
+  if( open_to_others( d ) )
+   continue;
+  std::ifstream f( d / "smspp-classes.tsv" );
+  if( ! f )
+   continue;
+  // a record goes on in the next line when it ends with '\'
+  std::string rec;
+  for( std::string line ; std::getline( f , line ) ; ) {
+   if( ( ! line.empty() ) && ( line.back() == '\r' ) )
+    line.pop_back();
+   if( line.empty() || ( line.front() == '#' ) )
+    continue;
+   if( line.back() == '\\' ) {
+    rec += line.substr( 0 , line.size() - 1 ) + " ";
+    continue;
+    }
+   std::istringstream ls( rec + line );
+   rec.clear();
+   std::string name;
+   Record r;
+   if( ls >> name >> r.module >> r.target >> r.acronym >> r.needs
+          >> r.externals >> r.access )
+    m.records.emplace( name , std::move( r ) );
+   }
+  return;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the items of a list of the map, separated by ','
+
+std::vector< std::string > items( const std::string & list ) {
+ std::vector< std::string > v;
+ if( list == "-" )
+  return( v );
+ std::stringstream ss( list );
+ for( std::string i ; std::getline( ss , i , ',' ) ; )
+  v.push_back( i );
+ return( v );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether the core runs on Windows, where the paths are separated by '\'
+
+bool on_windows( void ) {
+ return( fs::path::preferred_separator == '\\' );
+ }
+
+/// a path quoted for the shell of the system
+
+std::string quoted( const fs::path & p ) {
+ const std::string s = p.string();
+ if( on_windows() )
+  return( "\"" + s + "\"" );
+ std::string q = "'";
+ for( const char c : s )
+  q += ( c == '\'' ) ? std::string( "'\\''" ) : std::string( 1 , c );
+ return( q + "'" );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the channel the core comes from: "static" for a program that a static
+/// core is linked into, then the environment variable SMSpp_CHANNEL if it
+/// is set, "install" for the installation of INSTALL.sh, "tree" for its
+/// build tree if it is one of the umbrella, "conda" for an environment of
+/// conda (a directory conda-meta above that of the library), the
+/// SMSpp_CHANNEL of its build (e.g., "apt"), or "" if none of these
+
+#ifndef SMSpp_CHANNEL
+ #define SMSpp_CHANNEL ""
+#endif
+
+std::string channel( const Place & pl ) {
+ if( pl.fixed )
+  return( "static" );
+ if( const char * env = std::getenv( "SMSpp_CHANNEL" ) )
+  return( env );
+ if( ! pl.root.empty() )
+  return( "install" );
+ // a tree of the umbrella, where a module is built by its option
+ #ifdef SMSpp_UMBRELLA_TREE
+  if( ! pl.tree.empty() )
+   return( "tree" );
+ #endif
+ // the prefix is above lib/, or above Library/bin/ on Windows
+ if( ! pl.self.empty() ) {
+  std::error_code ec;
+  auto d = pl.self.parent_path().parent_path();
+  for( int i = 0 ; ( i < 2 ) && ( ! d.empty() ) ;
+       ++i , d = d.parent_path() )
+   if( fs::is_directory( d / "conda-meta" , ec ) )
+    return( "conda" );
+  }
+ return( SMSpp_CHANNEL );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// what the core of a channel is, and what gets a module there, where
+/// {module}, {target}, {acronym}, {tree}, {installer} and {url} are
+/// replaced; a channel that has no row is the package of that channel,
+/// which has none of the modules it does not have, and a row with
+/// {acronym} is used only for a module that has packages
+
+struct Way {
+ const char * channel;
+ const char * what;
+ const char * action;
+ };
+
+const Way ways[] = {
+ { "static" , "this program" ,
+   "link it to SMS++::{target}, of a build with -DBUILD_{module}=ON" } ,
+ { "tree" , "this build of SMS++" ,
+   "build it by cmake -DBUILD_{module}=ON {tree} && "
+   "cmake --build {tree} --target {target}" } ,
+ { "install" , "this installation of SMS++" ,
+   "build it by cmake -DBUILD_{module}=ON {tree} && "
+   "cmake --build {tree} --target {target} && cmake --install {tree}" } ,
+ { "conda" , "the package of conda" ,
+   "build it from {url} with -DBUILD_{module}=ON" } ,
+ { "apt" , "this installation of SMS++" ,
+   "install it by sudo apt install libsmspp-{acronym}" } ,
+ { "aur" , "this installation of SMS++" ,
+   "install the package libsmspp-{acronym} of the AUR" } ,
+ { "vcpkg" , "this installation of SMS++" ,
+   "add the feature smspp[{acronym}] to vcpkg.json" } ,
+ { "spack" , "this installation of SMS++" ,
+   "install it by spack install smspp+{acronym}" } ,
+ { "" , "this SMS++" ,
+   "build it from {url} with -DBUILD_{module}=ON, or by {installer}" }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// text with each {key} replaced by its value
+
+std::string fill( std::string text ,
+		  const std::map< std::string , std::string > & values ) {
+ for( const auto & [ key , value ] : values )
+  for( auto pos = text.find( key ) ; pos != std::string::npos ;
+       pos = text.find( key , pos + value.size() ) )
+   text.replace( pos , key.size() , value );
+ return( text );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the line that says how to get the class name of the record r, where the
+/// tables have the module of r if built
+
+std::string message( const std::string & name , const Record & r ,
+		     bool built ) {
+ const auto pl = place();
+ const auto ch = channel( pl );
+ const auto ext = items( r.externals );
+ const std::string installer = on_windows() ? "INSTALL.ps1" : "INSTALL.sh";
+
+ const Way * way = nullptr;
+ for( const auto & w : ways )
+  if( ch == w.channel )
+   way = & w;
+ std::string what = way ? way->what : "the package of " + ch;
+ std::string action = way ? way->action :
+                            "build it from {url} with -DBUILD_{module}=ON";
+ if( ( r.acronym == "-" ) &&
+     ( action.find( "{acronym}" ) != std::string::npos ) )
+  action = "no package of " + ch + " has it; build it from {url} with "
+           "-DBUILD_{module}=ON";
+
+ // the installation of INSTALL.sh has all the modules but those whose
+ // external libraries it has been told not to install
+ if( ( ch == "install" ) && ( ! ext.empty() ) ) {
+  action = "run {installer} again without";
+  for( std::size_t i = 0 ; i < ext.size() ; ++i ) {
+   auto opt = ext[ i ];
+   if( on_windows() )
+    opt = "-without" + std::string( 1 , static_cast< char >(
+	   std::toupper( static_cast< unsigned char >( opt[ 0 ] ) ) ) ) +
+          opt.substr( 1 );
+   else
+    opt = "--without-" + opt;
+   action += ( i ? " and " : " " ) + opt;
+   }
+  }
+
+ std::string line = "SMSpp: " + name + " is in the ";
+ if( built )
+  line += "target {target} of the module {module}, which " + what +
+          " has without it";
+ else
+  line += "module {module}, which " + what + " does not have";
+ if( ! ext.empty() ) {
+  line += " (it needs ";
+  for( std::size_t i = 0 ; i < ext.size() ; ++i )
+   line += ( i ? ", " : "" ) + ext[ i ];
+  line += ")";
+  }
+ line += "; " + action;
+ if( r.access == "private" )
+  line += " (the repository of {module} is private: ask for access to it)";
+
+ return( fill( line , { { "{module}" , r.module } ,
+			{ "{target}" , r.target } ,
+			{ "{acronym}" , r.acronym } ,
+			{ "{tree}" , quoted( pl.tree ) } ,
+			{ "{installer}" , installer } ,
+			{ "{url}" , "https://gitlab.com/smspp/smspp-project" }
+                      } ) );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+bool SMSpp_di_unipi_it::SMSpp_resolve_class( const std::string & classname )
+{
+ // the module is built if the tables have another class of it: they are
+ // read under the lock of the factories
+ std::vector< std::string > tabled;
+ {
+  std::unique_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+  auto & p = plugins();
+  if( ! p.read ) {
+   read_tables( p );
+   p.read = true;
+   }
+  // a class of the tables is not one that its module lacks
+  if( p.table.count( classname ) )
+   return( false );
+  for( const auto & t : p.table )
+   tabled.push_back( t.first );
+  }
+
+ auto & m = class_map();
+ std::lock_guard< std::mutex > lock( m.mutex );
+ if( ! m.read ) {
+  read_map( m );
+  m.read = true;
+  }
+ const auto it = m.records.find( classname );
+ if( ( it == m.records.end() ) || ( ! m.said.insert( classname ).second ) )
+  return( false );
+
+ bool built = false;
+ for( const auto & t : tabled )
+  if( const auto o = m.records.find( t ) ; ( o != m.records.end() ) &&
+      ( o->second.module == it->second.module ) )
+   built = true;
+
+ std::cerr << message( classname , it->second , built ) << std::endl;
+ return( false );
  }
 
 /*--------------------------------------------------------------------------*/

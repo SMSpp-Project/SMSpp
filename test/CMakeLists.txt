@@ -221,6 +221,30 @@ if (NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(PluginBuildDir_test PROPERTIES TIMEOUT 3600)
 endif ()
 
+# A class of a module that is not there gives the line that says how to get
+# it [see ClassMap.cmake].
+add_executable(ClassMap_probe tests_ClassMap.cpp)
+target_link_libraries(ClassMap_probe PRIVATE SMS++::SMS++)
+smspp_install(ClassMap_probe)
+get_target_property(_type SMS++::SMS++ TYPE)
+if (_type STREQUAL "STATIC_LIBRARY")
+    set(_static TRUE)
+else ()
+    set(_static FALSE)
+endif ()
+file(REAL_PATH "${CMAKE_BINARY_DIR}" _tree)
+add_test(NAME ClassMap_test
+         COMMAND ${CMAKE_COMMAND}
+         -DPROBE=$<TARGET_FILE:ClassMap_probe>
+         -DTREE=${_tree}
+         -DSTATIC=${_static}
+         -DUMBRELLA=$<NOT:$<BOOL:${PROJECT_IS_TOP_LEVEL}>>
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/ClassMap.cmake)
+unset(_type)
+unset(_static)
+unset(_tree)
+
 if (SMSpp_BUILD_MODULE)
     add_executable(Module_test tests_Module.cpp)
     target_link_libraries(Module_test PRIVATE SMS++::SMS++_module)

@@ -165,6 +165,14 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   a package recipe does), and again in the one built against a core
   installed as INSTALL.sh does, with the tree in the prefix, unless anyone
   may write in that directory [see `SMSFactory.h`].
+- `ClassMap_test` puts in a directory of `SMSpp_PLUGIN_PATH` a map of
+  classes of modules that are not there, and checks the line that
+  `SMSpp_resolve_class()` writes when a program of the build tree asks for
+  them (as a `Block`, as a `Solver`, in a netCDF file and twice): for a
+  module that is not built, for a target that a built module lacks, and
+  under the channels apt, vcpkg, conda and Homebrew, for a module with and
+  without packages; a class that the map has not, and `has_Solver()`, write
+  nothing [see `SMSFactory.h`].
 
 These are built and run through CMake / ctest (there is no makefile here);
 all of them passing is a good sign that no regressions have been introduced

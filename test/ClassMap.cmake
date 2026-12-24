@@ -1,0 +1,150 @@
+# --------------------------------------------------------------------------- #
+# ClassMap.cmake                                                              #
+#                                                                             #
+# Run with cmake -P by ClassMap_test [see CMakeLists.txt]: writes in a        #
+# directory of SMSpp_PLUGIN_PATH a map of classes of modules that are not     #
+# there, and a table that names a class of one of them, and checks the line   #
+# that SMSpp_resolve_class() writes when the probe PROBE asks for them [see   #
+# SMSFactory.h], as a program of the build tree TREE (if UMBRELLA, of the     #
+# tree of the umbrella), as one of the core alone, or as one that a static    #
+# core is linked into (if STATIC): a class of a module that is not            #
+# built, as a Block, as a Solver, in a file and twice; the class of a target  #
+# that a built module lacks; a module with no package, and the packages of    #
+# some channels; a class that the map has not, and Solver::has_Solver(),      #
+# which write nothing.                                                        #
+# --------------------------------------------------------------------------- #
+
+set(_dir "${WORK}/classmap")
+file(REMOVE_RECURSE "${_dir}")
+file(MAKE_DIRECTORY "${_dir}")
+# the loader skips a directory that anyone may write in
+file(CHMOD "${_dir}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(WRITE "${_dir}/smspp-classes.tsv" "\
+# a map for the test
+SMSppTestBlock SMSppTestModule SMSppTestModule smspptest - - -
+SMSppTestSolver SMSppTestModule SMSppTestModule smspptest - - -
+SMSppTestBuiltSolver SMSppTestBuilt SMSppTestBuilt smsppbuilt - - -
+SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend smsppbuilt - \\
+    highs -
+SMSppTestNoPackageBlock SMSppTestNoPackage SMSppTestNoPackage - - - private
+")
+file(WRITE "${_dir}/SMSppTestBuilt.smspp"
+     "SMSppTestBuiltSolver libSMSppTestBuilt.so\n")
+set(ENV{SMSpp_PLUGIN_PATH} "${_dir}")
+unset(ENV{SMSpp_CHANNEL})
+
+set(_url "https://gitlab.com/smspp/smspp-project")
+file(TO_NATIVE_PATH "${TREE}" _tree)
+if (CMAKE_HOST_WIN32)
+    set(_installer INSTALL.ps1)
+    set(_q "\"${_tree}\"")
+else ()
+    set(_installer INSTALL.sh)
+    string(REPLACE "'" "'\\''" _q "${_tree}")
+    set(_q "'${_q}'")
+endif ()
+
+# the line for the class name of the module mod (in the target tgt, which
+# the module has not if built), which needs ext, in the build tree or in a
+# program with a static core, if the channel is not given
+function(_line out name mod tgt built ext)
+    if (built)
+        string(CONCAT _l "SMSpp: ${name} is in the target ${tgt} of the "
+               "module ${mod}, which @WHAT@ has without it")
+    else ()
+        string(CONCAT _l "SMSpp: ${name} is in the module ${mod}, which "
+               "@WHAT@ does not have")
+    endif ()
+    if (ext)
+        string(APPEND _l " (it needs ${ext})")
+    endif ()
+    if (STATIC)
+        string(REPLACE "@WHAT@" "this program" _l "${_l}")
+        string(APPEND _l "; link it to SMS++::${tgt}, of a build with "
+               "-DBUILD_${mod}=ON")
+    elseif (UMBRELLA)
+        string(REPLACE "@WHAT@" "this build of SMS++" _l "${_l}")
+        string(APPEND _l "; build it by cmake -DBUILD_${mod}=ON ${_q} && "
+               "cmake --build ${_q} --target ${tgt}")
+    else ()
+        string(REPLACE "@WHAT@" "this SMS++" _l "${_l}")
+        string(APPEND _l "; build it from ${_url} with -DBUILD_${mod}=ON, "
+               "or by ${_installer}")
+    endif ()
+    set(${out} "${_l}" PARENT_SCOPE)
+endfunction()
+
+# runs the probe and checks what it prints, on std::cout and on std::cerr
+function(_check how name out err)
+    execute_process(COMMAND "${PROBE}" ${how} ${name} ${ARGN}
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    foreach (_v _out _err)
+        string(REPLACE "\r" "" ${_v} "${${_v}}")
+        string(STRIP "${${_v}}" ${_v})
+    endforeach ()
+    if (NOT (_rc EQUAL 0 AND _out STREQUAL out AND _err STREQUAL err))
+        file(REMOVE_RECURSE "${_dir}")
+        message(FATAL_ERROR "${how} ${name}: exit ${_rc}, std::cout\n"
+                "${_out}\nstd::cerr\n${_err}\nexpected std::cout\n${out}\n"
+                "std::cerr\n${err}")
+    endif ()
+    message(STATUS "${how} ${name}: ${_err}")
+endfunction()
+
+# a class of a module that is not built
+_line(_l SMSppTestBlock SMSppTestModule SMSppTestModule FALSE "")
+_check(block SMSppTestBlock "thrown" "${_l}")
+_check(twice SMSppTestBlock "thrown\nthrown" "${_l}")
+_check(nc SMSppTestBlock "null" "${_l}\nerror SMSppTestBlock not present in \
+Block factory in new_Block( group )" "${_dir}/block.nc4")
+_line(_l SMSppTestSolver SMSppTestModule SMSppTestModule FALSE "")
+_check(solver SMSppTestSolver "thrown" "${_l}")
+
+# the class of a target that a built module lacks
+_line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE highs)
+_check(solver SMSppTestBackendSolver "thrown" "${_l}")
+
+# a class that the map has not, and has_Solver(), which say nothing
+_check(block SMSppNoSuchBlock "thrown" "")
+_check(has SMSppTestSolver "false" "")
+
+# the channels, which a static core does not look at
+# @SC@ is the semicolon, which would split the cases
+set(_none "no package of apt has it@SC@ build it from ${_url} with \
+-DBUILD_SMSppTestNoPackage=ON (the repository of SMSppTestNoPackage is \
+private: ask for access to it)")
+foreach (_case "apt|SMSppTestBlock|this installation of SMS++|install it by \
+sudo apt install libsmspp-smspptest"
+        "apt|SMSppTestNoPackageBlock|this installation of SMS++|${_none}"
+        "vcpkg|SMSppTestBlock|this installation of SMS++|add the feature \
+smspp[smspptest] to vcpkg.json"
+        "conda|SMSppTestBlock|the package of conda|build it from ${_url} \
+with -DBUILD_SMSppTestModule=ON"
+        "brew|SMSppTestBlock|the package of brew|build it from ${_url} with \
+-DBUILD_SMSppTestModule=ON")
+    string(REPLACE "|" ";" _case "${_case}")
+    list(GET _case 0 _ch)
+    list(GET _case 1 _name)
+    list(GET _case 2 _what)
+    list(GET _case 3 _action)
+    string(REPLACE "@SC@" ";" _action "${_action}")
+    set(ENV{SMSpp_CHANNEL} "${_ch}")
+    if (_name STREQUAL "SMSppTestBlock")
+        set(_mod SMSppTestModule)
+    else ()
+        set(_mod SMSppTestNoPackage)
+    endif ()
+    if (STATIC)
+        _line(_l ${_name} ${_mod} ${_mod} FALSE "")
+        if (_name STREQUAL "SMSppTestNoPackageBlock")
+            string(APPEND _l " (the repository of SMSppTestNoPackage is "
+                   "private: ask for access to it)")
+        endif ()
+    else ()
+        set(_l "SMSpp: ${_name} is in the module ${_mod}, which ${_what} \
+does not have; ${_action}")
+    endif ()
+    _check(block ${_name} "thrown" "${_l}")
+endforeach ()
+
+file(REMOVE_RECURSE "${_dir}")

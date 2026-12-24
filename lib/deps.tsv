@@ -1,0 +1,147 @@
+###############################################################################
+#                                  deps.tsv                                   #
+#                                                                             #
+# The third-party sources of SMS++, one per record: what INSTALL.sh,          #
+# INSTALL.ps1 and the installers of the modules (tools/install_*.sh and       #
+# .ps1) download, which they read by dep_version and dep_url (Get-DepVersion  #
+# and Get-DepUrl) of their helpers, and what the build, the vcpkg registry    #
+# and the recipes of packaging/ fetch, whose pins packaging/third_party.py    #
+# checks against the fallbacks here and moves with them. An installer takes   #
+# the latest release at run time, and the fallback when the latest cannot be  #
+# read (no network, a refused request) or has no file for the system; a       #
+# source with no release is taken at the commit of its fallback. The fields   #
+# of a record are separated by blanks ("-" for an empty one), and a record    #
+# goes on in the next line when it ends with "\":                             #
+#                                                                             #
+#   name      the name of the source                                          #
+#   kind      how the latest version is found:                                #
+#               release  the latest release of the GitHub repository source   #
+#               tag      the highest tag of the git repository source         #
+#               probe    the highest patch version cap.<n>, from that of the  #
+#                        fallback up, whose file for the system answers       #
+#               text     the version that the address source gives            #
+#               head     the head of the branch tag of source                 #
+#               commit   the commit fallback of source (tag is its branch)    #
+#               url      no source: source is an address that the files of    #
+#                        the others name as {name}                            #
+#   source    the repository or the address                                   #
+#   tag       the tags taken (an extended regular expression), whose group    #
+#             is the version, or the branch                                   #
+#   cap       the major.minor version kept, where a newer one breaks SMS++    #
+#             (an API, or a licence that holds for one major version)         #
+#   fallback  the version (or the commit) taken when the latest cannot be     #
+#             read, and the one at which the build, the registry and the      #
+#             recipes pin the source                                          #
+#   linux,    the file to download on each system, where {v} is the version,  #
+#   macos,    {tag} its tag, {cap} the cap, {vnodot} the version without      #
+#   windows   dots, {<name>} the address of the record <name>, and the other  #
+#             {<key>} what the installer gives (e.g., the platform)           #
+#                                                                             #
+# The caps are the only versions written by hand; the weekly workflow         #
+# deps-bump.yml of GitHub proposes, by a merge request that the CI tests, the #
+# new fallbacks, and a new cap when a newer major version is out.             #
+###############################################################################
+
+# name  kind  source  tag  cap  fallback  linux  macos  windows
+
+# --- addresses ---------------------------------------------------------------
+gh            url  https://github.com
+pytorch-cpu   url  https://download.pytorch.org/libtorch/cpu
+scipopt       url  https://www.scipopt.org/download/release
+gurobi-pkg    url  https://packages.gurobi.com
+mosek-stable  url  https://download.mosek.com/stable
+minizinc-dl   url  {gh}/MiniZinc/MiniZincIDE/releases/download
+
+# --- the build, the vcpkg registry and the recipes ---------------------------
+# FastFlow has one release, of 2020: the build follows its master
+fastflow      head     {gh}/fastflow/fastflow.git  master  - \
+    d476f66ab924d8d122f54b4b90aee00ef979aea8  -  -  -
+# PBeFS and ADS have no release; ADS is at the commit that PBeFS pins
+pbefs         commit   {gh}/dmeoli/PBeFS.git  main  - \
+    f2c68a0cb7bf4b719e18bd7f00b789a12e68fa31  -  -  -
+ads           commit   {gh}/dmeoli/ADS.git    main  - \
+    832fea8bd57fd4559adc950a867afbe8b1e371b2  -  -  -
+netcdf-cxx4   tag      {gh}/Unidata/netcdf-cxx4.git  ^v([0-9.]+)$  -  4.3.1 \
+    -  -  -
+# the port lemon-ng of the registry, from an older release of abLEMON
+lemon-ng      tag      {gh}/dmeoli/abLEMON.git  ^([0-9.]+)$  -  1.4.1 \
+    -  -  -
+
+# --- INSTALL.sh and INSTALL.ps1 ----------------------------------------------
+# LibTorch, whose C++ API BundleSolverML is checked against by the CI
+torch         release  pytorch/pytorch     ^v([0-9.]+)$          -     2.16.0 \
+    {pytorch-cpu}/libtorch-shared-with-deps-{v}%2Bcpu.zip \
+    {pytorch-cpu}/libtorch-macos-arm64-{v}.zip \
+    {pytorch-cpu}/libtorch-win-shared-with-deps-{v}%2Bcpu.zip
+
+# --- MILPSolver --------------------------------------------------------------
+# SCIP 10 changes the API that SCIPMILPSolver uses
+scip          probe    -                   -                     9.2   9.2.4 \
+    {scipopt}/scip-{v}.tgz {scipopt}/scip-{v}.tgz \
+    {scipopt}/SCIPOptSuite-{v}-win64.exe
+# a licence of Gurobi holds for one major version
+gurobi        probe    -                   -                     13.0  13.0.4 \
+    {gurobi-pkg}/{cap}/gurobi{v}_{plat}.tar.gz \
+    {gurobi-pkg}/{cap}/gurobi{v}_macos_universal2.pkg \
+    {gurobi-pkg}/{cap}/Gurobi-{v}-win64.msi
+# a licence of MOSEK holds for one major version
+mosek         text     {mosek-stable}/{cap}/version  -           12.0  12.0.3 \
+    {mosek-stable}/{v}/mosektools{plat}.tar.bz2 \
+    {mosek-stable}/{v}/mosektools{plat}.tar.bz2 \
+    {mosek-stable}/{v}/moseksetupwin64x86.msi
+highs         tag      {gh}/ERGO-Code/HiGHS.git  ^v([0-9.]+)$  -  1.16.1 \
+    -  -  -
+papilo        tag      {gh}/scipopt/papilo.git   ^v([0-9.]+)$  -  3.0.2 \
+    -  -  -
+pips          tag      https://gitlab.com/pips-ipmpp/pips-ipmpp.git \
+    ^v([0-9.]+)$  -  0.3.1  -  -  -
+daqp          tag      {gh}/darnstrom/daqp.git   ^v([0-9.]+)$  -  0.12.1 \
+    -  -  -
+qpoases       tag      {gh}/coin-or/qpOASES.git  ^releases/([0-9.]+)$ \
+    -  3.2.2  -  -  -
+proxsuite     tag      {gh}/Simple-Robotics/proxsuite.git  ^v([0-9.]+)$ \
+    -  0.8.4  -  -  -
+piqp          tag      {gh}/PREDICT-EPFL/piqp.git  ^v([0-9.]+)$  -  0.8.2 \
+    -  -  -
+osqp          tag      {gh}/osqp/osqp.git        ^v([0-9.]+)$  -  1.0.0 \
+    -  -  -
+qpmad         tag      {gh}/asherikov/qpmad.git  ^([0-9.]+)$   -  1.5.1 \
+    -  -  -
+blasfeo       tag      {gh}/giaf/blasfeo.git     ^([0-9.]+)$   -  0.1.4.3 \
+    -  -  -
+hpipm         tag      {gh}/giaf/hpipm.git       ^([0-9.]+)$   -  0.1.4 \
+    -  -  -
+permon        tag      {gh}/permon/permon.git    ^v([0-9.]+)$  -  3.26.1 \
+    -  -  -
+# PETSc is taken within the minor version of PERMON, which the installer
+# gives as its cap
+petsc         tag      https://gitlab.com/petsc/petsc.git  ^v([0-9.]+)$ \
+    -  3.26.2  -  -  -
+quadprog      tag      {gh}/quadprog/quadprog.git  ^v([0-9.]+)$  -  0.1.14 \
+    -  -  -
+clarabel      tag      {gh}/oxfordcontrol/Clarabel.cpp.git  ^v([0-9.]+)$ \
+    -  0.11.1  -  -  -
+
+# --- SATBlock, SDDPBlock, MCFLemonSolver, BinaryKnapsackBlock ----------------
+cadical       tag      {gh}/arminbiere/cadical.git  ^rel-([0-9.]+)$ \
+    -  3.0.1  -  -  -
+minisat       tag      {gh}/stp/minisat.git      ^releases/([0-9.]+)$ \
+    -  2.2.1  -  -  -
+stopt         tag      https://gitlab.com/stochastic-control/StOpt.git \
+    ^v([0-9.]+)$  -  7.1  -  -  -
+ablemon       tag      {gh}/dmeoli/abLEMON.git   ^([0-9.]+)$   -  1.10.0 \
+    -  -  -
+# RECORD has no tag
+record        commit   https://gitlab.com/renanfernandofranco/record.git \
+    main  -  8cfbb6fd2084e1aac4857069a10c565b7b927cd7  -  -  -
+
+# --- CSPBlock and PlanningBlock ----------------------------------------------
+# the bundle of MiniZinc (on macOS the cask minizincide of Homebrew)
+minizinc      release  MiniZinc/MiniZincIDE      ^([0-9.]+)$   -  2.11.1 \
+    {minizinc-dl}/{tag}/MiniZincIDE-{v}-x86_64-linux-gnu.tgz - \
+    {minizinc-dl}/{tag}/MiniZincIDE-{v}-x86_64-windows-setup.exe
+fast-downward tag      {gh}/aibasel/downward.git  ^(release-[0-9.]+)$ \
+    -  release-26.6.0  -  -  -
+# Scorpion has no release
+scorpion      commit   {gh}/jendrikseipp/scorpion.git  main  - \
+    1fe247a09e2b  -  -  -

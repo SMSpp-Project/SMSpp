@@ -565,7 +565,11 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
  /// construct a :Solver of specific type using the Solver factory
  /** Use the Solver factory to construct a :Solver object of type specified
-  * by classname (a std::string with the name of the class inside). Note that
+  * by classname (a std::string with the name of the class inside). If there
+  * is no class with the given name, also in the plugins [see
+  * SMSpp_load_plugin()], std::invalid_argument is thrown, after a line on
+  * std::cerr that says which module has it, if a module of SMS++ does, and
+  * how to get it [see SMSpp_resolve_class()]. Note that
   * the method is static because the factory is static, hence it is to be
   * called as
   *
@@ -612,6 +616,9 @@ class Solver : public ThinComputeInterface
    SMSpp_load_plugin( classname_ );
    f = find_in_factory( classname_ );
    }
+  // in no plugin: says which module has it [see SMSFactory.h]
+  if( ( ! f ) && SMSpp_resolve_class( classname_ ) )
+   f = find_in_factory( classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Solver factory" ) );

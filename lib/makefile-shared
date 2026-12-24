@@ -43,6 +43,10 @@
 #   when it is asked for one of their classes, so that a program starts      #
 #   without the external libraries of the modules it does not use.           #
 #                                                                            #
+#   The map of the classes of the modules, lib/smspp-classes.tsv of the      #
+#   core, is copied next to libSMS++, where SMSpp_resolve_class() looks      #
+#   for it [see SMSFactory.h].                                               #
+#                                                                            #
 #   On Windows (MinGW-w64) a DLL exports all its symbols, and a program      #
 #   keeps it by -u of the SMSpp_force_load_D() that the registration of      #
 #   class D defines [see SMSFactory.h], as CMake does; there is no run-time  #
@@ -247,6 +251,19 @@ clean::
 endif
 endef
 
+# the map of the classes of the modules, copied next to libSMS++, where
+# SMSpp_resolve_class() looks for it [see SMSFactory.h], before the library
+# of the core is made
+SMSppSOmap = $(abspath $(SMS++SDR)/obj)/smspp-classes.tsv
+
+define SMSppSOmaprule
+$(call SMSppSOname,$(abspath $(SMS++SDR))): | $(SMSppSOmap)
+$(SMSppSOmap): $(abspath $(SMS++SDR)/lib/smspp-classes.tsv)
+	cp $$< $$@
+clean::
+	rm -f $(SMSppSOmap)
+endef
+
 # the commands that make the plugin $(2) of the module in directory $(1),
 # linked against the library of the module (the target), $(3) and $(4), and
 # its table, by the tool run with OpenBLAS on one thread [see
@@ -316,6 +333,7 @@ $(call SMSppSOname,$(1)): $(2) $(filter %.a,$(3)) \
 	$(call SMSppSOplgcmds,$(1),$(3) $(5),$(4))
 $(call SMSppSOplgrule,$(1))
 $(if $(SMSppSOplg_$(1))$(call SMSppSOmod,$(1)),$(SMSppSOtoolrule))
+$(if $(call SMSppSOmod,$(1)),,$(SMSppSOmaprule))
 $(if $(call SMSppSOmod,$(1)),$(call SMSppSOtable,$(notdir $(1))): \
 	$(call SMSppSOname,$(1)) $(SMSppSOtool)
 	$(call SMSppSOpath,$(SMS++OBJ) $(call SMSppSOname,$(1)) $(3)) \
