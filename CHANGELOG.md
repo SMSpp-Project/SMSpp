@@ -33,15 +33,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target, acronym of the packages, modules needed, external libraries,
   access), written out of the sources of the modules by
   `packaging/gen_class_map.py` of the umbrella, copied by CMake in the
-  directory of the plugins of the build tree and by the makefiles next to
-  `libSMS++`, and installed next to the tables of the plugins, where
-  `SMSpp_resolve_class()` looks for it as `SMSpp_load_plugin()` does for
-  the tables; `ClassMap_test` checks the line of each case
+  subdirectory `smspp` of the directory of the plugins of the build tree,
+  by the makefiles in `obj/smspp`, and installed in `<libdir>/smspp`, the
+  subdirectory `smspp` of the directories of the tables, where
+  `SMSpp_resolve_class()` looks for it; with the makefiles in an umbrella,
+  the line says to get the module by `git submodule update --init
+  --recursive`, since a module may have submodules of its own;
+  `ClassMap_test` checks the line of each case
 
 - `lib/deps.tsv`, `lib/packages.tsv` and `lib/toolchains.tsv`, copies of
   the tables of the umbrella that `packaging/gen_class_map.py` writes and
-  checks with the map, installed next to it for the installers of the
-  modules, which otherwise download them from the umbrella
+  checks with the map, installed with it in `<libdir>/smspp`, where their
+  generic names collide with nothing, for the installers of the modules,
+  which otherwise download them from the umbrella
 
 - `ThinComputeInterface::set_value_estimate( lo , up )`: the caller tells
   the next `compute()` that the value it computes (the optimal value of the

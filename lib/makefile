@@ -145,6 +145,11 @@ clean::
 
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
+# temp macro for the umbrella that the core is in, if any, by which the
+# line of SMSpp_resolve_class() says how to get a module [see SMSFactory.h]
+SMSppMKTREE = $(if $(wildcard $(SMS++SDR)/../.gitmodules), \
+	-DSMSpp_MAKEFILE_TREE='"$(abspath $(SMS++SDR)/..)"')
+
 # temp macro for SMSTypedefs.h and the headers it includes
 intTypedefsINC = $(SMS++SDR)/include/SMSTypedefs.h \
 	$(SMS++SDR)/include/SMSFactory.h $(SMS++SDR)/include/SMSnetCDF.h \
@@ -215,7 +220,8 @@ $(SMS++SDR)/obj/Block.o: $(SMS++SDR)/src/Block.cpp $(intBlockINC) \
 
 $(SMS++SDR)/obj/SMSFactory.o: $(SMS++SDR)/src/SMSFactory.cpp \
 	$(SMS++SDR)/include/SMSFactory.h
-	$(CC) -c $(SMS++SDR)/src/SMSFactory.cpp -o $@ $(SMS++INC) $(SW)
+	$(CC) -c $(SMS++SDR)/src/SMSFactory.cpp -o $@ $(SMS++INC) $(SW) \
+	$(SMSppMKTREE)
 
 $(SMS++SDR)/obj/SMSnetCDF.o: $(SMS++SDR)/src/SMSnetCDF.cpp $(intTypedefsINC)
 	$(CC) -c $(SMS++SDR)/src/SMSnetCDF.cpp -o $@ $(SMS++INC) $(SW)

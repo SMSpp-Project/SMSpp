@@ -169,6 +169,15 @@ Place place( void ) {
    }
  #endif
 
+ // the umbrella whose SMS++ the makefiles have built the file in
+ #ifdef SMSpp_MAKEFILE_TREE
+  if( const auto real = fs::canonical( pl.self , ec ) ; ! ec ) {
+   const auto tree = fs::path( SMSpp_MAKEFILE_TREE ).lexically_normal();
+   if( is_within( real.lexically_normal() , tree ) )
+    pl.tree = tree;
+   }
+ #endif
+
  return( pl );
  }
 
@@ -337,14 +346,14 @@ bool safe( const std::string & field , bool list ) {
  }
 
 /*--------------------------------------------------------------------------*/
-/// reads the map in the first directory of the tables that has it, without
-/// the records whose fields are not safe()
+/// reads the map in the subdirectory smspp of the first directory of the
+/// tables that has it, without the records whose fields are not safe()
 
 void read_map( ClassMap & m ) {
  for( const auto & d : plugin_dirs() ) {
-  if( open_to_others( d ) )
+  if( open_to_others( d ) || open_to_others( d / "smspp" ) )
    continue;
-  std::ifstream f( d / "smspp-classes.tsv" );
+  std::ifstream f( d / "smspp" / "smspp-classes.tsv" );
   if( ! f )
    continue;
   // a record goes on in the next line when it ends with '\'
@@ -409,7 +418,8 @@ std::string quoted( const fs::path & p ) {
 /// the channel the core comes from: "static" for a program that a static
 /// core is linked into, then the environment variable SMSpp_CHANNEL if it
 /// is set, "install" for the installation of INSTALL.sh, "tree" for its
-/// build tree if it is one of the umbrella, "conda" for the package of
+/// build tree if it is one of the umbrella, "make" for the SMS++ of an
+/// umbrella built by the makefiles, "conda" for the package of
 /// conda (a record of a package smspp in the conda-meta above the directory
 /// of the library, which lists the library: a core installed by cmake in
 /// an environment of conda is not that package), the
@@ -463,6 +473,11 @@ std::string channel( const Place & pl ) {
   if( ! pl.tree.empty() )
    return( "tree" );
  #endif
+ // the SMS++ of an umbrella built by the makefiles
+ #ifdef SMSpp_MAKEFILE_TREE
+  if( ! pl.tree.empty() )
+   return( "make" );
+ #endif
  // the prefix is above lib/, or above Library/bin/ on Windows
  if( ! pl.self.empty() ) {
   std::error_code ec;
@@ -501,6 +516,10 @@ const Way ways[] = {
    "build it by cmake -DBUILD_{module}=ON {tree} && "
    "cmake --build {tree}{config} --target {target} && "
    "cmake --install {tree}{config}" } ,
+ { "make" , "this build of SMS++" ,
+   "get it by git -C {tree} submodule update --init --recursive "
+   "{module} and include its lib/makefile-c in the makefile of the "
+   "program" } ,
  { "conda" , "the package of conda" ,
    "build it from {url} with -DBUILD_{module}=ON" } ,
  { "apt" , "this installation of SMS++" ,

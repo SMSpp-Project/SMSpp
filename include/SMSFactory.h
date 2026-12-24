@@ -289,14 +289,19 @@ bool SMSpp_load_plugin( const std::string & classname );
  * (normalised) name of a class that neither the factory nor a plugin has
  * [see SMSpp_load_plugin()], before throwing. The map of the classes of the
  * modules, the file smspp-classes.tsv, written by the umbrella out of the
- * sources of the modules, installed with the core and looked for where the
- * tables are, gives the module that has the class, the target of its
- * library and the external libraries that it needs; if the class is there,
- * one line on std::cerr says so, and how to get it where this core runs:
+ * sources of the modules, installed with the core and looked for in the
+ * subdirectory smspp of the directories of the tables, gives the module
+ * that has the class, the target of its library and the external libraries
+ * that it needs; if the class is there, one line on std::cerr says so, and
+ * how to get it where this core runs:
  *
  * - from the build tree of the umbrella, the commands of CMake that build
  *   it there, with -DBUILD_<module>=ON and the --config of the build of the
  *   core (which a generator of several configurations needs);
+ * - from the SMS++ of an umbrella built by the makefiles, the command of
+ *   git that gets the sources of the module, with --recursive for its own
+ *   submodules (e.g., MCFClass in MCFClassSolver), and its makefile-c to
+ *   include in the makefile of the program;
  * - from the installation of INSTALL.sh (INSTALL.ps1 on Windows), which
  *   holds the tree, the same commands followed by cmake --install, or the
  *   option of the script that installs the external libraries it needs;

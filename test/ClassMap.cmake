@@ -19,7 +19,9 @@ file(REMOVE_RECURSE "${_dir}")
 file(MAKE_DIRECTORY "${_dir}")
 # the loader skips a directory that anyone may write in
 file(CHMOD "${_dir}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-file(WRITE "${_dir}/smspp-classes.tsv" "\
+file(MAKE_DIRECTORY "${_dir}/smspp")
+file(CHMOD "${_dir}/smspp" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(WRITE "${_dir}/smspp/smspp-classes.tsv" "\
 # a map for the test
 SMSppTestBlock SMSppTestModule SMSppTestModule smspptest - - -
 SMSppTestSolver SMSppTestModule SMSppTestModule smspptest - - -
