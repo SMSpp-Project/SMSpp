@@ -1492,9 +1492,13 @@ void LagBFunction::cleanup_inner_objective( void )
   // coefficient is fixed], which it does on the range and not on the value,
   // so restoring what is already there would be refused. This mirrors what
   // the Lagrangian costs are written with, which is sparse as well
+  // the columns after those of the Objective are of the Variable that are
+  // not in it yet [see v_tmpCP], which have nothing to restore
   Subset chgidx;
   Vec_FunctionValue chgval;
-  for( Index i = 0 ; i < CMh.size() ; ++i ) {
+  const Index nv = std::min( Index( CMh.size() ) ,
+			     Index( fn->get_num_active_var() ) );
+  for( Index i = 0 ; i < nv ; ++i ) {
    const auto orig = CMh[ i ].first;
    if( ( lf ? lf->get_coefficient( i ) : qf->get_linear_coefficient( i ) )
        != orig ) {
@@ -3395,56 +3399,8 @@ Function::FunctionValue LagBFunction::get_linearization_constant( Index name )
  // for the root Block (and for all other Objectives when PushCostToOwner ==
  // 1), we need to compute the value "by hand" using the original coefficients
  // stored in CostMatrix, since their internal Objective may be modified
- for( Index h = 0 ; h < v_Obj.size() ; ++h ) {
-  const auto * obj = v_Obj[ h ];
-  const auto & cm = CostMatrix[ h ];
-  OFValue ah = 0;  // that of v_Obj[ h ], which enters with its weight
-
-  if( ! v_ObjIsQuad[ h ] ) {
-   ah += obj->get_constant_term();
-   const auto & rp = static_cast< p_LF >( obj->get_function() )->get_v_var();
-   const auto & tp = v_tmpCP[ h ];
-
-   #ifndef NDEBUG
-   if( cm.size() < ( rp.size() + tp.size() ) )
-    throw( std::logic_error( "CostMatrix inconsistent with linear objective"
-			     ) );
-   #endif
-
-   for( Index i = 0 ; i < rp.size() ; ++i )
-    ah += rp[ i ].first->get_value() * cm[ i ].first;
-
-   for( Index i = 0 ; i < tp.size() ; ++i )
-    ah += tp[ i ].first->get_value() * cm[ rp.size() + i ].first;
-   }
-  else {
-   ah += obj->get_constant_term();
-   const auto & rp = static_cast< p_QF >( obj->get_function() )->get_v_var();
-   const auto & tp = v_tmpCP[ h ];
-
-   #ifndef NDEBUG
-   if( cm.size() < ( rp.size() + tp.size() ) )
-    throw( std::logic_error(
-		      "CostMatrix inconsistent with quadratic objective" ) );
-   #endif
-
-   for( Index i = 0 ; i < rp.size() ; ++i ) {
-    auto val = std::get< 0 >( rp[ i ] )->get_value();
-    if( val ) {
-     ah += cm[ i ].first * val;
-     val *= val;
-     ah += std::get< 2 >( rp[ i ] ) * val;
-    }
-   }
-
-   for( Index i = 0 ; i < tp.size() ; ++i ) {
-    auto val = tp[ i ].first->get_value();
-    if( val )
-     ah += cm[ rp.size() + i ].first * val;
-    }
-   }
-  alpha += obj_w( h ) * ah;
-  }
+ for( Index h = 0 ; h < v_Obj.size() ; ++h )
+  alpha += obj_w( h ) * own_objective_value( h );
 
  // epigraphic correction for a stored linearization. Under LAZY, value is the
  // cost-independent correction delta_na (0 for an original linearization,
@@ -4116,13 +4072,16 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
   * v_ObjW], which are computed again: the Lagrangian costs are written
   * again with them [see f_dirty_Lc], and the constants of the
   * linearizations are computed again, the value of a point changing while
-  * its gradient, the Lagrangian term that enters with no weight, does not.
+  * its gradient, the Lagrangian term that enters with no weight, does not;
+  * so are the constants kept in the global pool [see pool_weight_change()],
+  * which the Solver of the LagBFunction reads again.
   * The constraints weight changes the coefficients of the Constraint of the
   * inner Block, which is what the Modification says of itself, as any other
   * one below. */
 
  if( const auto wmod = memo_cast< const BlockWeightMod * >( mod ) ) {
   if( wmod->which() & BlockWeightMod::eObjective ) {
+   const auto old_w = v_ObjW;
    for( Index h = 0 ; h < v_BlockBFS.size() ; ++h ) {
     double w = v_BlockBFS[ h ]->get_objective_weight();
     if( h )  // the father comes before in the BFS
@@ -4130,6 +4089,14 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
     v_ObjW[ h ] = w;
     }
    f_dirty_Lc = ! LagPairs.empty();
+
+   // the constants of the global pool follow the weights, the entries
+   // that cannot being deleted [see pool_weight_change()]
+   auto drop = pool_weight_change( old_w ,
+				   Block2Idx.count( mod->get_Block() ) > 0 );
+   if( ! drop.empty() )
+    delete_linearizations( std::move( drop ) , true ,
+			   Observer::make_par( eModBlck , chnl ) );
 
    if( f_Observer )
     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
@@ -4761,7 +4728,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
  // PushCostToOwner == false
  Block * block = v_Block.front();            // current block
  Index b = 0;                                // its index
- auto & CMb = CostMatrix[ b ];               // its CostMatrix[]
+ auto * CMb = & CostMatrix[ b ];             // its CostMatrix[]
  auto * CMb_f = v_Obj[ b ]->get_function();  // its Objective and ...
  Index nv = CMb_f->get_num_active_var();     // its number of variables
 
@@ -4777,7 +4744,7 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
     throw( std::logic_error( "Variable not found in any objective" ) );
    b = it->second;
    block = cb;
-   CMb = CostMatrix[ b ];
+   CMb = & CostMatrix[ b ];
    CMb_f = v_Obj[ b ]->get_function();
    nv = CMb_f->get_num_active_var();
    }
@@ -4827,13 +4794,13 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
    auto j = CMb_f->is_active( rc[ h ].first ); // find x_j
 
    // find the place of < y_i , a_{ij} > in A_j (has to be there)
-   auto ajit = std::lower_bound( CMb[ j ].second.begin() ,
-				 CMb[ j ].second.end() ,
+   auto ajit = std::lower_bound( ( *CMb )[ j ].second.begin() ,
+				 ( *CMb )[ j ].second.end() ,
 				 mon_pair( i , 0 ) ,
 				 []( const auto & a , const auto & b ) {
 				  return( a.first < b.first ); } );
    #ifndef NDEBUG
-    if( ajit == CMb[ j ].second.end() )
+    if( ajit == ( *CMb )[ j ].second.end() )
      throw( std::logic_error( "LagBFunction::add_Modification: "
 			      "inconsistent CostMatrix" ) );
    #endif
@@ -4892,13 +4859,13 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
    auto j = CMb_f->is_active( rc[ h ].first ); // find x_j
 
    // find the place of < y_i , a_{ij} > in A_j (has to be there)
-   auto ajit = std::lower_bound( CMb[ j ].second.begin() ,
-				 CMb[ j ].second.end() ,
+   auto ajit = std::lower_bound( ( *CMb )[ j ].second.begin() ,
+				 ( *CMb )[ j ].second.end() ,
 				 mon_pair( i , 0 ) ,
 				 []( const auto & a , const auto & b ) {
 				  return( a.first < b.first ); } );
    #ifndef NDEBUG
-    if( ajit == CMb[ j ].second.end() )
+    if( ajit == ( *CMb )[ j ].second.end() )
      throw( std::logic_error( "LagBFunction::add_Modification: "
 			      "inconsistent CostMatrix" ) );
    #endif
@@ -5064,26 +5031,26 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
     j = nv + std::distance( v_tmpCP[ h ].begin() , tCPit );
     }
 
-   auto ajit = std::lower_bound( CMb[ j ].second.begin() ,
-				 CMb[ j ].second.end() ,
+   auto ajit = std::lower_bound( ( *CMb )[ j ].second.begin() ,
+				 ( *CMb )[ j ].second.end() ,
 				 mon_pair( i , 0 ) ,
 				 []( const auto & a , const auto & b ) {
 				  return( a.first < b.first ); } );
    #ifndef NDEBUG
-    if( ajit == CMb[ j ].second.end() )
+    if( ajit == ( *CMb )[ j ].second.end() )
      throw( std::logic_error( "LagBFunction::add_Modification: a_{ij} "
 			      "term not found in CostMatrix" ) );
    #endif
 
    // remove < y_i , a_{ij} > from A_j
-   CMb[ j ].second.erase( ajit );
+   ( *CMb )[ j ].second.erase( ajit );
 
    // if this leaves the term empty and the term actually was of some
    // variable that still had to be added to obj, just don't do that:
    // rather, erase the row of CostMatrix and the corresponding one in
    // v_tmpCP
-   if( CMb[ j ].second.empty() && ( j >= nv ) ) {
-    CMb.erase( CMb.begin() + j );
+   if( ( *CMb )[ j ].second.empty() && ( j >= nv ) ) {
+    CMb->erase( CMb->begin() + j );
     v_tmpCP[ b ].erase( v_tmpCP[ b ].begin() + ( j - nv ) );
     }
    }
@@ -5150,26 +5117,26 @@ char LagBFunction::guts_of_this_add_Modification( p_Mod mod , ChnlName chnl )
     j = nv + std::distance( v_tmpCP[ h ].begin() , tCPit );
     }
 
-   auto ajit = std::lower_bound( CMb[ j ].second.begin() ,
-				 CMb[ j ].second.end() ,
+   auto ajit = std::lower_bound( ( *CMb )[ j ].second.begin() ,
+				 ( *CMb )[ j ].second.end() ,
 				 std::make_pair( i , 0 ) ,
 				 []( const auto & a , const auto & b ) {
 				  return( a.first < b.first ); } );
    #ifndef NDEBUG
-    if( ajit == CMb[ j ].second.end() )
+    if( ajit == ( *CMb )[ j ].second.end() )
      throw( std::logic_error( "LagBFunction::add_Modification: a_{ij} "
 			      "term not found in CostMatrix" ) );
    #endif
 
    // remove < y_i , a_{ij} > from A_j
-   CMb[ j ].second.erase( ajit );
+   ( *CMb )[ j ].second.erase( ajit );
 
    // if this leaves the term empty and the term actually was of some
    // variable that still had to be added to obj, just don't do that:
    // rather, erase the row of CostMatrix and the corresponding one in
    // v_tmpCP
-   if( CMb[ j ].second.empty() && ( j >= nv ) ) {
-    CMb.erase( CMb.begin() + j );
+   if( ( *CMb )[ j ].second.empty() && ( j >= nv ) ) {
+    CMb->erase( CMb->begin() + j );
     v_tmpCP[ b ].erase( v_tmpCP[ b ].begin() + ( j - nv ) );
     }
    }
@@ -5414,6 +5381,71 @@ void LagBFunction::issue_alpha_changed( shift_interval dv , ChnlName chnl )
 
 /*--------------------------------------------------------------------------*/
 
+bool LagBFunction::own_objective_value( Index h , OFValue & ah ,
+					const v_quad_delta * sq ) const
+{
+ // the value of v_Obj[ h ] at the point the inner Block holds, computed by
+ // hand with the original costs of CostMatrix, the Objective holding the
+ // Lagrangian ones; with sq, the square of each Variable of a quadratic term
+ // is the one in sq, if it is there
+ const auto * obj = v_Obj[ h ];
+ const auto & cm = CostMatrix[ h ];
+ const auto & tp = v_tmpCP[ h ];
+ Index nrp = 0;  // the Variable of obj, those in tp coming after them
+ ah = obj->get_constant_term();
+
+ if( ! v_ObjIsQuad[ h ] ) {
+  const auto & rp = static_cast< p_LF >( obj->get_function() )->get_v_var();
+
+  #ifndef NDEBUG
+   if( cm.size() < ( rp.size() + tp.size() ) )
+    throw( std::logic_error( "CostMatrix inconsistent with linear objective"
+			     ) );
+  #endif
+
+  nrp = rp.size();
+  for( Index i = 0 ; i < nrp ; ++i )
+   ah += rp[ i ].first->get_value() * cm[ i ].first;
+  }
+ else {
+  const auto & rp = static_cast< p_QF >( obj->get_function() )->get_v_var();
+
+  #ifndef NDEBUG
+   if( cm.size() < ( rp.size() + tp.size() ) )
+    throw( std::logic_error(
+		      "CostMatrix inconsistent with quadratic objective" ) );
+  #endif
+
+  nrp = rp.size();
+  for( Index i = 0 ; i < nrp ; ++i ) {
+   const auto var = std::get< 0 >( rp[ i ] );
+   const auto val = var->get_value();
+   ah += cm[ i ].first * val;
+   const auto q = std::get< 2 >( rp[ i ] );
+   if( q == 0 )
+    continue;
+   if( ! sq ) {
+    ah += q * ( val * val );
+    continue;
+    }
+   const auto key = std::make_pair( static_cast< const Variable * >( var ) ,
+				    0.0 );
+   const auto it = std::lower_bound( sq->begin() , sq->end() , key ,
+				     by_variable );
+   if( ( it == sq->end() ) || ( it->first != var ) )
+    return( false );
+   ah += q * it->second;
+   }
+  }
+
+ for( Index i = 0 ; i < tp.size() ; ++i )
+  ah += tp[ i ].first->get_value() * cm[ nrp + i ].first;
+
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 LagBFunction::Subset LagBFunction::eager_pool_cost_delta(
 		 const v_coeff_pair & rc ,
 		 const std::vector< std::pair< Index , double > > & jdeltas ,
@@ -5507,6 +5539,112 @@ void LagBFunction::eager_pool_shift( double s )
    g_pool[ k ].value += s;
 
  }  // end( LagBFunction::eager_pool_shift )
+
+/*--------------------------------------------------------------------------*/
+
+LagBFunction::Subset LagBFunction::pool_weight_change(
+				    const std::vector< double > & old_w ,
+				    bool known )
+{
+ if( NoSol )
+  return( Subset() );
+
+ // the ratio of the new weights to the old ones, if it is one for all the
+ // Objective, as when the weight of the inner Block changes
+ double r = NaN;
+ bool uniform = known;
+ for( Index h = 0 ; uniform && ( h < v_ObjW.size() ) ; ++h ) {
+  if( old_w[ h ] == 0 ) {
+   uniform = ( v_ObjW[ h ] == 0 );
+   continue;
+   }
+  const double rh = v_ObjW[ h ] / old_w[ h ];
+  if( std::isnan( r ) )
+   r = rh;
+  else
+   uniform = ( std::abs( rh - r ) <= 1e-12 * std::abs( r ) );
+  }
+
+ /* The constant of every entry, the full one under eager and the
+  * correction delta_na under lazy, is sum_h obj_w( h ) a_h of the values
+  * a_h of the Objective at its point, or at the points it combines: it
+  * follows a common ratio exactly. */
+ if( uniform ) {
+  if( ( ! std::isnan( r ) ) && ( r != 1 ) )
+   for( Index k = 0 ; k < f_max_glob ; ++k )
+    if( g_pool[ k ].sol )
+     g_pool[ k ].value *= r;
+  return( Subset() );
+  }
+
+ // the change of the weight of each Objective in the LagBFunction
+ std::vector< double > dw( v_ObjW.size() );
+ bool quad = false;  // if that of a quadratic Objective changes
+ for( Index h = 0 ; h < v_ObjW.size() ; ++h ) {
+  dw[ h ] = get_objective_weight() * ( v_ObjW[ h ] - old_w[ h ] );
+  quad |= ( dw[ h ] != 0 ) && v_ObjIsQuad[ h ];
+  }
+
+ /* An entry that is a point of the inner Block has its constant computed
+  * again there, which is exact whatever has changed. One that combines
+  * points [see store_combination_of_linearizations()] changes by
+  * sum_h dw_h a_h, a_h being the value of the Objective at the combined
+  * point, the squares of the quadratic terms being the combined ones [see
+  * gpool_el::quad_sq]; under lazy its correction only changes in these
+  * squares. An entry for which this cannot be done, i.e., a combined one
+  * without the squares, or any combined one when the weight that has
+  * changed is that of a Block whose Objective is not in v_Obj, is deleted
+  * by the caller. */
+ Subset drop;
+ for( Index k = 0 ; k < f_max_glob ; ++k ) {
+  auto & el = g_pool[ k ];
+  if( ! el.sol )
+   continue;
+  if( ( ! el.convexified ) && f_lazy_eval )
+   continue;
+  if( el.convexified && ( ( ! known ) ||
+			  ( quad && ( ( ! f_quad_mem ) || ( ! el.varsol ) ||
+				      el.quad_sq.empty() ) ) ) ) {
+   drop.push_back( k );
+   continue;
+   }
+  if( ! write_pool_entry( k ) )
+   continue;
+
+  if( ! el.convexified ) {
+   LastSolution = k;  // the constant is that of the point the Block holds
+   el.value = get_linearization_constant( k );
+   continue;
+   }
+
+  double dv = 0;
+  bool ok = true;
+  for( Index h = 0 ; ok && ( h < v_ObjW.size() ) ; ++h ) {
+   if( dw[ h ] == 0 )
+    continue;
+   OFValue ah;
+   ok = own_objective_value( h , ah ,
+			     v_ObjIsQuad[ h ] ? & el.quad_sq : nullptr );
+   if( ok && f_lazy_eval ) {
+    OFValue ap;
+    own_objective_value( h , ap );
+    ah -= ap;
+    }
+   dv += dw[ h ] * ah;
+   }
+
+  if( ok )
+   el.value += dv;
+  else
+   drop.push_back( k );
+  }
+
+ // no pool entry is "the current one" any more [see eager_pool_cost_delta()]
+ LastSolution = g_pool.size();
+
+ return( drop );
+
+ }  // end( LagBFunction::pool_weight_change )
 
 /*--------------------------------------------------------------------------*/
 

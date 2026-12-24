@@ -3317,6 +3317,46 @@ class LagBFunction : public C05Function , public Block
  void eager_pool_shift( double s );
 
  /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the constants of the global pool after a change of the weights
+ /** Called once v_ObjW holds the weights of the Objective after a change of
+  * the weight of the Objective of a Block of the inner Block [see
+  * BlockWeightMod], \p old_w holding those before it, and \p known telling
+  * if that Block is one of v_BlockBFS. The constant of an entry is
+  * \f$ \sum_h w_h a_h \f$, \f$ a_h \f$ the value of v_Obj[ h ] at the
+  * point of the entry, or the combination of the values at the points it
+  * combines; if all the \f$ w_h \f$ change by the same ratio r, as when
+  * the weight of the inner Block changes, every value is multiplied by r,
+  * under eager and lazy alike. Otherwise, the constant of a point is
+  * computed again there, and that of a combination changes by
+  * \f$ \sum_h \Delta w_h a_h \f$ at the combined point, with the
+  * combined squares of the quadratic terms [see gpool_el::quad_sq]. Returns
+  * the names of the entries for which this cannot be done, i.e., the
+  * combinations without the squares that a changed quadratic Objective
+  * needs, and all the combinations if \p known is false. Does nothing
+  * under NoSol. */
+
+ Subset pool_weight_change( const std::vector< double > & old_w ,
+			    bool known );
+
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the value of v_Obj[ h ] with the original costs, at the current point
+ /** Computes in \p ah the value of v_Obj[ h ] at the point the inner Block
+  * holds, with the original costs of CostMatrix[ h ], the Objective holding
+  * the Lagrangian ones. If \p sq is not nullptr, the square of the
+  * Variable of each quadratic term is the one in \p sq [see
+  * gpool_el::quad_sq], and false is returned if one is not there. */
+
+ bool own_objective_value( Index h , OFValue & ah ,
+			   const v_quad_delta * sq = nullptr ) const;
+
+ /// the value of v_Obj[ h ] with the original costs, at the current point
+ OFValue own_objective_value( Index h ) const {
+  OFValue ah;
+  own_objective_value( h , ah );
+  return( ah );
+  }
+
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes entry k of the global pool in the inner Block, if it can
  /** Writes the Solution of entry k of the global pool in the inner Block,
   * returning false if there is none or if it gives a fixed Variable another

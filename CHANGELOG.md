@@ -661,6 +661,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above keep in its bundle the linearizations the pool no longer had;
   `LagBFunction_unit_test` checks it
 
+- `LagBFunction` keeps the constants of its global pool in step with the
+  weights of the `Objective` of the `Block`s of its inner `Block` [see
+  `BlockWeightMod`]: they are multiplied by the common ratio when all the
+  weights change by the same one, as when the weight of the inner `Block`
+  changes, and are otherwise computed again at the point of each entry, a
+  combination of points that cannot be updated exactly being deleted. They
+  kept the old weights, so that a `Solver` that keeps its bundle from a call
+  to the next one, as `BundleSolver` with the default `intRstAlg`, read the
+  new coefficients with the old constants and ended with a wrong bound
+  (e.g., a `LagrangianDualSolver` of a `UCBlock` after
+  `UnitBlock::replicate()`); `reweight_test` of `LagrangianDualSolver`
+  checks it
+
+- `LagBFunction` follows a change of a Lagrangian term of a `Variable` of a
+  sub-`Block` of its inner `Block` (with `intPushCostToOwner` 1) in the
+  costs of that sub-`Block`: it copied them over those of the inner `Block`,
+  and `compute()` then read out of bounds
+
 - `LagBFunction::set_par( intPushCostToOwner )` on a function whose inner
   Block holds the Lagrangian costs gives the Objective back its original
   costs before the costs are rebuilt for the new choice, and rebuilds them
