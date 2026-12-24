@@ -1896,6 +1896,39 @@ static void test_lock_that_throws( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A sub-Block that its owner has locked before the father remains owned
+ * when the father is unlocked, since the lock() of the father has not
+ * locked it; the others are unlocked with the father [see Block::unlock()].
+ */
+
+static void test_unlock_keeps_owned_sub_block( void )
+{
+ auto father = new AbstractBlock;
+ auto mine = new AbstractBlock( father );
+ auto other = new AbstractBlock( father );
+ father->add_nested_Block( mine );
+ father->add_nested_Block( other );
+ const int owner = 0;
+
+ assert( mine->lock( & owner ) );
+ assert( father->lock( & owner ) );
+ assert( mine->is_owned_by( & owner ) && other->is_owned_by( & owner ) );
+ father->unlock( & owner );
+ assert( mine->is_owned_by( & owner ) );   // still owned
+ assert( ! other->is_owned_by( & owner ) );  // given back with the father
+ mine->unlock( & owner );
+
+ assert( father->lock( & owner ) );  // a plain lock gives everything back
+ father->unlock( & owner );
+ assert( ! mine->is_owned_by( & owner ) );
+ assert( ! other->is_owned_by( & owner ) );
+
+ delete father;
+ std::cout << "unlock() keeps the sub-Block owned before: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* The lock of a Block can be given back by another thread than the one that
  * has taken it: a read-write lock by unlock(), which is thread-independent,
  * and a read-only one by the last reader, which need not be the first [see
@@ -3777,6 +3810,7 @@ int main( int argc , char ** argv )
  test_block_lock();
  test_lock_that_throws();
  test_unlock_from_another_thread();
+ test_unlock_keeps_owned_sub_block();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
  test_dual_of_an_LP( Objective::eMin );

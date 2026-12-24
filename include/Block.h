@@ -2005,6 +2005,7 @@ class Block : public Observer {
 
     if( ok ) {  // if all sub-Block can be owned
      f_owner_thread_id = std::this_thread::get_id();   // record own id
+     v_sub_locked.swap( locked );  // record which ones it has locked
      return( true );                                   // all done
      }
 
@@ -2095,6 +2096,7 @@ class Block : public Observer {
 
       if( ok ) {  // ... if all sub-Block can be owned
        f_owner_thread_id = std::this_thread::get_id();  // record own id
+       v_sub_locked.swap( locked );  // record which ones it has locked
        return( true );                                  // all done
        }
 
@@ -2140,6 +2142,11 @@ class Block : public Observer {
   * It is responsibility of the caller of lock()/unlock() to keep track of
   * this, see the comments to is_owned_by().
   *
+  * The sub-Block are unlocked as well, except those that the lock() has
+  * found owned by owner already: these remain owned by owner, which gives
+  * them back by their own unlock() (since SMS++ 0.9.0; before, they were
+  * unlocked with the Block).
+  *
   * In most cases, there should be no reason for derived classes to mess up
   * with this mechanism. However, some :Block may have nonstandard behavior,
   * e.g. about how they store their sub-Block, and therefore for maximal
@@ -2150,8 +2157,11 @@ class Block : public Observer {
       ( owner == v_ownersLock() ) || ( f_owner != owner ) )
    throw( std::logic_error( "invalid owner in unlock()" ) );
 
-  for( auto sb = v_Block.end() ; sb != v_Block.begin() ; )
-   ( *( --sb ) )->unlock( owner );
+  // the sub-Block that lock() has found owned by owner already, and has not
+  // locked, remain owned by owner [see v_sub_locked]
+  for( auto i = v_Block.size() ; i-- > 0 ; )
+   if( ( i >= v_sub_locked.size() ) || v_sub_locked[ i ] )
+    v_Block[ i ]->unlock( owner );
 
   // forget the thread of the owner before the ownership: a stale one would
   // be taken by a lock() or a read_lock() from that thread, in the instant
@@ -8511,6 +8521,13 @@ class Block : public Observer {
   * v_owners (comprised simple reads) have to be performed under active
   * wait controlled by the std::atomic<> f_owner. */
  std::map< std::thread::id , unsigned short > v_owners;
+
+ std::vector< bool > v_sub_locked;
+ ///< which sub-Block the last successful lock() has locked
+ /**< The entry of a sub-Block is false if lock() has found it owned by the
+  * owner already, and has not locked it: unlock() gives back only the
+  * others, so that the sub-Block remains owned by the owner [see unlock()];
+  * the sub-Block added after the lock() have no entry, and are unlocked. */
 
  std::atomic< std::thread::id > f_owner_thread_id;
  ///< the thread::id of the owner
