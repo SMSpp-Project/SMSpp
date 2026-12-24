@@ -602,6 +602,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagBFunction::set_par( intPushCostToOwner )` on a function whose inner
+  Block holds the Lagrangian costs gives the Objective back its original
+  costs before the costs are rebuilt for the new choice, and rebuilds them
+  with the Lagrangian term: it took the Lagrangian costs as the original
+  ones, lost the columns of the Lagrangian term and kept the positions of
+  the old Objectives, so that the values were wrong (and, from 0 to 1, read
+  out of bounds); `LagrangianDualSolver::set_par( intPushCostToOwner )` and
+  `vintWhichPushCost` on a registered Block reached it
+
+- `LagBFunction` keeps all the parameters given for its inner Solver and
+  gives them all to a new one (another `intInnrSlvr`, a new
+  `BlockSolverConfig`, the one of `set_lazy_inner_BlockSolverConfig()`),
+  which got only those given after it; those given by index when there is
+  no inner Solver are kept until there is one, and were lost; `get_*_par()`
+  reads a value given and not yet passed, and read that of the Solver
+
+- `LagBFunction::set_par()` of a NaN `dblUpCutOff`, `dblLwCutOff` or
+  `dblAbsAcc` after a value gives the inner Solver back no cutoff and no
+  absolute accuracy, and left it the old ones
+
 - `BendersBFunction::compute( false )` at the same point solves the
   sub-Block again when a parameter has been given to its Solver (an
   accuracy, a cutoff or a time, as a `BundleSolver` does before evaluating

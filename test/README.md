@@ -120,7 +120,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   of the Lagrangian term that the Lagrangian costs are computed from, as
   `get_A_by_col()` gives it, when the Lagrangian pairs are set (once or
   twice), added and removed (all of them, a `Range`, a `Subset`, a single
-  one), and on the edge cases of those methods.
+  one), and on the edge cases of those methods; `intPushCostToOwner`
+  changed after `compute()` on an inner Block with a sub-Block, the
+  parameters of the inner Solver reaching a new one, and the cutoffs and
+  the accuracy after a NaN.
 - `BendersBFunction_unit_test` covers `BendersBFunction` and `BendersBlock`:
   the rows added, modified and deleted with the Modification they issue, the
   small entries of the matrix set to 0 by `dblAZeroAbs` and `dblAZeroRel`,

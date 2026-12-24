@@ -1009,7 +1009,12 @@ class LagBFunction : public C05Function , public Block
   *   with add_dual_pairs() is added (or the existing value changed) in the
   *   [Linear/DQuad]Function inside the FRealObjective of the Block where the
   *   ColVariable is defined. Otherwise all of them are added to the [...]
-  *   FRealObjective to the "root" inner Block.
+  *   FRealObjective to the "root" inner Block. It can be changed at any
+  *   time: the Objective of the inner Block is first given back its
+  *   original costs [see cleanup_inner_objective()], then the structure
+  *   giving the Lagrangian costs is rebuilt for the new choice, which gives
+  *   the same function and keeps the global pool; the Lagrangian costs are
+  *   written by the next compute().
   *
   * - intPoolExtMem [default 0]: selects how each global-pool linearization is
   *                             kept up to date as the costs / multipliers
@@ -1081,7 +1086,14 @@ class LagBFunction : public C05Function , public Block
   *
   * - dblLwCutOff: as dblUpCutOff, for the Solver::dblLwCutOff parameter
   *
-  * With W not positive none of the three is passed [see inner_weight()].
+  * With W == 0 none of the three is passed [see inner_weight()]; should W
+  * be negative, which Block::set_objective_weight() does not allow today,
+  * an upper bound on W v + y b would be a lower bound on v, hence the two
+  * cutoffs are swapped and dblAbsAcc is divided by | W |, as in
+  * BendersBFunction. A NaN means "not given", so
+  * that the inner Solver keeps the value it has; given after a number, it
+  * gives back the default (+ INF for dblUpCutOff and dblAbsAcc, - INF for
+  * dblLwCutOff) to the inner Solver at the next compute().
   *
   * - dblRAccLin: the value of dblRAccLin is passed to the inner Solver as
   *               the Solver::dblRAccSol parameter, since the relative error
@@ -1128,6 +1140,8 @@ class LagBFunction : public C05Function , public Block
    }
   if( auto is = inner_Solver() )
    add_par( is->str_par_idx2str( str_par_lbf( par ) ) , std::move( value ) );
+  else
+   set_idx_par( v_pnd_str , par , std::move( value ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1142,6 +1156,8 @@ class LagBFunction : public C05Function , public Block
   if( auto is = inner_Solver() )
    add_par( is->vint_par_idx2str( vint_par_lbf( par ) ) ,
 	    std::move( value ) );
+  else
+   set_idx_par( v_pnd_vint , par , std::move( value ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1157,6 +1173,8 @@ class LagBFunction : public C05Function , public Block
   if( auto is = inner_Solver() )
    add_par( is->vdbl_par_idx2str( vdbl_par_lbf( par ) ) ,
 	    std::move( value ) );
+  else
+   set_idx_par( v_pnd_vdbl , par , std::move( value ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1172,6 +1190,8 @@ class LagBFunction : public C05Function , public Block
   if( auto is = inner_Solver() )
    add_par( is->vstr_par_idx2str( vstr_par_lbf( par ) ) ,
 	    std::move( value ) );
+  else
+   set_idx_par( v_pnd_vstr , par , std::move( value ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1474,7 +1494,22 @@ class LagBFunction : public C05Function , public Block
   *
   * These are used to configure the inner Block of the LagBFunction. Note that
   * exception will be thrown if any of the non-null pointers turns out not to
-  * be of the right type. */
+  * be of the right type.
+  *
+  * The parameters meant for the inner Solver are not given to it at once:
+  * they are kept, and compute() gives them to it. The LagBFunction keeps all
+  * those that have been given, so that a new inner Solver (a different
+  * intInnrSlvr, a new BlockSolverConfig, the one of
+  * set_lazy_inner_BlockSolverConfig()) gets them all at its first compute(),
+  * with the ones that it does not know ignored, while the same inner Solver
+  * only gets those that have changed since the last compute(). A parameter
+  * given by index before there is an inner Solver to give its name is kept
+  * by index and translated into its name as soon as there is one; until
+  * compute() has given it, get_*_par() return the value given and not that
+  * of the inner Solver. A "factory reset" (scfg == nullptr, or scfg->diff()
+  * == false) forgets what was given before, so that a new inner Solver keeps
+  * the values that its BlockSolverConfig has given it, while the current one
+  * is given back the defaults. */
 
  void set_ComputeConfig( const ComputeConfig * scfg = nullptr ) override;
 
@@ -1496,11 +1531,10 @@ class LagBFunction : public C05Function , public Block
   * called again. In particular, calling it with nullptr un-does the current
   * one, if it has been applied, and deletes it.
   *
-  * Note that parameters of the inner Solver that are set by index (i.e.,
-  * those with index >= intLastLagBFPar) before the BlockSolverConfig is
-  * applied are lost, because there is no inner Solver to translate the
-  * index yet; parameters set by name are kept and passed to the inner Solver
-  * by the first compute(). */
+  * Parameters of the inner Solver set by index (i.e., those with index >=
+  * intLastLagBFPar) before the BlockSolverConfig is applied are kept by
+  * index, and translated into their names as soon as there is an inner
+  * Solver [see set_ComputeConfig()]. */
 
  void set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc );
 
@@ -2465,7 +2499,16 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] int get_int_par( idx_type par ) const override {
   if( ( par < intLastAlgParTCI ) || ( par >= intLastLagBFPar ) ) {
-   if( auto is = inner_Solver() )
+   // the value given and not yet passed to the inner Solver, if any
+   // [see set_ComputeConfig()]
+   if( auto v = find_par( v_pnd_int , par ) )
+    return( *v );
+   auto is = inner_Solver();
+   if( is || ( par < intLastAlgParTCI ) )
+    if( auto v = find_pending( & ComputeConfig::int_pars ,
+			       int_par_idx2str( par ) ) )
+     return( *v );
+   if( is )
     return( is->get_int_par( int_par_lbf( par ) ) );
    else
     return( C05Function::get_dflt_int_par( par ) );
@@ -2493,7 +2536,16 @@ class LagBFunction : public C05Function , public Block
    return( f_cost_tol );
 
   if( ( par < dblLastAlgParTCI ) || ( par >= dblLastLagBFPar ) ) {
-   if( auto is = inner_Solver() )
+   // the value given and not yet passed to the inner Solver, if any
+   // [see set_ComputeConfig()]
+   if( auto v = find_par( v_pnd_dbl , par ) )
+    return( *v );
+   auto is = inner_Solver();
+   if( is || ( par < dblLastAlgParTCI ) )
+    if( auto v = find_pending( & ComputeConfig::dbl_pars ,
+			       dbl_par_idx2str( par ) ) )
+     return( *v );
+   if( is )
     return( is->get_dbl_par( dbl_par_lbf( par ) ) );
    else
     return( C05Function::get_dflt_dbl_par( par ) );
@@ -2506,6 +2558,21 @@ class LagBFunction : public C05Function , public Block
    return( f_lw_cut );
   if( ( par == dblAbsAcc ) && ( ! std::isnan( f_abs_acc ) ) )
    return( f_abs_acc );
+
+  // those passed to the inner Solver under another name, the value given
+  // and not yet passed first
+  {
+   const char * name = nullptr;
+   switch( par ) {
+    case( dblRelAcc ):  name = "dblRelAcc";  break;
+    case( dblRAccLin ): name = "dblRAccSol"; break;
+    case( dblAAccLin ): name = "dblAAccSol"; break;
+    }
+   if( name )
+    if( auto v = find_pending( & ComputeConfig::dbl_pars ,
+			       std::string( name ) ) )
+     return( *v );
+   }
 
   if( auto is = inner_Solver() )
    switch( par ) {
@@ -2527,8 +2594,14 @@ class LagBFunction : public C05Function , public Block
   if( par == strChkCfg )
    return( f_chk_cfg_name );
 
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_str , par ) )
+   return( *v );
+  if( auto is = inner_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::str_pars ,
+			  is->str_par_idx2str( str_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_str_par( str_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_str_par( par ) );
   }
@@ -2537,8 +2610,14 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::vector< int > & get_vint_par( idx_type par )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_vint , par ) )
+   return( *v );
+  if( auto is = inner_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::vint_pars ,
+			  is->vint_par_idx2str( vint_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_vint_par( vint_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_vint_par( par ) );
   }
@@ -2547,8 +2626,14 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::vector< double > & get_vdbl_par( idx_type par )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_vdbl , par ) )
+   return( *v );
+  if( auto is = inner_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::vdbl_pars ,
+			  is->vdbl_par_idx2str( vdbl_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_vdbl_par( vdbl_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_vdbl_par( par ) );
   }
@@ -2557,8 +2642,14 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::vector< std::string > & get_vstr_par( idx_type par )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_vstr , par ) )
+   return( *v );
+  if( auto is = inner_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::vstr_pars ,
+			  is->vstr_par_idx2str( vstr_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_vstr_par( vstr_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_vstr_par( par ) );
   }
@@ -3009,6 +3100,16 @@ class LagBFunction : public C05Function , public Block
  void mod_CostMatrix( Index i , Index first );
 
 /*--------------------------------------------------------------------------*/
+ /// changes intPushCostToOwner of a LagBFunction that has its inner Block
+ /** Gives the Objective of the inner Block back its original costs, then
+  * rebuilds CostMatrix for \p push out of them and of LagPairs, as
+  * set_inner_block() and set_dual_pairs() would do; if this throws (say, an
+  * Objective of a sub-Block that is not linear), the previous choice is
+  * restored before the exception is passed on. */
+
+ void switch_PushCostToOwner( bool push );
+
+/*--------------------------------------------------------------------------*/
 
  void init_CC( void );
 
@@ -3379,6 +3480,87 @@ class LagBFunction : public C05Function , public Block
   add_par( std::string( name ) , std::move( value ) );
   }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// adds to f_CC only a parameter that compute() gives anew each time
+
+ void add_scaled_par( std::string && name , double value ) {
+  if( f_CC->set_par( std::move( name ) , value ) )
+   f_CC_changed = true;
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// a parameter of the inner Solver given by index, waiting for its name
+
+ template< typename T >
+ using v_idx_par = std::vector< std::pair< idx_type , T > >;
+
+ template< typename T >
+ static void set_idx_par( v_idx_par< T > & v , idx_type idx , T && value ) {
+  for( auto & el : v )
+   if( el.first == idx ) {
+    el.second = std::move( value );
+    return;
+    }
+  v.emplace_back( idx , std::move( value ) );
+  }
+
+ /// the value with the given index in v, nullptr if none
+ template< typename T >
+ static const T * find_par( const v_idx_par< T > & v , idx_type idx ) {
+  for( const auto & el : v )
+   if( el.first == idx )
+    return( & el.second );
+  return( nullptr );
+  }
+
+ /// the value with the given name in v, nullptr if none
+ template< typename T >
+ static const T * find_par(
+		    const std::vector< std::pair< std::string , T > > & v ,
+		    const std::string & name ) {
+  for( const auto & el : v )
+   if( el.first == name )
+    return( & el.second );
+  return( nullptr );
+  }
+
+ /// true if some parameter given by index waits for its name
+ bool has_idx_pars( void ) const {
+  return( ! ( v_pnd_int.empty() && v_pnd_dbl.empty() && v_pnd_str.empty() &&
+	      v_pnd_vint.empty() && v_pnd_vdbl.empty() &&
+	      v_pnd_vstr.empty() ) );
+  }
+
+ /// gives their name to the parameters given by index [see v_pnd_int]
+ void name_idx_pars( Solver * is );
+
+ /// forgets the parameters given by index [see v_pnd_int]
+ void clear_idx_pars( void ) {
+  v_pnd_int.clear();
+  v_pnd_dbl.clear();
+  v_pnd_str.clear();
+  v_pnd_vint.clear();
+  v_pnd_vdbl.clear();
+  v_pnd_vstr.clear();
+  }
+
+ /// the value of a parameter not yet passed to the inner Solver, if any
+ /** That in f_CC, or else that in f_allCC if the inner Solver is not the
+  * one compute() has last given the parameters to, since a new one gets
+  * them all; nullptr if neither has it. */
+
+ template< typename T >
+ const T * find_pending( std::vector< std::pair< std::string , T > >
+			 ComputeConfig::* pars , const std::string & name )
+  const {
+  if( auto v = find_par( f_CC->*pars , name ) )
+   return( v );
+  const auto is = inner_Solver();
+  if( ( ! is ) || ( is != f_last_slv ) )
+   return( find_par( f_allCC->*pars , name ) );
+  return( nullptr );
+  }
+
 /*--------------------------------------------------------------------------*/
 
  Solver * inner_Solver( void ) const {
@@ -3429,8 +3611,8 @@ class LagBFunction : public C05Function , public Block
  /// the dblUpCutOff, dblLwCutOff and dblAbsAcc of the LagBFunction, NaN if
  /// not set: the Solver of the inner Block, which sees neither the weight W
  /// of its Objective [see v_ObjW] nor y b, has the cutoffs c as
- /// ( c - y b ) / W and the accuracy divided by W, which is what compute()
- /// gives it
+ /// ( c - y b ) / W, the two swapped if W < 0, and the accuracy divided by
+ /// | W |, which is what compute() gives it
  double f_up_cut = std::numeric_limits< double >::quiet_NaN();
  double f_lw_cut = std::numeric_limits< double >::quiet_NaN();
  double f_abs_acc = std::numeric_limits< double >::quiet_NaN();
@@ -3649,9 +3831,37 @@ class LagBFunction : public C05Function , public Block
 
  bool f_lBSC_on;             ///< true if f_lBSC has been applied
 
- ComputeConfig * f_CC;       ///< a ComputeConfig for the inner Solver
+ ComputeConfig * f_CC;       ///< the parameters of the inner Solver that
+                             ///< have changed since the last compute()
 
  bool f_CC_changed;          ///< true if the ComputeConfig has changed
+
+ /// all the parameters of the inner Solver that have been given
+ /** All the parameters for the inner Solver, by name, that have been given
+  * since the last "factory reset" [see set_ComputeConfig()], save the
+  * cutoffs and the accuracy that compute() gives anew each time: a new inner
+  * Solver [see f_last_slv] gets them all, with relax() == true since it may
+  * not know some of them. */
+ ComputeConfig * f_allCC;
+
+ /// the inner Solver that compute() has last given the parameters to
+ Solver * f_last_slv = nullptr;
+
+ /// the parameters of the inner Solver given by index when there was none
+ /** The name of a parameter of the inner Solver given by index (>=
+  * *LastLagBFPar) can only be had from the inner Solver: until there is one
+  * it is kept by index, and the first set_par() or compute() with an inner
+  * Solver adds it by name [see name_idx_pars()]. */
+ v_idx_par< int > v_pnd_int;
+ v_idx_par< double > v_pnd_dbl;               ///< as v_pnd_int
+ v_idx_par< std::string > v_pnd_str;          ///< as v_pnd_int
+ v_idx_par< std::vector< int > > v_pnd_vint;  ///< as v_pnd_int
+ v_idx_par< std::vector< double > > v_pnd_vdbl;            ///< as v_pnd_int
+ v_idx_par< std::vector< std::string > > v_pnd_vstr;       ///< as v_pnd_int
+
+ /// false while the defaults of a "factory reset" are given, which are not
+ /// kept in f_allCC [see set_ComputeConfig()]
+ bool f_keep_pars = true;
 
  BoxSolver * f_BS;    ///< the BoxSolver to compute the Lipschitz constant
 
