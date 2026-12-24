@@ -1929,6 +1929,51 @@ static void test_unlock_keeps_owned_sub_block( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A sub-Block added while the father is locked, which the lock() has not
+ * taken, is left alone by the unlock() of the father, as one added while it
+ * is read-locked is by the read_unlock(); a sub-Block added in front does
+ * not move the record of the one that the lock() has found owned already
+ * [see Block::unlock() and Block::read_unlock()]. */
+
+static void test_unlock_after_adding_sub_block( void )
+{
+ auto father = new AbstractBlock;
+ auto mine = new AbstractBlock( father );
+ auto other = new AbstractBlock( father );
+ father->add_nested_Block( mine );
+ father->add_nested_Block( other );
+ const int owner = 0;
+
+ assert( mine->lock( & owner ) );
+ assert( father->lock( & owner ) );
+ auto later = new AbstractBlock( father );
+ father->add_nested_Block( later , true );  // in front, not locked
+ father->unlock( & owner );                 // does not throw
+ assert( ! father->is_owned_by( & owner ) );
+ assert( ! later->is_owned_by( & owner ) );
+ assert( ! other->is_owned_by( & owner ) );
+ assert( mine->is_owned_by( & owner ) );     // still owned
+ mine->unlock( & owner );
+
+ assert( father->read_lock() );
+ auto last = new AbstractBlock( father );
+ father->add_nested_Block( last );          // not read-locked
+ father->read_unlock();                     // does not throw
+ for( auto b : { static_cast< Block * >( father ) ,
+		 static_cast< Block * >( mine ) ,
+		 static_cast< Block * >( other ) ,
+		 static_cast< Block * >( later ) ,
+		 static_cast< Block * >( last ) } ) {
+  assert( b->lock( & owner ) );            // everything is free
+  b->unlock( & owner );
+  }
+
+ delete father;
+ std::cout << "unlock() after adding a sub-Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* A Block that is a sub-Block of two fathers, as the inner Block of an easy
  * component in the master problem [see MasterProblemBlock], is locked once,
  * by the first father that the lock() of the root reaches, and the unlock()
@@ -3860,6 +3905,7 @@ int main( int argc , char ** argv )
  test_lock_that_throws();
  test_unlock_from_another_thread();
  test_unlock_keeps_owned_sub_block();
+ test_unlock_after_adding_sub_block();
  test_lock_of_a_dag();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();

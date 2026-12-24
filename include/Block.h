@@ -1976,6 +1976,8 @@ class Block : public Observer {
   // what lock_sub_block() needs is allocated before anything is taken, so
   // that a std::bad_alloc leaves the Block as it was
   std::vector< bool > locked( v_Block.size() );
+  std::vector< Block * > kept;
+  kept.reserve( v_Block.size() );
 
   for( ; ; ) {  // this may have to be repeated many times
    const void * current_owner = nullptr;
@@ -2005,7 +2007,7 @@ class Block : public Observer {
 
     if( ok ) {  // if all sub-Block can be owned
      f_owner_thread_id = std::this_thread::get_id();   // record own id
-     v_sub_locked.swap( locked );  // record which ones it has locked
+     keep_owned( locked , kept );  // record those it has not locked
      return( true );                                   // all done
      }
 
@@ -2096,7 +2098,7 @@ class Block : public Observer {
 
       if( ok ) {  // ... if all sub-Block can be owned
        f_owner_thread_id = std::this_thread::get_id();  // record own id
-       v_sub_locked.swap( locked );  // record which ones it has locked
+       keep_owned( locked , kept );  // record those it has not locked
        return( true );                                  // all done
        }
 
@@ -2144,8 +2146,10 @@ class Block : public Observer {
   *
   * The sub-Block are unlocked as well, except those that the lock() has
   * found owned by owner already: these remain owned by owner, which gives
-  * them back by their own unlock() (since SMS++ 0.9.0; before, they were
-  * unlocked with the Block).
+  * them back by their own unlock(). A sub-Block that is not owned by owner,
+  * e.g., because it has been added after the lock(), is left alone (since
+  * SMS++ 0.9.0; before, every sub-Block was unlocked with the Block, and
+  * one not owned by owner made unlock() throw halfway).
   *
   * In most cases, there should be no reason for derived classes to mess up
   * with this mechanism. However, some :Block may have nonstandard behavior,
@@ -2157,11 +2161,16 @@ class Block : public Observer {
       ( owner == v_ownersLock() ) || ( f_owner != owner ) )
    throw( std::logic_error( "invalid owner in unlock()" ) );
 
-  // the sub-Block that lock() has found owned by owner already, and has not
-  // locked, remain owned by owner [see v_sub_locked]
-  for( auto i = v_Block.size() ; i-- > 0 ; )
-   if( ( i >= v_sub_locked.size() ) || v_sub_locked[ i ] )
-    v_Block[ i ]->unlock( owner );
+  // the sub-Block that lock() has found owned by owner already remain
+  // owned by owner, and those not owned by owner are not given back
+  // [see v_sub_kept]
+  for( auto sb = v_Block.end() ; sb != v_Block.begin() ; ) {
+   auto * b = *( --sb );
+   if( b->is_owned_by( owner ) &&
+       ( std::find( v_sub_kept.begin() , v_sub_kept.end() , b ) ==
+         v_sub_kept.end() ) )
+    b->unlock( owner );
+   }
 
   // forget the thread of the owner before the ownership: a stale one would
   // be taken by a lock() or a read_lock() from that thread, in the instant
@@ -2328,7 +2337,10 @@ class Block : public Observer {
   *
   * It is clearly incorrect to read-unlock a non-read-locked Block (which
   * means, either an unlocked Block or a read-write-locked one): if this is
-  * attempted, exception will be thrown.
+  * attempted, exception will be thrown. A sub-Block that this thread has
+  * not read-locked, e.g., because it has been added after the read_lock(),
+  * is left alone (since SMS++ 0.9.0; before, it made read_unlock() throw
+  * halfway).
   *
   * However, note that
   *
@@ -2348,9 +2360,12 @@ class Block : public Observer {
    throw( std::logic_error(
      "trying to read-unlock a non-read-locked Block" ) );
 
-  // read-unlock all the sub-Block
-  for( auto sb = v_Block.end() ; sb != v_Block.begin() ; )
-   ( *( --sb ) )->read_unlock();
+  // read-unlock all the sub-Block that this thread has read-locked
+  for( auto sb = v_Block.end() ; sb != v_Block.begin() ; ) {
+   auto * b = *( --sb );
+   if( b->is_read_locked_here() )
+    b->read_unlock();
+   }
 
   guts_of_read_unlock();  // read-unlock the Block
   }
@@ -7520,6 +7535,21 @@ class Block : public Observer {
 /** @name Protected methods for locking and unlocking
  *  @{ */
 
+ /* Records in v_sub_kept the sub-Block that lock_sub_block() has found owned
+ * by the owner already, i.e., those whose entry of locked is false; kept has
+ * room for all of them, so nothing is allocated, and nothing can throw, once
+ * the Block is owned. */
+
+ void keep_owned( const std::vector< bool > & locked ,
+                  std::vector< Block * > & kept ) noexcept {
+  for( decltype( locked.size() ) i = 0 ; i < locked.size() ; ++i )
+   if( ! locked[ i ] )
+    kept.push_back( v_Block[ i ] );
+  v_sub_kept.swap( kept );
+  }
+
+/*--------------------------------------------------------------------------*/
+
  bool lock_sub_block( const void * owner , std::vector< bool > & locked ) {
   if( v_Block.empty() )
    return( true );
@@ -7619,6 +7649,25 @@ class Block : public Observer {
 
 /*--------------------------------------------------------------------------*/
 /* Read-lock the Block (which must be read-locked). */
+
+ /* Tells whether the Block is read-locked by this thread, looking at
+ * v_owners under the active lock on it. */
+
+ bool is_read_locked_here( void ) {
+  for( ; ; ) {
+   const void * current_owner = ReadOnlyLock();
+   if( f_owner.compare_exchange_strong( current_owner, v_ownersLock() ) ) {
+    const bool here = v_owners.contains( std::this_thread::get_id() );
+    f_owner = ReadOnlyLock();  // release the active lock on v_owners
+    return( here );
+    }
+   if( current_owner != v_ownersLock() )  // not read-locked at all
+    return( false );
+   // else, v_owners was active-locked: repeat until access granted
+   }
+  }
+
+/*--------------------------------------------------------------------------*/
 
  void guts_of_read_unlock( void ) {
   for( ; ; ) {  // acquire the "active lock" on v_owners
@@ -8522,12 +8571,14 @@ class Block : public Observer {
   * wait controlled by the std::atomic<> f_owner. */
  std::map< std::thread::id , unsigned short > v_owners;
 
- std::vector< bool > v_sub_locked;
- ///< which sub-Block the last successful lock() has locked
- /**< The entry of a sub-Block is false if lock() has found it owned by the
-  * owner already, and has not locked it: unlock() gives back only the
-  * others, so that the sub-Block remains owned by the owner [see unlock()];
-  * the sub-Block added after the lock() have no entry, and are unlocked. */
+ std::vector< Block * > v_sub_kept;
+ ///< the sub-Block that the last successful lock() has not locked
+ /**< These are the sub-Block that lock() has found owned by the owner
+  * already: unlock() does not give them back, so that they remain owned by
+  * the owner [see unlock()]. The pointers are only compared, never followed,
+  * so a sub-Block that has been removed since does no harm. Recording the
+  * Block rather than their position keeps it right when v_Block changes
+  * while the Block is locked. */
 
  std::atomic< std::thread::id > f_owner_thread_id;
  ///< the thread::id of the owner
