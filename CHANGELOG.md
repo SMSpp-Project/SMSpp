@@ -645,6 +645,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   includes `SMSTypedefs.h`, whose `Block` and `Inf()` they use: neither
   compiled when included first
 
+- with `intNoSol`, a `Modification` that may shrink the feasible region of
+  the inner `Block` empties the global pool of `LagBFunction`, which has no
+  `Solution` to check, and the `LagBFunctionMod` it issues now has type
+  `GlobalPoolRemoved` with an empty `which()`, i.e., all the
+  linearizations; it had type `NothingChanged`, which let the `Solver`
+  above keep in its bundle the linearizations the pool no longer had;
+  `LagBFunction_unit_test` checks it
+
 - `LagBFunction::set_par( intPushCostToOwner )` on a function whose inner
   Block holds the Lagrangian costs gives the Objective back its original
   costs before the costs are rebuilt for the new choice, and rebuilds them

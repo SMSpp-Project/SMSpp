@@ -1481,6 +1481,48 @@ static void test_unfixing_told( bool max )
  }
 
 /*--------------------------------------------------------------------------*/
+/* With intNoSol the global pool holds no Solution to check, and a change
+ * that may shrink the feasible region of the inner Block, as the fixing of
+ * a Variable, deletes all of it: the Solver above has to be told so with a
+ * C05FunctionMod of type GlobalPoolRemoved and an empty which(), i.e., all
+ * the linearizations, and not with one of type NothingChanged, which would
+ * let it keep in its bundle the linearizations the pool no longer has. */
+
+static void test_no_solution_flush( void )
+{
+ Fixture f;
+ f.lbf->set_par( C05Function::intGPMaxSz , 1 );
+ f.lbf->set_par( LagBFunction::intNoSol , 1 );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+
+ f.set_y( { -3 , -1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ assert( f.lbf->has_linearization() );
+ std::vector< double > g( f.lbf->get_num_active_var() );
+ f.lbf->get_linearization_coefficients( g.data() );
+ f.lbf->store_linearization( 0 , eNoMod );
+ assert( f.lbf->is_linearization_there( 0 ) );
+ f.fake->get_Modification_list().clear();
+
+ ( *f.x )[ 0 ].set_value( c_lb[ 0 ] );
+ ( *f.x )[ 0 ].is_fixed( true );
+
+ bool all = false;
+ for( const auto & mod : f.fake->get_Modification_list() )
+  if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) )
+   if( ( cm->type() == C05FunctionMod::GlobalPoolRemoved ) &&
+       cm->which().empty() )
+    all = true;
+ expect( ! f.lbf->is_linearization_there( 0 ) ,
+	 "with intNoSol the fixing of a Variable does not empty the pool" );
+ expect( all , "with intNoSol the emptied pool is not told with a "
+	 "GlobalPoolRemoved of all the linearizations" );
+
+ std::cout << "intNoSol, the pool emptied: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The quadratic coefficients of the Objective of the inner Block multiplied
  * by 3, as a change of scale does, with the linear ones written back at the
  * original costs, and its constant term set to 0.75. The global pool
@@ -2137,6 +2179,7 @@ int main( int argc , char ** argv )
  test_fixed_after_cost_change();
  test_unfixing_told( false );
  test_unfixing_told( true );
+ test_no_solution_flush();
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );

@@ -1574,10 +1574,15 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
 			       rmvd_all );
 
   // only run the elimination loop if Solution are there, otherwise assume
-  // the worst and remove everything
+  // the worst and remove everything, which the Solver above has to be told
+  // as such [see flushed below]
+  bool flushed = false;
   if( NoSol ) {
    for( Index i = 0 ; i < f_max_glob ; ++i )
-    g_pool[ i ].sol = nullptr;
+    if( g_pool[ i ].sol ) {
+     g_pool[ i ].sol = nullptr;
+     flushed = true;
+     }
    f_max_glob = 0;
    }
   else {
@@ -1630,8 +1635,9 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
    //       perfect example of an expression with side-effects whose result
    //       depended on the order of the sub-expressions and therefore was
    //       compiler-dependent, meaning extremely-hard-to-find errors
-   auto type = which.empty() ? C05FunctionMod::NothingChanged
-                             : C05FunctionMod::GlobalPoolRemoved;
+   auto type = ( which.empty() && ( ! flushed ) )
+               ? C05FunctionMod::NothingChanged
+               : C05FunctionMod::GlobalPoolRemoved;
 
    // in both cases it has the shift() that FunctionMod::shift_of() gives,
    // since even if by chance none of the existing linearizations is
