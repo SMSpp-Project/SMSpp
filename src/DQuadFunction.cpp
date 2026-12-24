@@ -34,13 +34,14 @@ using namespace SMSpp_di_unipi_it;
 
 int DQuadFunction::compute( bool changedvars )
 {
- if( changedvars ) {
+ if( changedvars || f_dirty ) {
   f_value = f_constant_term;  // value of the function
   for( const auto & triple : v_triples ) {
    auto variable_value = std::get< 0 >( triple )->get_value();
    f_value += variable_value * ( std::get< 1 >( triple ) +
 				 std::get< 2 >( triple ) * variable_value );
    }
+  f_dirty = false;
   }
 
  return( kOK );
@@ -282,6 +283,8 @@ void DQuadFunction::add_variables( v_coeff_triple && vars ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( vars.empty() )  // actually nothing to add
   return;            // cowardly (and silently) return
 
@@ -324,6 +327,8 @@ void DQuadFunction::add_variable( ColVariable * var , Coefficient lin_coeff ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( var == nullptr )  // actually nothing to add
   return;              // cowardly (and silently) return
 
@@ -353,6 +358,8 @@ void DQuadFunction::modify_term( Index i , Coefficient lin_coeff ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( i >= v_triples.size() )
   throw( std::invalid_argument( "DQuadFunction::modify_term: invalid "
@@ -394,6 +401,8 @@ void DQuadFunction::modify_linear_coefficient( Index i , Coefficient coeff ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( i >= v_triples.size() )
   throw( std::invalid_argument( "DQuadFunction::modify_linear_coefficient: "
                                 "invalid index: " + std::to_string( i ) ) );
@@ -425,6 +434,8 @@ void DQuadFunction::modify_terms( c_v_coeff_it NQuadCoef ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( nms.empty() )
   return;
@@ -480,6 +491,8 @@ void DQuadFunction::modify_linear_coefficients( Vec_FunctionValue && NCoef ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( nms.empty() )
   return;
@@ -537,6 +550,8 @@ void DQuadFunction::modify_terms( c_v_coeff_it NQuadCoef ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  range.second = std::min( range.second , c_Index( v_triples.size() ) );
  if( range.second <= range.first )
   return;
@@ -590,6 +605,8 @@ void DQuadFunction::modify_linear_coefficients( Vec_FunctionValue && NCoef ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  range.second = std::min( range.second , c_Index( v_triples.size() ) );
  if( range.second <= range.first )
   return;
@@ -639,6 +656,8 @@ void DQuadFunction::remove_variable( Index i , ModParam issueMod )
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = true;  // the value has to be computed anew
+
  if( v_triples.size() <= i )
   throw( std::logic_error( "less than i Variable are active" ) );
 
@@ -668,6 +687,8 @@ void DQuadFunction::remove_variables( Range range, ModParam issueMod )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  range.second = std::min( range.second , Index( v_triples.size() ) );
  if( range.second <= range.first )
@@ -743,6 +764,8 @@ void DQuadFunction::remove_variables( Subset && nms , bool ordered ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( nms.empty() ) {      // removing *all* variable
   if( f_Observer && f_Observer->issue_mod( issueMod , eModFVars ) ) {
@@ -851,6 +874,8 @@ void DQuadFunction::set_constant_term( FunctionValue constant_term ,
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = true;  // the value has to be computed anew
 
  if( f_constant_term == constant_term )  // actually nothing to change
   return;                                // cowardly (and silently) return

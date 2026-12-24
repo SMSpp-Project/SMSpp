@@ -293,6 +293,19 @@ static void test_sum_of_linear( void )
  assert( ( g[ 0 ] == 4.5 ) && ( g[ 1 ] == -2 ) );
  assert( sum.get_linearization_constant() == 1 + 2 - 7 );
 
+ // the absolute accuracies are those given to the sum, the default before
+ // any is, not the share of the first member
+ assert( sum.get_dbl_par( Function::dblAbsAcc ) ==
+	 sum.get_dflt_dbl_par( Function::dblAbsAcc ) );
+ sum.set_par( Function::dblAbsAcc , 1e-3 );
+ sum.set_par( C05Function::dblAAccLin , 2e-3 );
+ sum.set_par( C05Function::dblAAccMlt , 4e-3 );
+ assert( sum.get_dbl_par( Function::dblAbsAcc ) == 1e-3 );
+ assert( sum.get_dbl_par( C05Function::dblAAccLin ) == 2e-3 );
+ assert( sum.get_dbl_par( C05Function::dblAAccMlt ) == 4e-3 );
+ assert( sum.compute( true ) == Function::kOK );
+ assert( sum.get_dbl_par( Function::dblAbsAcc ) == 1e-3 );
+
  // a sum of one member is that member
  C05SumFunction one( { & l3 } , false );
  assert( one.get_num_active_var() == 0 );

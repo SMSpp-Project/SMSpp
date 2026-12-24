@@ -371,9 +371,22 @@ class C05SumFunction : public C05Function , public Observer
   return( v_members.front()->get_int_par( par ) );
   }
 
+ /// the dblMaxTime and the absolute accuracies are the ones given to the sum
+ /** dblMaxTime and the absolute accuracies dblAbsAcc, dblAAccLin and
+  * dblAAccMlt are kept in the group, which shares them out among the
+  * members, hence the value returned is the one given to the group (the
+  * default if none was); any other parameter is that of the first member,
+  * every member having been given the same. */
+
  [[nodiscard]] double get_dbl_par( idx_type par ) const override {
   if( par == dblMaxTime )
    return( f_max_time );
+  if( ( par == dblAbsAcc ) || ( par == dblAAccLin ) ||
+      ( par == dblAAccMlt ) ) {
+   const auto it = f_abs_par.find( par );
+   return( it != f_abs_par.end() ? double( it->second )
+	                         : get_dflt_dbl_par( par ) );
+   }
   return( v_members.front()->get_dbl_par( par ) );
   }
 

@@ -635,6 +635,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows, as they are in the dual form: they are now - d* / t~ and the
   normalized error [see `get_step_scale()`]
 
+- `LinearFunction::compute( false )`, `DQuadFunction::compute( false )` and
+  `QuadFunction::compute( false )` kept the value of the last call after a
+  change of the coefficients, of the constant term or of the active
+  Variable: a flag set by every method that modifies the Function makes
+  them compute it anew
+
+- `QuadFunction::compute( false )` after `compute( true )` gave the diagonal
+  part of the value only, and `get_lower_estimate()` and
+  `get_upper_estimate()` always did, the `QuadFunction` keeping its value
+  in a field of its own that hid the one of `DQuadFunction`: the value is
+  that of `DQuadFunction`, off-diagonal part included
+
+- `QuadFunction::remove_variable()` and `remove_variables()` issued only the
+  Modification of the diagonal part, so that an Observer keeping the
+  quadratic coefficients (`CPXMILPSolver`, `GRBMILPSolver`) kept the
+  off-diagonal terms of the removed Variable: before it, one
+  `QuadFunctionModSbst` per such term is issued, with `delta()` minus its
+  coefficient
+
+- `C05SumFunction::get_dbl_par()` gave for `dblAbsAcc`, `dblAAccLin` and
+  `dblAAccMlt` the share of the first member: it gives the value given to
+  the sum
+
 - `get_FiBLambda()` of the dual `MasterProblemBlock` with the trust region
   was off by r t || z* ||_1 with a global lower bound whose row has mass r:
   it is now < z* , d* > - Sigma*, as v*[k] of each component
