@@ -1532,10 +1532,12 @@ class MasterProblemBlock : public Block {
   * given. A non-finite \p LB means that there is no global lower bound.
   *
   * The row has no quadratic 0-th component [see set_zeroth_quadratic()],
-  * and with it the row would not be convex; hence the two do not go
-  * together, and with that component there a finite \p LB is valid only
-  * if it is a lower bound on b*d + sum_k v^k alone, which a bound on the
-  * whole function is not. */
+  * which would make it not convex: with that component, \p LB bounds the
+  * function without the quadratic part, the linear part b plus the hard
+  * components, and it has to be a lower bound of that function, in the
+  * frame of the master; a lower bound of the whole function, the
+  * quadratic part included, may cut off the optimum, and if none of the
+  * former is known no finite \p LB has to be set. */
 
  void set_global_LB( double LB );
 
@@ -1946,8 +1948,8 @@ class MasterProblemBlock : public Block {
   * would need the level row, which is linear in the model, to carry it. Any
   * other stabilization throws std::logic_error, and so does CreatePrimalMP()
   * with any of them once the term is there. Nor does the term go into
-  * the row of the global lower bound [see set_global_LB()], which a bound
-  * on the whole function would make too strong. */
+  * the row of the global lower bound [see set_global_LB()], whose bound
+  * then has to be one of the function without the term. */
 
  void set_zeroth_quadratic( const std::vector< double > & rho );
 
