@@ -603,6 +603,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above it), telling the directory and the command that closes it, where it
   returned false and the factory said that the class was not there
 
+- The first `read_lock()` of a `Block` takes its mutex before the `Block`
+  is seen as read-locked, rather than after: a `lock()` from another thread
+  that saw it read-locked in the meanwhile could take the mutex, and then
+  had to give it back and try again, while now it sleeps on it at once
+
 - `MasterProblemBlock::set_reference()` writes the new constants of the
   rows of a component by one `PolyhedralFunction::modify_constants()`,
   instead of one `modify_constant()` per row, and computes no product with

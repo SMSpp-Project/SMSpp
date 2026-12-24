@@ -2218,6 +2218,16 @@ class Block : public Observer {
      continue;              // and try again
      }
 
+    f_mutex.acquire();  // lock the mutex: this is a bit weird because the
+    // Block is surely "free", but it is done
+    // immediately so that other Block willing to take a read-write lock from
+    // different threads can sleep on the mutex even during the potentially
+    // long time its takes to (try to) read-lock all sub-Block; it is done
+    // before the Block is seen as read-locked, so that whoever sees it so
+    // finds the mutex taken and sleeps on it, rather than taking it in the
+    // meanwhile and having to give it back and try again (the mutex can
+    // only be held by such a one now, which gives it back at once)
+
     // insert the first element in v_owners: the id of the current thread
     // and the counter of how many readers are there in this thread (1)
     record.mapped() = 1;
@@ -2225,12 +2235,6 @@ class Block : public Observer {
 
     // immediately release the active lock on v_owners
     f_owner = ReadOnlyLock();
-
-    f_mutex.acquire();  // lock the mutex: this is a bit weird because the
-    // Block is surely "free", but it is done
-    // immediately so that other Block willing to take a read-write lock from
-    // different threads can sleep on the mutex even during the potentially
-    // long time its takes to (try to) read-lock all sub-Block
 
     // try to read-lock all sub-Block and return the success of the
     // operation; upon failure, also read-unlock the Block
