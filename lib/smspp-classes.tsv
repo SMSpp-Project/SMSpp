@@ -259,10 +259,8 @@ MCFLemonSolverNetworkSimplex<SmartDigraph,long,int> MCFLemonSolver \
 MCFLemonSolverNetworkSimplex<SmartDigraph,long,long> MCFLemonSolver \
     MCFLemonSolver mcflemon MCFBlock ablemon -
 MCFSolution MCFBlock MCFBlock mcf - - -
-MCFSolver<CS2> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
 MCFSolver<MCFCplex> MCFClassSolver MCFCplexSolver mcfclass MCFBlock cplex -
 MCFSolver<MCFSimplex> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
-MCFSolver<MCFZIB> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
 MCFSolver<RelaxIV> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
 MCFSolver<SPTree> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
 MCFSolverState MCFClassSolver MCFClassSolver mcfclass MCFBlock - -

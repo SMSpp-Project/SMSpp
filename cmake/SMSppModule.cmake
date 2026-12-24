@@ -324,7 +324,8 @@ function(smspp_plugin target)
             RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-    install(FILES "${_table}" DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    # OPTIONAL: a cross build writes no table [see _smspp_plugin_tables()]
+    install(FILES "${_table}" DESTINATION ${CMAKE_INSTALL_LIBDIR} OPTIONAL)
 endfunction()
 
 # The target of a class that wraps an external library (e.g., a solver that
