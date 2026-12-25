@@ -2314,6 +2314,95 @@ static void test_mirror_keeps_size_variable( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A sized copy of a Block with 2 copies of a unit, i.e., a sub-Block of
+ * constraints weight 2 [see Block::set_constraints_weight()]: the rows that
+ * the size Variable adds for the bounds, the unitary type and the ranged
+ * row of the unit are in the copy of the unit, so that a Solver does not
+ * multiply their terms by the weight, which would make the bound of x that
+ * of a single copy, x <= v / 2. */
+
+static void test_sized_mirror_of_weighted_unit( void )
+{
+ const double INF = Inf< double >();
+ AbstractBlock other;
+ auto vv = kept( new std::vector< ColVariable >( 1 ) );
+ other.add_static_variable( *vv , "v" );
+ auto v = &( *vv )[ 0 ];
+
+ // the unit: 0 <= x <= 1, z in [ 0 , 1 ] by its type, 0.5 <= x + z <= 1.5
+ AbstractBlock orig;
+ auto unit = new AbstractBlock( &orig );
+ auto x = kept( new std::vector< ColVariable >( 2 ) );
+ ( *x )[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+ ( *x )[ 1 ].set_type( ColVariable::kPosUnitary , eNoMod );
+ unit->add_static_variable( *x , "x" );
+ auto box = kept( new std::vector< BoxConstraint >( 1 ) );
+ ( *box )[ 0 ].set_variable( &( *x )[ 0 ] , eNoMod );
+ ( *box )[ 0 ].set_lhs( 0 , eNoMod );
+ ( *box )[ 0 ].set_rhs( 1 , eNoMod );
+ unit->add_static_constraint( *box , "box" );
+ auto rows = kept( new std::vector< FRowConstraint >( 1 ) );
+ ( *rows )[ 0 ].set_function(
+   new LinearFunction( { { &( *x )[ 0 ] , 1 } , { &( *x )[ 1 ] , 1 } } ) ,
+   eNoMod );
+ ( *rows )[ 0 ].set_lhs( 0.5 , eNoMod );
+ ( *rows )[ 0 ].set_rhs( 1.5 , eNoMod );
+ unit->add_static_constraint( *rows , "r" );
+ orig.add_nested_Block( unit );
+ unit->set_weight( 2 , eNoMod );
+
+ AbstractBlock copy;
+ copy.mirror( &orig );
+ assert( copy.set_size_variable( v , eNoMod ) );
+ auto cunit = copy.get_nested_Block( 0 );
+ assert( cunit->get_constraints_weight() == 2 );
+ assert( cunit->get_objective_weight() == 2 );
+
+ // the size group of the copy of the unit: the upper side of the box, the
+ // upper side of z and the lower side of the ranged row, each with the
+ // weight 1 for every term of the copy (v is of another Block), that of the
+ // root being empty
+ const auto size_rows = []( Block * b ) {
+  const auto & groups = b->get_dynamic_constraint_groups();
+  assert( ! groups.empty() );
+  auto list = b->get_dynamic_constraint< FRowConstraint >( groups.size() - 1 );
+  assert( list );
+  return( list );
+  };
+ assert( size_rows( &copy )->empty() );
+ auto list = size_rows( cunit );
+ assert( list->size() == 3 );
+ for( auto & row : *list ) {
+  assert( row.get_Block() == cunit );
+  auto lf = static_cast< LinearFunction * >( row.get_function() );
+  for( Block::Index i = 0 ; i < lf->get_num_active_var() ; ++i )
+   if( lf->get_active_var( i ) != v )
+    assert( lf->get_active_var( i )->get_Block()->get_constraints_weight(
+	      cunit ) == 1 );
+  }
+ assert( coeff_of( copy.mirror_of( &( *rows )[ 0 ] ) , v ) == -1.5 );
+
+ // the rows follow a change of the unit, and go with the size Variable
+ ( *box )[ 0 ].set_rhs( 3 , eNoMod );
+ assert( copy.mirror_forward_Modification(
+   std::make_shared< RowConstraintMod >( &( *box )[ 0 ] ,
+					 RowConstraintMod::eChgRHS )
+     .get() ,
+   eNoMod ) );
+ assert( list->size() == 3 );
+ bool found = false;
+ for( auto & row : *list )
+  found |= ( coeff_of( &row , copy.mirror_of( &( *x )[ 0 ] ) ) == 1 ) &&
+	   ( coeff_of( &row , v ) == -3 ) && ( row.get_rhs() == 0 ) &&
+	   ( row.get_lhs() == -INF );
+ assert( found );
+ assert( copy.set_size_variable( nullptr , eNoMod ) );
+ assert( list->empty() );
+
+ std::cout << "sized mirror of a weighted unit: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The copy of a row whose Function is a QuadFunction is a QuadFunction with
  * the same off-diagonal terms, hence the same value at the same point. */
 
@@ -3503,6 +3592,7 @@ int main( int argc , char ** argv )
  test_mirror_of_an_empty_Block();
  test_sized_mirror();
  test_mirror_keeps_size_variable();
+ test_sized_mirror_of_weighted_unit();
  test_mirror_of_a_QuadFunction();
  test_read_lp_of_an_empty_model();
  test_read_lp_edges();

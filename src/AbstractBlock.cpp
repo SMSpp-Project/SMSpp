@@ -3835,29 +3835,31 @@ void AbstractBlock::sync_linear( LinearFunction * lf ,
 
 /*--------------------------------------------------------------------------*/
 
-void AbstractBlock::size_rows( const void * key ,
-                               std::vector< std::tuple<
-                                LinearFunction::v_coeff_pair ,
-                                double , double > > && rows ,
-                               bool relaxed , ModParam par )
+void AbstractBlock::size_rows(
+  const void * key , AbstractBlock * where ,
+  std::vector< std::tuple< LinearFunction::v_coeff_pair , double ,
+			   double > > &&
+    rows ,
+  bool relaxed , ModParam par )
 {
  auto hit = f_size_help.find( key );
  if( ( hit == f_size_help.end() ) && rows.empty() )
   return;
 
  auto & have = f_size_help[ key ];
+ auto list = where->f_size_list;
 
  // the rows that are there too many go
  if( have.size() > rows.size() ) {
   std::vector< std::list< FRowConstraint >::iterator > its;
   for( auto i = rows.size() ; i < have.size() ; ++i )
-   for( auto it = f_size_list->begin() ; it != f_size_list->end() ; ++it )
+   for( auto it = list->begin() ; it != list->end() ; ++it )
     if( & *it == have[ i ] ) {
      its.push_back( it );
      break;
      }
   have.resize( rows.size() );
-  remove_dynamic_constraints( *f_size_list , its , par );
+  where->remove_dynamic_constraints( *list , its , par );
   }
 
  // the rows that are there are written in place
@@ -3885,7 +3887,7 @@ void AbstractBlock::size_rows( const void * key ,
    }
   for( auto & row : tmp )
    have.push_back( & row );
-  add_dynamic_constraints( *f_size_list , tmp , par );
+  where->add_dynamic_constraints( *list , tmp , par );
   }
 
  if( have.empty() )
@@ -3944,6 +3946,7 @@ bool AbstractBlock::size_constraint( const Constraint * src , ModParam par )
  // that changes its ColVariable
  if( auto sb = memo_cast< const OneVarConstraint * >( src ) ) {
   auto db = static_cast< OneVarConstraint * >( cit->second );
+  auto where = static_cast< AbstractBlock * >( db->get_Block() );
   auto sx = static_cast< ColVariable * >( sb->get_active_var( 0 ) );
   auto xit = f_v_map.find( sx );
   auto x = xit != f_v_map.end() ? xit->second : sx;
@@ -3955,7 +3958,7 @@ bool AbstractBlock::size_constraint( const Constraint * src , ModParam par )
    f_size_onx.erase( src );
    set_bound_sides( db , sb->get_lhs() , sb->get_rhs() , par );
    set_relaxed( db , sb->is_relaxed() , par );
-   size_rows( src , {} , false , par );
+   size_rows( src , where , {} , false , par );
    return( true );
    }
 
@@ -3997,7 +4000,7 @@ bool AbstractBlock::size_constraint( const Constraint * src , ModParam par )
                                                         { v , - u } } ) ,
                        -RINF , 0 );
    }
-  size_rows( src , std::move( rows ) , sb->is_relaxed() , par );
+  size_rows( src , where , std::move( rows ) , sb->is_relaxed() , par );
   return( true );
   }
 
@@ -4023,12 +4026,13 @@ bool AbstractBlock::size_constraint( const Constraint * src , ModParam par )
   }
 
  auto terms = mirror_terms( slf );
+ auto where = static_cast< AbstractBlock * >( dr->get_Block() );
 
  if( ! v ) {
   sync_linear( dlf , dr , terms , slf->get_constant_term() , par );
   set_sides( dr , sr->get_lhs() , sr->get_rhs() , par );
   set_relaxed( dr , sr->is_relaxed() , par );
-  size_rows( src , {} , false , par );
+  size_rows( src , where , {} , false , par );
   return( true );
   }
 
@@ -4064,7 +4068,7 @@ bool AbstractBlock::size_constraint( const Constraint * src , ModParam par )
  sync_linear( dlf , dr , terms , 0 , par );
  set_sides( dr , ml , mu , par );
  set_relaxed( dr , sr->is_relaxed() , par );
- size_rows( src , std::move( rows ) , sr->is_relaxed() , par );
+ size_rows( src , where , std::move( rows ) , sr->is_relaxed() , par );
  return( true );
  }
 
@@ -4076,6 +4080,7 @@ bool AbstractBlock::size_variable( const ColVariable * src , ModParam par )
  if( it == f_v_map.end() )
   return( false );
  auto dst = it->second;
+ auto where = static_cast< AbstractBlock * >( dst->get_Block() );
  auto * v = f_size_var;
  const auto t = src->get_type();
 
@@ -4090,7 +4095,7 @@ bool AbstractBlock::size_variable( const ColVariable * src , ModParam par )
   else
    if( dst->is_fixed() )
     dst->is_fixed( false , par );
-  size_rows( src , {} , false , par );
+  size_rows( src , where , {} , false , par );
   return( true );
   }
 
@@ -4121,7 +4126,7 @@ bool AbstractBlock::size_variable( const ColVariable * src , ModParam par )
                                                         { v , -1 } } ) ,
                        -RINF , 0 );
    }
- size_rows( src , std::move( rows ) , false , par );
+ size_rows( src , where , std::move( rows ) , false , par );
  return( true );
  }
 
@@ -4230,10 +4235,18 @@ bool AbstractBlock::set_size_variable( Variable * size_var ,
      return( false );
     }
 
-  if( ! f_size_list ) {
-   f_size_list = new std::list< FRowConstraint >;
-   add_dynamic_constraint( *f_size_list , "size" );
-   own_storage( get_dynamic_constraint_groups().back() , f_size_list );
+  // the rows of an object go in the copy of its Block, so that a Solver
+  // does not multiply the terms by the constraints weight of the Block,
+  // which only concerns the rows outside of it [see mirror()]
+  for( auto & el : f_b_map ) {
+   auto b = el.second;
+   if( b->f_size_list )
+    continue;
+   b->f_size_list = new std::list< FRowConstraint >;
+   b->add_dynamic_constraint( *b->f_size_list , "size" );
+   own_storage( b->get_dynamic_constraint_groups().back() , b->f_size_list );
+   }
+  if( ! f_size_vars ) {
    f_size_vars = new std::list< ColVariable >;
    add_dynamic_variable( *f_size_vars , "size" );
    own_storage( get_dynamic_variable_groups().back() , f_size_vars );
@@ -4399,7 +4412,7 @@ bool AbstractBlock::mirror_added( const BlockModAD * mod , ModParam par )
   auto group = dst->get_Group();
   if( ( ! db ) || ( ! group ) )
    return( false );
-  size_rows( rc , {} , false , par );
+  size_rows( rc , db , {} , false , par );
   f_c_map.erase( cit );
 
   const int r = by_type( dst , [ & ]( auto d ) -> int {

@@ -744,6 +744,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the components of an `InvestmentBlock` each simulating an `SDDPBlock` on
   copies) raced in it
 
+- `AbstractBlock::set_size_variable()` puts the rows that it adds for an
+  object of a sub-`Block` of the mirrored `Block` (a side of a bound, the
+  bounds of a unitary `ColVariable`, a fixing, the lower side of a ranged
+  row) in the copy of that sub-`Block`, not in the mirror itself, where a
+  `Solver` multiplied their terms by the constraints weight of the
+  sub-`Block`: in the sized copy of an easy component that
+  `MasterProblemBlock` makes with bit 4 of `intDoEasy`, a sub-`Block` of
+  `k` copies of a unit was bounded as a single copy, and so was the bound
+  of the master; `AbstractBlock_test` checks the rows of the sized copy of
+  a sub-`Block` of weight 2
+
 - `compute()` of `R3BSolver` holds the mutex of the `Solver` until it ends,
   a throw included, so that a call from another thread waits for it
 
