@@ -673,6 +673,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `test/makefile`, which builds with the makefiles the unit tests of the
+  core that `test/CMakeLists.txt` builds, each from its `tests_*.cpp` (the
+  folder had only `makefile-Module` and `ClassFactory/makefile`)
+
 - The active lock on the queue of the `Modification` of a `Solver` is
   given back also when an operation under it throws: a `std::bad_alloc` of
   the `push_back()` in `Solver::add_Modification()` left the flag set, and
