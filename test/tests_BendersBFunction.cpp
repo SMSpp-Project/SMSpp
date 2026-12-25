@@ -1503,6 +1503,7 @@ static void test_parameters_before_Solver( void )
  f.bbf->set_par( BBF::intMaxThread , 3 );
  f.bbf->set_par( BBF::dblRelAcc , 1e-4 );
  f.bbf->set_par( BBF::dblEveryTTm , 2.0 );
+ f.bbf->set_par( BBF::dblAbsAcc , 1e-3 );
  f.bbf->set_par( BBF::dblUpCutOff , 50.0 );
  f.bbf->set_par( BBF::dblLwCutOff ,
 		 std::numeric_limits< double >::quiet_NaN() );
@@ -1522,6 +1523,7 @@ static void test_parameters_before_Solver( void )
  expect( recorded( rs->f_int , idx( Solver::intMaxIter ) , 7 ) &&
 	 recorded( rs->f_int , idx( Solver::intMaxThread ) , 3 ) &&
 	 recorded( rs->f_dbl , idx( Solver::dblRelAcc ) , 1e-4 ) &&
+	 recorded( rs->f_dbl , idx( Solver::dblAbsAcc ) , 1e-3 ) &&
 	 recorded( rs->f_dbl , idx( Solver::dblEveryTTm ) , 2.0 ) &&
 	 recorded( rs->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) &&
 	 recorded( rs->f_dbl , idx( Solver::dblLwCutOff ) ,
@@ -1549,7 +1551,10 @@ static void test_parameters_before_Solver( void )
  f.bbf->set_par( BBF::intSolverIndex , 1 );
  assert( f.bbf->compute( false ) == Solver::kOK );
  expect( recorded( rs2->f_int , idx( Solver::intMaxIter ) , 7 ) &&
-	 recorded( rs2->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) ,
+	 recorded( rs2->f_dbl , idx( Solver::dblAbsAcc ) , 1e-3 ) &&
+	 recorded( rs2->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) &&
+	 recorded( rs2->f_dbl , idx( Solver::dblLwCutOff ) ,
+		   - Inf< double >() ) ,
 	 "the Solver chosen by intSolverIndex did not get the parameters" );
 
  // a Solver unregistered and registered again, whose parameters may have
@@ -1563,6 +1568,21 @@ static void test_parameters_before_Solver( void )
  expect( recorded( rs2->f_int , idx( Solver::intMaxIter ) , 7 ) ,
 	 "a Solver registered again at the same address did not get the "
 	 "parameters" );
+
+ // a Solver that replaces the inner one gets the accuracy and the cutoffs
+ // that the old one had, not only the parameters of the ComputeConfig
+ f.inner->unregister_Solvers( true );
+ auto rs3 = new RecordingBoxSolver();
+ rs3->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs3 );
+ f.bbf->set_par( BBF::intSolverIndex , 0 );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( recorded( rs3->f_dbl , idx( Solver::dblAbsAcc ) , 1e-3 ) &&
+	 recorded( rs3->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) &&
+	 recorded( rs3->f_dbl , idx( Solver::dblLwCutOff ) ,
+		   - Inf< double >() ) ,
+	 "the Solver that replaced the inner one lost dblAbsAcc or the "
+	 "cutoffs" );
 
  // a reset needs no Solver, and forgets those kept for it
  {

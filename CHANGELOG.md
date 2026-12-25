@@ -1112,8 +1112,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters to the `Solver` that its `BlockSolverConfig` then replaced,
   a reset of the parameters with no `Solver` threw, and so did
   `get_int_par()`, `get_dbl_par()` and `get_ComputeConfig()`; the
-  parameters are kept when `intSolverIndex` changes, and the `Solver` it
-  chooses gets them all
+  parameters are kept when `intSolverIndex` changes or another `Solver`
+  replaces the one of the inner `Block`, and the new `Solver` gets them
+  all, `dblAbsAcc` and the cutoffs included
 
 - `BendersBFunction::set_par( dblUpCutOff , NaN )` (or `dblLwCutOff`) is no
   cutoff, which the `Solver` of the inner `Block` is given as +INF (-INF):
