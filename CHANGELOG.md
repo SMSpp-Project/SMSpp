@@ -1157,11 +1157,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the bundle, which in a build with the assertions threw "unordered or
   repeated which" and in Release reached the Observer unordered
 
-- `LagBFunction` writes as 0 a Lagrangian cost $c_i + \sum_k y_k a_{ki}$
+- `LagBFunction` writes as 0 a Lagrangian cost `c_i + sum_k y_k a_ki`
   within the rounding of its own terms, i.e., not above
-  $(n + 1) \epsilon (|c_i| + \sum_k |y_k a_{ki}|)$ for $n$ terms, so that a
+  `(n + 1) eps (|c_i| + sum_k |y_k a_ki|)` for n terms, so that a
   cancellation no longer reaches the `Objective` of the inner `Block` as a
-  coefficient of the order of $10^{-13}$, which the master problem of a
+  coefficient of the order of 10^-13, which the master problem of a
   bundle method with the easy components took as a cost;
   `LagBFunction_unit_test` checks it on a cost of the order of 2^-51
 
