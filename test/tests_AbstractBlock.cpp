@@ -1995,11 +1995,12 @@ class ToMirror : public AbstractBlock
  public:
 
  void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override {
-  f_ok = f_ok && f_copy->mirror_forward_Modification( mod.get() );
+  f_ok = f_ok && f_copy->mirror_forward_Modification( mod.get() , f_par );
   }
 
  AbstractBlock * f_copy = nullptr;  ///< the copy that follows
  bool f_ok = true;                  ///< false once the copy could not
+ ModParam f_par = eNoMod;           ///< how the copy issues its changes
  };
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -2400,6 +2401,118 @@ static void test_sized_mirror_of_weighted_unit( void )
  assert( list->empty() );
 
  std::cout << "sized mirror of a weighted unit: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A change of the weights of a sub-Block after a compute() [see
+ * Block::set_weight()] is followed by the copy [see
+ * AbstractBlock::mirror_forward_Modification()]: the copy of the sub-Block
+ * takes the new weights and issues a BlockWeightMod of its own, so that a
+ * copy solved as the original gives the same value before and after the
+ * change, and a sized copy keeps its rows. The copy does not follow when a
+ * Solver of it cannot take the change, nor when the sub-Block is copied
+ * into an ancestor, whose coefficients carry its weight. */
+
+static void test_mirror_follows_weights( void )
+{
+ // the unit: 0 <= x <= 1, z in [ 0 , 1 ] by its type, min - x - z, of
+ // weight 2, in orig, whose Modification go to father
+ ToMirror father;
+ auto orig = new AbstractBlock( & father );
+ father.add_nested_Block( orig );
+ orig->anyone_there( true );
+ auto unit = new AbstractBlock( orig );
+ auto x = kept( new std::vector< ColVariable >( 2 ) );
+ ( *x )[ 0 ].set_type( ColVariable::kNonNegative , eNoMod );
+ ( *x )[ 1 ].set_type( ColVariable::kPosUnitary , eNoMod );
+ unit->add_static_variable( *x , "x" );
+ auto box = kept( new std::vector< BoxConstraint >( 1 ) );
+ ( *box )[ 0 ].set_variable( &( *x )[ 0 ] , eNoMod );
+ ( *box )[ 0 ].set_lhs( 0 , eNoMod );
+ ( *box )[ 0 ].set_rhs( 1 , eNoMod );
+ unit->add_static_constraint( *box , "box" );
+ auto obj = kept( new FRealObjective( unit , new LinearFunction(
+                  { { &( *x )[ 0 ] , -1 } , { &( *x )[ 1 ] , -1 } } ) ) );
+ unit->set_objective( obj , eNoMod );
+ orig->add_nested_Block( unit );
+ unit->set_weight( 2 , eNoMod );
+
+ // a copy, and a copy sized by a ColVariable of another Block, which
+ // follows unit through father and is listened to
+ AbstractBlock copy;
+ copy.mirror( orig );
+ AbstractBlock other;
+ auto vv = kept( new std::vector< ColVariable >( 1 ) );
+ other.add_static_variable( *vv , "v" );
+ AbstractBlock sized;
+ sized.mirror( orig );
+ assert( sized.set_size_variable( &( *vv )[ 0 ] , eNoMod ) );
+ auto lst = new WeightListener();
+ sized.register_Solver( lst );
+ lst->received();
+ father.f_copy = & sized;
+ father.f_par = eModBlck;
+ auto cunit = copy.get_nested_Block( 0 );
+ auto sunit = sized.get_nested_Block( 0 );
+ const auto & sgroups = sunit->get_dynamic_constraint_groups();
+ auto srows = sunit->get_dynamic_constraint< FRowConstraint >(
+                                                       sgroups.size() - 1 );
+ const auto nrows = srows->size();
+
+ // the optimal value, with a Solver that is there only while it computes
+ auto solve = []( Block * b ) {
+  auto bs = new BoxSolver();
+  b->register_Solver( bs );
+  assert( bs->compute() == Solver::kOK );
+  const double v = bs->get_ub();
+  b->unregister_Solvers( true );
+  return( v );
+  };
+ assert( solve( orig ) == -4 );
+ assert( solve( & copy ) == -4 );
+
+ // both weights to 3, the copy issuing one BlockWeightMod
+ unit->set_weight( 3 );
+ assert( father.f_ok );
+ assert( sunit->get_objective_weight() == 3 );
+ assert( sunit->get_constraints_weight() == 3 );
+ assert( lst->received() == std::vector< int >( 1 , BlockWeightMod::eBoth ) );
+ assert( srows->size() == nrows );
+ assert( copy.mirror_forward_Modification(
+	  std::make_shared< BlockWeightMod >( unit ,
+					      BlockWeightMod::eBoth ).get() ) );
+ assert( cunit->get_objective_weight() == 3 );
+ assert( solve( orig ) == -6 );
+ assert( solve( & copy ) == -6 );
+
+ // one weight alone
+ unit->set_objective_weight( 5 );
+ assert( father.f_ok );
+ assert( sunit->get_objective_weight() == 5 );
+ assert( sunit->get_constraints_weight() == 3 );
+ assert( lst->received() ==
+	 std::vector< int >( 1 , BlockWeightMod::eObjective ) );
+
+ // a Solver of the copy that cannot take the change leaves it stale
+ copy.register_Solver( new BoxSolver() );
+ assert( ! copy.mirror_forward_Modification(
+	    std::make_shared< BlockWeightMod >(
+	     unit , BlockWeightMod::eObjective ).get() , eModBlck ) );
+ assert( cunit->get_objective_weight() == 3 );
+ copy.unregister_Solvers( true );
+
+ // a sub-Block copied into its father has no weights of its own
+ father.f_copy = nullptr;
+ father.f_ok = true;
+ orig->anyone_there( false );
+ AbstractBlock flat;
+ flat.mirror( orig , { 0 } );
+ assert( ! flat.mirror_forward_Modification(
+	    std::make_shared< BlockWeightMod >(
+	     unit , BlockWeightMod::eObjective ).get() ) );
+
+ sized.unregister_Solvers( true );
+ std::cout << "mirror follows the weights: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3593,6 +3706,7 @@ int main( int argc , char ** argv )
  test_sized_mirror();
  test_mirror_keeps_size_variable();
  test_sized_mirror_of_weighted_unit();
+ test_mirror_follows_weights();
  test_mirror_of_a_QuadFunction();
  test_read_lp_of_an_empty_model();
  test_read_lp_edges();

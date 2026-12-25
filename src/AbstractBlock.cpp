@@ -4493,6 +4493,33 @@ bool AbstractBlock::mirror_forward_Modification( c_p_Mod mod ,
  if( auto am = memo_cast< const BlockModAD * >( mod ) )
   return( mirror_added( am , issueMod ) );
 
+ // the weights of a Block, which are those of its copy; those of a Block
+ // copied into an ancestor are in the coefficients of the copy [see
+ // mirror()], and a Solver of the copy that cannot take the change leaves
+ // it stale
+ if( auto wm = memo_cast< const BlockWeightMod * >( mod ) ) {
+  const Block * src = wm->get_Block();
+  auto dst = mirror_of_Block( src );
+  if( ( ! dst ) || f_flat.contains( src ) )
+   return( false );
+  const double wo = src->get_objective_weight();
+  const double wc = src->get_constraints_weight();
+  try {
+   if( ( wm->which() == BlockWeightMod::eBoth ) && ( wo == wc ) )
+    dst->set_weight( wo , issueMod );
+   else {
+    if( wm->which() & BlockWeightMod::eObjective )
+     dst->set_objective_weight( wo , issueMod );
+    if( wm->which() & BlockWeightMod::eConstraints )
+     dst->set_constraints_weight( wc , issueMod );
+    }
+   }
+  catch( std::logic_error & ) {
+   return( false );
+   }
+  return( true );
+  }
+
  return( false );   // one this does not know
  }
 

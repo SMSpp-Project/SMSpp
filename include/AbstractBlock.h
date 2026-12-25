@@ -724,8 +724,15 @@ class AbstractBlock : public Block
   * DQuadFunction, the Variable it has (FunctionMod and FunctionModVars), the
   * sides of a RowConstraint and the Variable of a OneVarConstraint, the
   * relaxing and enforcing of a Constraint, the type and the fixing of a
-  * ColVariable, the sense of an Objective, and dynamic Constraint added to
-  * or removed from a std::list, as well as dynamic ColVariable added to one.
+  * ColVariable, the sense of an Objective, the weights of a Block of the
+  * subtree [see Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which are set to the copy of the Block
+  * issuing a BlockWeightMod of its own, and dynamic Constraint added to or
+  * removed from a std::list, as well as dynamic ColVariable added to one.
+  * The weights of an inner Block copied into an ancestor [see mirror()] are
+  * not, being in the coefficients of the copy, nor are those of a copy a
+  * Solver of which cannot take the change [see
+  * Solver::handles_weight_change()].
   * A dynamic Variable removed is not, since the copy of it may be used
   * outside of the copy, nor are a group made of a boost::multi_array or the
   * "nuclear" NBModification: mirror() has to be called again. A

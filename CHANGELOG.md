@@ -789,6 +789,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the master; `AbstractBlock_test` checks the rows of the sized copy of
   a sub-`Block` of weight 2
 
+- `AbstractBlock::mirror_forward_Modification()` follows a `BlockWeightMod`
+  of a `Block` of the mirrored subtree, setting the weights of its copy,
+  which issues a `BlockWeightMod` of its own: a change of the weights of a
+  sub-`Block` of an easy component after the first `compute()` made
+  `MasterProblemBlock` drop the sized copy that bit 4 of `intDoEasy` puts
+  in the master and solve the inner `Block` in its place; the weights of a
+  `Block` copied into an ancestor, and those of a copy with a `Solver`
+  that cannot take the change, are still not followed; `AbstractBlock_test`
+  checks a change of the weights after a `compute()`
+
 - `compute()` of `R3BSolver` holds the mutex of the `Solver` until it ends,
   a throw included, so that a call from another thread waits for it
 
