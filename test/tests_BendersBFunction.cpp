@@ -25,7 +25,12 @@
  * sub-Block again when a parameter of its Solver or the sub-Block has
  * changed, and only then. The estimate of the value given by
  * set_value_estimate() is checked to reach the Solver of the inner Block in
- * its units, for the next compute() only.
+ * its units, for the next compute() only. Then over a Solver of the
+ * sub-Block that leaves some dual values unwritten, which gives kError
+ * rather than a wrong linearization; over the parameters of the Solver of
+ * the sub-Block, given before there is one and kept for it [see
+ * BBFCfg-Box.txt]; and over a changed constant of the Objective of the
+ * sub-Block, which keeps the global pool, moved by its exact shift.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -59,7 +64,9 @@
 #include <cstdio>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1361,6 +1368,469 @@ static void test_pool_sizes_refused( void )
  std::cout << "pool sizes refused: done" << std::endl;
  }
 
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that leaves unwritten the dual value of one Constraint
+
+class SilentBoxSolver : public BoxSolver
+{
+ public:
+
+ explicit SilentBoxSolver( RowConstraint * c ) : f_c( c ) {}
+
+ void get_dual_solution( Configuration * solc = nullptr ) override {
+  const auto keep = f_c->get_dual();
+  BoxSolver::get_dual_solution( solc );
+  f_c->set_dual( keep );
+  }
+
+ RowConstraint * f_c;
+ };
+
+/*--------------------------------------------------------------------------*/
+/* A Solver of the sub-Block that does not write the dual value of a row of
+ * the mapping makes compute() return kError, with no linearization, rather
+ * than one made of the dual value of another evaluation. The dual value of
+ * another Constraint is not read by the constant computed from the bound
+ * (bit 0 of intLinComp, the default), and the linearization is given and
+ * stored in the global pool as it is; it is read by the constant computed
+ * out of the dual values, and that gives kError too. */
+
+static void test_unwritten_duals( void )
+{
+ const std::vector< double > x = { 1 , 1 };
+ const double m0 = x[ 0 ] + 2 * x[ 1 ] + 1 , m1 = - x[ 1 ] + 0.5;
+ const double phi = - m0 + 2 * m1;
+
+ for( const Index k : { Index( 0 ) , Index( 2 ) } )
+  for( const int lincomp : { 7 , 6 } ) {
+   Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	      { BBF::eRHS , BBF::eLHS } );
+   auto bs = new SilentBoxSolver( f.c[ k ] );
+   bs->set_par( BoxSolver::intPDSol , 3 );
+   f.inner->register_Solver( bs );
+   f.bbf->set_par( BBF::intLinComp , lincomp );
+   f.bbf->set_par( BBF::intGPMaxSz , 2 );
+   f.set_x( x );
+
+   const std::string where = "the dual value of Constraint " +
+                             std::to_string( k ) + " unwritten, intLinComp " +
+                             std::to_string( lincomp ) + ": ";
+   const int st = f.bbf->compute();
+   if( ( k == 0 ) || ( lincomp == 6 ) ) {
+    expect( st == Solver::kError , where + "compute() returned " +
+	    std::to_string( st ) + ", expected kError" );
+    expect( ! f.bbf->has_linearization( true ) ,
+	    where + "a diagonal linearization is there" );
+    continue;
+    }
+
+   expect( st == Solver::kOK , where + "compute() returned " +
+	   std::to_string( st ) );
+   if( ! f.bbf->has_linearization( true ) ) {
+    expect( false , where + "no diagonal linearization" );
+    continue;
+    }
+   double g[ 2 ];
+   f.bbf->get_linearization_coefficients( g );
+   const double alpha = f.bbf->get_linearization_constant();
+   expect( equal( g[ 0 ] , -1 ) && equal( g[ 1 ] , -4 ) &&
+	   equal( alpha + g[ 0 ] * x[ 0 ] + g[ 1 ] * x[ 1 ] , phi ) ,
+	   where + "wrong linearization ( " + std::to_string( g[ 0 ] ) +
+	   " , " + std::to_string( g[ 1 ] ) + " ) , " +
+	   std::to_string( alpha ) );
+   f.bbf->store_linearization( 0 );
+   double gp[ 2 ];
+   f.bbf->get_linearization_coefficients( gp , Range( 0 , 2 ) , 0 );
+   expect( ( gp[ 0 ] == g[ 0 ] ) && ( gp[ 1 ] == g[ 1 ] ) &&
+	   ( f.bbf->get_linearization_constant( 0 ) == alpha ) ,
+	   where + "the linearization stored is not the one given" );
+   }
+
+ std::cout << "unwritten dual values: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that records the parameters it is given
+
+class RecordingBoxSolver : public BoxSolver
+{
+ public:
+
+ using BoxSolver::set_par;
+
+ void set_par( idx_type par , int value ) override {
+  f_int[ par ] = value;
+  BoxSolver::set_par( par , value );
+  }
+
+ void set_par( idx_type par , double value ) override {
+  f_dbl[ par ] = value;
+  BoxSolver::set_par( par , value );
+  }
+
+ std::map< idx_type , int > f_int;
+ std::map< idx_type , double > f_dbl;
+ };
+
+/*--------------------------------------------------------------------------*/
+
+template< class T >
+static bool recorded( const std::map< BBF::idx_type , T > & m ,
+		      BBF::idx_type par , T value )
+{
+ const auto it = m.find( par );
+ return( ( it != m.end() ) && ( it->second == value ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The parameters of the Solver of the sub-Block, those of
+ * ThinComputeInterface (intMaxThread, dblEveryTTm) among them, are given to
+ * the BendersBFunction before the sub-Block has a Solver, read back as they
+ * were given, and given to the Solver by compute(), the cutoffs in its
+ * units and a NaN one as no cutoff; one of the :Solver itself is reached by
+ * name and by index; a new Solver chosen by intSolverIndex gets them all;
+ * a reset and get_ComputeConfig() need no Solver; and the parameters of a
+ * ComputeConfig are set after its BlockSolverConfig, so that one of the
+ * Solver it registers is known [see BBFCfg-Box.txt]. */
+
+static void test_parameters_before_Solver( void )
+{
+ using idx = BBF::idx_type;
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+
+ f.bbf->set_par( BBF::intMaxIter , 7 );
+ f.bbf->set_par( BBF::intMaxThread , 3 );
+ f.bbf->set_par( BBF::dblRelAcc , 1e-4 );
+ f.bbf->set_par( BBF::dblEveryTTm , 2.0 );
+ f.bbf->set_par( BBF::dblAbsAcc , 1e-3 );
+ f.bbf->set_par( BBF::dblUpCutOff , 50.0 );
+ f.bbf->set_par( BBF::dblLwCutOff ,
+		 std::numeric_limits< double >::quiet_NaN() );
+ expect( ( f.bbf->get_int_par( BBF::intMaxIter ) == 7 ) &&
+	 ( f.bbf->get_int_par( BBF::intMaxThread ) == 3 ) &&
+	 ( f.bbf->get_dbl_par( BBF::dblRelAcc ) == 1e-4 ) &&
+	 ( f.bbf->get_dbl_par( BBF::dblUpCutOff ) == 50 ) &&
+	 ( f.bbf->get_dbl_par( BBF::dblLwCutOff ) == - Inf< double >() ) ,
+	 "the parameters given with no Solver are not read back" );
+ delete f.bbf->get_ComputeConfig( true );
+
+ auto rs = new RecordingBoxSolver();
+ rs->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs );
+ f.set_x( { 1 , 1 } );
+ assert( f.bbf->compute() == Solver::kOK );
+ expect( recorded( rs->f_int , idx( Solver::intMaxIter ) , 7 ) &&
+	 recorded( rs->f_int , idx( Solver::intMaxThread ) , 3 ) &&
+	 recorded( rs->f_dbl , idx( Solver::dblRelAcc ) , 1e-4 ) &&
+	 recorded( rs->f_dbl , idx( Solver::dblAbsAcc ) , 1e-3 ) &&
+	 recorded( rs->f_dbl , idx( Solver::dblEveryTTm ) , 2.0 ) &&
+	 recorded( rs->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) &&
+	 recorded( rs->f_dbl , idx( Solver::dblLwCutOff ) ,
+		   - Inf< double >() ) ,
+	 "the parameters given before the Solver did not reach it" );
+
+ // one of the BoxSolver itself, by name and by index
+ const auto ipd = f.bbf->int_par_str2idx( "intPDSol" );
+ expect( ipd == idx( BBF::intLastBendersBFPar ) + BoxSolver::intPDSol -
+	        Solver::intLastAlgPar , "intPDSol has index " +
+	 std::to_string( ipd ) );
+ expect( f.bbf->int_par_idx2str( ipd ) == "intPDSol" ,
+	 "the index of intPDSol has another name" );
+ rs->f_int.clear();
+ f.bbf->set_par( ipd , 3 );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( recorded( rs->f_int , idx( BoxSolver::intPDSol ) , 3 ) &&
+	 ( f.bbf->get_int_par( ipd ) == 3 ) ,
+	 "intPDSol given to the BendersBFunction did not reach the Solver" );
+
+ // a new Solver chosen by intSolverIndex gets all of them
+ auto rs2 = new RecordingBoxSolver();
+ rs2->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs2 );
+ f.bbf->set_par( BBF::intSolverIndex , 1 );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( recorded( rs2->f_int , idx( Solver::intMaxIter ) , 7 ) &&
+	 recorded( rs2->f_dbl , idx( Solver::dblAbsAcc ) , 1e-3 ) &&
+	 recorded( rs2->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) &&
+	 recorded( rs2->f_dbl , idx( Solver::dblLwCutOff ) ,
+		   - Inf< double >() ) ,
+	 "the Solver chosen by intSolverIndex did not get the parameters" );
+
+ // a Solver unregistered and registered again, whose parameters may have
+ // been changed meanwhile, is a new one even at the same address (as one
+ // deleted and another allocated there): it gets them all again
+ f.inner->unregister_Solver( rs2 );
+ rs2->set_par( Solver::intMaxIter , 99 );
+ f.inner->register_Solver( rs2 );
+ rs2->f_int.clear();
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( recorded( rs2->f_int , idx( Solver::intMaxIter ) , 7 ) ,
+	 "a Solver registered again at the same address did not get the "
+	 "parameters" );
+
+ // a Solver that replaces the inner one gets the accuracy and the cutoffs
+ // that the old one had, not only the parameters of the ComputeConfig
+ f.inner->unregister_Solvers( true );
+ auto rs3 = new RecordingBoxSolver();
+ rs3->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs3 );
+ f.bbf->set_par( BBF::intSolverIndex , 0 );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( recorded( rs3->f_dbl , idx( Solver::dblAbsAcc ) , 1e-3 ) &&
+	 recorded( rs3->f_dbl , idx( Solver::dblUpCutOff ) , 50.0 ) &&
+	 recorded( rs3->f_dbl , idx( Solver::dblLwCutOff ) ,
+		   - Inf< double >() ) ,
+	 "the Solver that replaced the inner one lost dblAbsAcc or the "
+	 "cutoffs" );
+
+ // a reset needs no Solver, and forgets those kept for it
+ {
+  Fixture g( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	     { BBF::eRHS , BBF::eLHS } );
+  g.bbf->set_par( BBF::intMaxIter , 7 );
+  std::string what;
+  try { g.bbf->set_ComputeConfig(); }
+  catch( const std::exception & e ) { what = e.what(); }
+  expect( what.empty() , "a reset with no Solver threw: " + what );
+  expect( g.bbf->get_int_par( BBF::intMaxIter ) ==
+	  g.bbf->get_dflt_int_par( BBF::intMaxIter ) ,
+	  "a reset kept intMaxIter" );
+  }
+
+ // the parameters of a ComputeConfig are set after its BlockSolverConfig
+ {
+  Fixture h( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	     { BBF::eRHS , BBF::eLHS } );
+  auto c = Configuration::deserialize( "BBFCfg-Box.txt" );
+  auto cc = dynamic_cast< ComputeConfig * >( c );
+  if( ! cc ) {
+   delete c;
+   expect( false , "BBFCfg-Box.txt is not a ComputeConfig" );
+   }
+  else {
+   std::string what;
+   try { h.bbf->set_ComputeConfig( cc ); }
+   catch( const std::exception & e ) { what = e.what(); }
+   delete cc;
+   expect( what.empty() , "BBFCfg-Box.txt refused: " + what );
+   if( what.empty() ) {
+    h.set_x( { 1 , 1 } );
+    expect( h.bbf->compute() == Solver::kOK ,
+	    "compute() failed with the Solver of BBFCfg-Box.txt" );
+    auto & slv = h.inner->get_registered_solvers();
+    expect( ( ! slv.empty() ) &&
+	    ( slv.front()->get_int_par( BoxSolver::intPDSol ) == 3 ) ,
+	    "intPDSol of BBFCfg-Box.txt did not reach the BoxSolver" );
+    }
+   // the Solver of the BlockSolverConfig go before the Fixture does
+   h.bbf->set_ComputeConfig();
+   }
+  }
+
+ std::cout << "parameters before the Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A parameter of the :Solver of the sub-Block given while the sub-Block has
+ * no Solver, by index or by a name that the BendersBFunction does not know,
+ * is kept and reaches the Solver registered later: with a relaxed
+ * ComputeConfig a name that the Solver does not know either is ignored,
+ * with one not relaxed compute() throws [see set_ComputeConfig()]. */
+
+static void test_parameters_new_Solver( void )
+{
+ using idx = BBF::idx_type;
+ const auto ipd = idx( BBF::intLastBendersBFPar ) + BoxSolver::intPDSol -
+                  Solver::intLastAlgPar;
+
+ // by index: intPDSol 3, without which the BoxSolver gives no dual values
+ {
+  Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	     { BBF::eRHS , BBF::eLHS } );
+  std::string what;
+  try { f.bbf->set_par( ipd , 3 ); }
+  catch( const std::exception & e ) { what = e.what(); }
+  expect( what.empty() , "intPDSol by index without a Solver threw: " +
+	  what );
+  expect( f.bbf->get_int_par( ipd ) == 3 , "intPDSol given by index "
+	  "without a Solver reads " +
+	  std::to_string( f.bbf->get_int_par( ipd ) ) );
+  auto rs = new RecordingBoxSolver();
+  f.inner->register_Solver( rs );
+  f.set_x( { 1 , 1 } );
+  expect( f.bbf->compute() == Solver::kOK ,
+	  "compute() failed with intPDSol given by index" );
+  expect( recorded( rs->f_int , idx( BoxSolver::intPDSol ) , 3 ) ,
+	  "intPDSol given by index without a Solver is lost" );
+  }
+
+ // by name, relaxed and not
+ for( bool relaxed : { true , false } ) {
+  Fixture g( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	     { BBF::eRHS , BBF::eLHS } );
+  const char * file = relaxed ? "BBFCfg-PDSol.txt" : "LagBFCfg-Bad.txt";
+  auto gc = dynamic_cast< ComputeConfig * >(
+				      Configuration::deserialize( file ) );
+  if( ! gc ) {
+   expect( false , std::string( file ) + " is not a ComputeConfig" );
+   return;
+   }
+  std::string what;
+  try { g.bbf->set_ComputeConfig( gc ); }
+  catch( const std::exception & e ) { what = e.what(); }
+  delete gc;
+  expect( what.empty() , std::string( file ) + " without a Solver threw: " +
+	  what );
+  auto rs = new RecordingBoxSolver();
+  if( ! relaxed )
+   rs->set_par( BoxSolver::intPDSol , 3 );
+  g.inner->register_Solver( rs );
+  g.set_x( { 1 , 1 } );
+  bool thrown = false;
+  try {
+   const auto rc = g.bbf->compute();
+   expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+   }
+  catch( const std::invalid_argument & ) {
+   thrown = true;
+   }
+  expect( thrown != relaxed , relaxed ?
+	  "an unknown name of a relaxed ComputeConfig makes compute() throw" :
+	  "an unknown name of a ComputeConfig not relaxed is ignored" );
+  if( relaxed )
+   expect( recorded( rs->f_int , idx( BoxSolver::intPDSol ) , 3 ) ,
+	   "intPDSol given by name without a Solver is lost" );
+  }
+
+ std::cout << "parameters before a new Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// reads the log of any Solver [see Solver::set_log()]
+
+struct LogOf : public Solver {
+ static std::ostream * of( Solver * s ) {
+  return( s->*( & LogOf::f_log ) );
+  }
+ };
+
+/* The log given to set_inner_log() before the sub-Block has a Solver
+ * reaches the Solver registered later at the first compute(), and a new one
+ * chosen by intSolverIndex as well, while nullptr makes the Solver mum. */
+
+static void test_inner_log( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ std::ostringstream log;
+ f.bbf->set_inner_log( & log );
+ expect( f.bbf->get_inner_log() == & log ,
+	 "get_inner_log() is not the log given" );
+
+ auto rs = new RecordingBoxSolver();
+ rs->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs );
+ expect( LogOf::of( rs ) == nullptr ,
+	 "the log reaches the Solver before compute()" );
+ f.set_x( { 1 , 1 } );
+ expect( f.bbf->compute() == Solver::kOK , "compute() failed" );
+ expect( LogOf::of( rs ) == & log ,
+	 "the log given before the Solver does not reach it" );
+
+ auto rs2 = new RecordingBoxSolver();
+ rs2->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs2 );
+ f.bbf->set_par( BBF::intSolverIndex , 1 );
+ expect( f.bbf->compute() == Solver::kOK , "compute() failed" );
+ expect( LogOf::of( rs2 ) == & log ,
+	 "the log does not reach the Solver chosen by intSolverIndex" );
+
+ f.bbf->set_inner_log( nullptr );
+ expect( LogOf::of( rs2 ) == nullptr ,
+	 "a nullptr log does not reach the Solver" );
+
+ std::cout << "log of the Solver of the sub-Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A changed constant of the Objective of the sub-Block moves the diagonal
+ * linearizations of the global pool by it, keeping them, and is issued
+ * with that exact shift; one that can only increase (as a cost that grows)
+ * or go both ways empties the pool with the NaN shift, the +INF one being
+ * switched off for now. */
+
+static void test_objective_mods( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ f.attach_BoxSolver();
+ f.bbf->set_par( BBF::intGPMaxSz , 4 );
+ f.set_x( { 1 , 1 } );
+ assert( f.bbf->compute() == Solver::kOK );
+ assert( f.bbf->has_linearization( true ) );
+ const double alpha = f.bbf->get_linearization_constant();
+ f.bbf->store_linearization( 0 );
+ f.fake->get_Modification_list().clear();
+
+ auto obj = static_cast< FRealObjective * >( f.inner->get_objective() );
+ auto lf = static_cast< LinearFunction * >( obj->get_function() );
+
+ // one that can only increase still gives the NaN shift and empties the
+ // pool, the +INF one being switched off [see c_INF_shift_keeps_pool in
+ // BendersBFunction.cpp]
+ obj->add_Modification( std::make_shared< FunctionMod >(
+					 lf , FunctionMod::INFshift ) );
+ {
+  auto & mods = f.fake->get_Modification_list();
+  auto mod = mods.size() == 1 ?
+   std::dynamic_pointer_cast< FunctionMod >( mods.front() ) : nullptr;
+  expect( mod && std::isnan( mod->shift() ) ,
+	  "an Objective that can only increase did not issue the NaN shift" );
+  mods.clear();
+  }
+ expect( ! f.bbf->is_linearization_there( 0 ) ,
+	 "an Objective that can only increase kept the global pool" );
+ (void) alpha;
+
+ // the constant of the Objective: the value, and the pool, move by it
+ assert( f.bbf->compute() == Solver::kOK );
+ assert( f.bbf->has_linearization( true ) );
+ f.bbf->store_linearization( 1 );
+ const double alpha1 = f.bbf->get_linearization_constant( 1 );
+ f.fake->get_Modification_list().clear();
+ lf->set_constant_term( 1 );
+ {
+  auto & mods = f.fake->get_Modification_list();
+  bool shifted = false;
+  for( const auto & m : mods )
+   if( auto mod = std::dynamic_pointer_cast< C05FunctionMod >( m ) )
+    if( ( mod->type() == C05FunctionMod::AlphaChanged ) &&
+	equal( mod->shift() , 1 ) )
+     shifted = true;
+  expect( shifted ,
+	  "a changed constant of the Objective did not issue its shift" );
+  mods.clear();
+  }
+
+ expect( f.bbf->is_linearization_there( 1 ) &&
+	 equal( f.bbf->get_linearization_constant( 1 ) , alpha1 + 1 ) ,
+	 "the pool did not move with the constant of the Objective" );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ assert( f.bbf->has_linearization( true ) );
+ expect( equal( f.bbf->get_linearization_constant() , alpha1 + 1 ) ,
+	 "the linearization after the new constant is not the one moved" );
+
+ // one that can go both ways empties the pool
+ obj->add_Modification( std::make_shared< FunctionMod >( lf ) );
+ f.fake->get_Modification_list().clear();
+ expect( ! f.bbf->is_linearization_there( 1 ) ,
+	 "an Objective changed both ways kept the global pool" );
+
+ std::cout << "Modification of the Objective of the sub-Block: done"
+	   << std::endl;
+ }
 /*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
@@ -1380,6 +1850,11 @@ int main( int argc , char ** argv )
  test_cone_refused();
  test_pool_sizes_refused();
  test_compute_false_resolves();
+ test_unwritten_duals();
+ test_parameters_before_Solver();
+ test_parameters_new_Solver();
+ test_inner_log();
+ test_objective_mods();
 
  while( ! given.empty() )
   given.pop_back();

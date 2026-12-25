@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the target `<module>_all`, which the first `smspp_keep_module()` of a
+  module defines [see `cmake/SMSppModule.cmake`]: it builds every library
+  and program of the module but those of its `test/` directory, i.e., what
+  its install rules install, so that `cmake --build <build> --target
+  <module>_all` followed by `cmake --install <build>/<module>` installs the
+  whole module, as whoever adds a module to an installed core needs
+
+- `smspp-pins.tsv`, installed in `<libdir>/smspp` next to the map of the
+  classes and copied next to it in the build tree: the path, the URL of the
+  repository and the commit pinned of each submodule of the umbrella that
+  built the core, written by `cmake/SMSppPins.cmake` out of the gitlinks
+  when the umbrella is a checkout of git, and copied otherwise from the one
+  that `packaging/tarball.sh` of the umbrella puts at the root of a tarball;
+  a core built out of the umbrella has none
+
+- `NcLock`, in `SMSnetCDF.h`: a scope in which this thread alone calls the
+  netCDF library, by one recursive mutex of the whole program, to be held
+  by any code that reads or writes netCDF where other threads may do the
+  same
+
+- `BendersBFunction::set_inner_log()` and `get_inner_log()`: the log
+  stream of the `Solver` of the inner `Block`, given to the current one and
+  to each new one by the first `compute()` that uses it, as in
+  `LagBFunction`; a caller that gives the log to the `Solver` of the inner
+  `Block` before then could not reach it (`BendersBFunction_unit_test`)
+
 - `LagBFunction::set_inner_log()` and `get_inner_log()`: the log stream
   of the inner `Solver`, given to the current one, if no `BlockSolverConfig`
   of `set_lazy_inner_BlockSolverConfig()` is still to be applied, and to
@@ -67,16 +93,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name (e.g., `sudo apt install libsmspp-<acronym>`), the umbrella for the
   package of conda (a record of `conda-meta` that lists the library, not
   any core in an environment of conda) and for a channel with no package
-  of it, the library to link with a static core; once per class, and
-  nothing for a class that the map has not, nor for a record whose module,
-  target, acronym or lists have characters other than letters, digits and
-  `_+-`, nor from `Solver::has_Solver()`; `PluginBuildDir_test` checks the
-  channel of conda
+  of it, the library to link with a static core; an external that the
+  class needs at run time only (`<name>:run` in the map, with the option
+  of CMake that makes it so, if any, e.g.,
+  `gurobi:run=MILPSolver_GUROBI_RUNTIME` of `GRBMILPSolver`, which opens
+  Gurobi when it is used, or
+  `flatzinc:run` of `FlatZincCSPSolver`, which runs the bundle of MiniZinc)
+  is said to be needed at run time, and is not among the `--without-<name>`
+  of `INSTALL.sh`; once per class, and nothing for a class that the map has
+  not, nor for a record whose module, target, acronym or lists have
+  characters other than letters, digits and `_+-` (and the `:run` of an
+  external), nor from `Solver::has_Solver()`; `PluginBuildDir_test` checks
+  the channel of conda
 
 - `lib/smspp-classes.tsv`, the map of the classes of the modules (module,
   target, acronym of the packages, modules needed, external libraries,
-  access), written out of the sources of the modules by
-  `packaging/gen_class_map.py` of the umbrella, copied by CMake in the
+  those needed at run time only as `<name>:run` or `<name>:run=<option>`,
+  access), written out of
+  the sources of the modules by `packaging/gen_class_map.py` of the
+  umbrella, which the workflow `Class map` of the umbrella brings up to
+  date when a module adds or removes a class, copied by CMake in the
   subdirectory `smspp` of the directory of the plugins of the build tree,
   by the makefiles in `obj/smspp`, and installed in `<libdir>/smspp`, the
   subdirectory `smspp` of the directories of the tables, where
@@ -85,11 +121,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   --recursive`, since a module may have submodules of its own;
   `ClassMap_test` checks the line of each case
 
+- `lib/channels.tsv`, the channels of the core and what gets a module in
+  each (`static`, `tree`, `install`, `make`, `conda`, `apt`, `aur`,
+  `vcpkg`, `spack`, a core of no channel, any other channel, a module with
+  no package, and the address of the umbrella), a copy of the table of the
+  umbrella that `packaging/gen_class_map.py` writes and checks, copied and
+  installed with the map, from which `SMSpp_resolve_class()` takes the
+  line it writes, so that a new channel is a new record and no change of
+  the code; `ClassMap_test` checks the lines of the channels as before and
+  that of a channel that only its copy of the table has
+
 - `lib/deps.tsv`, `lib/packages.tsv` and `lib/toolchains.tsv`, copies of
   the tables of the umbrella that `packaging/gen_class_map.py` writes and
   checks with the map, installed with it in `<libdir>/smspp`, where their
   generic names collide with nothing, for the installers of the modules,
   which otherwise download them from the umbrella
+
+- `Block::get_Solver_version()`, a number that grows each time a `Solver`
+  is registered, unregistered or replaced in the `Block`, so that one who
+  keeps a pointer to a registered `Solver` can tell a new one allocated at
+  the address of a deleted one
 
 - `ThinComputeInterface::set_value_estimate( lo , up )`: the caller tells
   the next `compute()` that the value it computes (the optimal value of the
@@ -106,6 +157,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the `Solver` takes it back; `LagBFunction_test` and
   `BendersBFunction_test` check that it serves one `compute()` and reaches
   the inner `Solver` in its units
+
+- the parameters of the `Solver` of the inner `Block` behave as those of
+  `BendersBFunction`, as in `LagBFunction` and `InvestmentFunction`:
+  `intMaxThread`, `intEverykIt` and `dblEveryTTm` (those of
+  `ThinComputeInterface`) are given to it by their name, and those of the
+  `:Solver` itself are reached by name and by an index past
+  `intLastBendersBFPar` (`dblLastBendersBFPar`, and past the last of
+  `C05Function` for the other types), with `set_par()` and `get_*_par()`
+  of all the six types
 
 - `FunctionMod::shift_of( mod , maximum )`, the shift of the optimal value
   of a problem changed by `mod`, as its bits of region and objective say
@@ -506,6 +566,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the parameters of `BendersBFunction` for the `Solver` of its inner `Block`
+  are kept in a differential `ComputeConfig` that `compute()` gives to the
+  `Solver`, whole to a new one and only what has changed to the same one,
+  as in `LagBFunction` and `InvestmentFunction`, and in
+  `set_ComputeConfig()` they are set after the `BlockConfig` and the
+  `BlockSolverConfig` of the extra Configuration; a reset of the parameters
+  forgets them, leaving the `Solver` with those of its `BlockSolverConfig`
+
+- `BendersBFunction::compute()` asks a `CDASolver` of the inner `Block` for
+  its dual solution (or its dual direction, at an infeasible point) right
+  after solving, in the thread that solved, with NaN written before in all
+  the dual values of the inner `Block`
+
+- a changed constant of an `Objective` of the inner `Block` makes
+  `BendersBFunction` issue the exact shift, moving by it the constants of
+  the diagonal linearizations of the global pool, which it keeps; it
+  issued the NaN shift and emptied the pool. The shift of
+  `FunctionMod::shift_of()` for any other `Modification`, which would keep
+  the pool when it is +INF (convex), is written but switched off
+  (`c_INF_shift_keeps_pool`), until the meaning of a non-finite shift for
+  `BundleSolver` is settled: those still give the NaN shift
+
 - `MasterProblemBlock::set_reference()` writes the new constants of the
   rows of a component by one `PolyhedralFunction::modify_constants()`,
   instead of one `modify_constant()` per row, and computes no product with
@@ -721,6 +803,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   started for a commit of the core) runs them with the system tests that
   exercise the core
 
+### Deprecated
+
+- `FakeSolver::lock_Modification_list()` and `unlock_Modification_list()`,
+  in favor of `scoped_lock_Modification_list()`: the pair stays, and now
+  takes and gives back the `FlagLock` of the list of the `Modification`
+  in place of a spin by hand on its flag
+
 ### Removed
 
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
@@ -728,6 +817,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `R3BSolver` makes the R3 `Block`, `BlockConfig`-ures it and registers its
+  `Solver` while the original `Block` is `read_lock()`-ed with the identity
+  of the `Solver` (nothing is taken if it owns the `Block` already), since
+  another thread changing the `Block` meanwhile raced with the copy, or
+  mapped its `Modification` into an R3 `Block` not yet complete;
+  `std::runtime_error` is thrown if the lock cannot be taken, as when
+  another entity of the same thread holds the `Block`
+
+- `MasterProblemBlock` changes the father of an easy inner `Block` and of
+  the hosted `Block`, when it registers them and when it gives them back,
+  under the lock of that `Block`, since whoever changes it in another
+  thread reads its father in `add_Modification()`; if the `Block` is held
+  in the calling thread already, no other thread can be changing it
+
+- `NcMemFile` holds an `NcLock` from the opening of the file to its
+  closing, and so do the functions of `Block`, `Configuration`, `Solution`,
+  `State` and `Change` that open a file by its name: netCDF-C is not
+  thread-safe, whatever HDF5 is, and the threads of a `Solver` that read or
+  wrote netCDF at the same time (say, those of
+  `BendersDecompositionSolver` copying `UnitBlock` by `get_R3_Block()`, or
+  the components of an `InvestmentBlock` each simulating an `SDDPBlock` on
+  copies) raced in it
+
+- `AbstractBlock::set_size_variable()` puts the rows that it adds for an
+  object of a sub-`Block` of the mirrored `Block` (a side of a bound, the
+  bounds of a unitary `ColVariable`, a fixing, the lower side of a ranged
+  row) in the copy of that sub-`Block`, not in the mirror itself, where a
+  `Solver` multiplied their terms by the constraints weight of the
+  sub-`Block`: in the sized copy of an easy component that
+  `MasterProblemBlock` makes with bit 4 of `intDoEasy`, a sub-`Block` of
+  `k` copies of a unit was bounded as a single copy, and so was the bound
+  of the master; `AbstractBlock_test` checks the rows of the sized copy of
+  a sub-`Block` of weight 2
+
+- `AbstractBlock::mirror_forward_Modification()` follows a `BlockWeightMod`
+  of a `Block` of the mirrored subtree, setting the weights of its copy,
+  which issues a `BlockWeightMod` of its own: a change of the weights of a
+  sub-`Block` of an easy component after the first `compute()` made
+  `MasterProblemBlock` drop the sized copy that bit 4 of `intDoEasy` puts
+  in the master and solve the inner `Block` in its place; the weights of a
+  `Block` copied into an ancestor, and those of a copy with a `Solver`
+  that cannot take the change, are still not followed; `AbstractBlock_test`
+  checks a change of the weights after a `compute()`
+
+- `compute()` of `R3BSolver` holds the mutex of the `Solver` until it ends,
+  a throw included, so that a call from another thread waits for it
 
 - `LagBFunction::set_par()` keeps by index a parameter of the inner
   `Solver` given by index while the `BlockSolverConfig` of
@@ -964,6 +1100,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LagBFunction::set_par()` of a NaN `dblUpCutOff`, `dblLwCutOff` or
   `dblAbsAcc` after a value gives the inner Solver back no cutoff and no
   absolute accuracy, and left it the old ones
+
+- `BendersBFunction` takes a `Solver` of the inner `Block` for the one of
+  the last solve only if `Block::get_Solver_version()` is also the same:
+  a new `Solver` at the address of a deleted one (as the recovery `Solver`
+  of `BendersDecompositionSolver`) got only the changed parameters, and
+  `compute( false )` could give the status of the old one without solving;
+  any other `Solver` registered in the inner `Block` and then unregistered
+  (as one of `SDDPSimulationSolver`) makes it look new as well, which costs
+  a solve and the parameters given again, not a different result
+
+- `LagBFunction` takes its inner `Solver` for the one it last gave the
+  parameters only if `Block::get_Solver_version()` of the inner `Block`
+  is also the same (the `BoxSolver` of the Lipschitz constant, which comes
+  and goes, aside): a new `Solver` at the address of a deleted one did not
+  get them; any other `Solver` registered in the inner `Block` and then
+  unregistered (as one of `SDDPSimulationSolver`) makes it look new as
+  well, which costs the parameters given again, not a different result
+
+- `BendersBFunction` writes NaN as all the dual values of the inner `Block`
+  before asking them, and a dual value that the `Solver` has not written
+  makes `compute()` return `kError` with no diagonal linearization if the
+  linearization reads it (a row of the mapping, or any `Constraint` when
+  the constant is computed out of the dual values, bit 0 of `intLinComp`
+  off): with a `LagrangianDualSolver` whose component is solved by a
+  `Solver` that gives no dual values (a DP, an integer MILP) the constant
+  of the cut, and the dual directions of the feasibility cuts, were made of
+  the dual values of another evaluation; NaN was written, and checked, only
+  in the rows of the mapping. A linearization whose constant comes from the
+  bound and whose other dual values are not all there is stored in the
+  global pool with its coefficients, as the no-good cuts are; a dual
+  direction with a NaN left is no dual direction, and the vertical
+  linearization comes from the rows with lhs > rhs, the phase one or the
+  no-good cuts (`kError` if none can be there); the cut of the rows with
+  lhs > rhs takes 0 as the dual value of the other rows, rather than what
+  the inner `Block` held
+
+- a parameter given to `BendersBFunction` for the `Solver` of its inner
+  `Block` (`intMaxIter`, `dblMaxTime`, the accuracies, the cutoffs) before
+  the inner `Block` has a `Solver`, or before a `BlockSolverConfig`
+  replaces it, reaches the `Solver`, and is read back as it was given;
+  `set_par()` threw with no `Solver`, `set_ComputeConfig()` gave the
+  parameters to the `Solver` that its `BlockSolverConfig` then replaced,
+  a reset of the parameters with no `Solver` threw, and so did
+  `get_int_par()`, `get_dbl_par()` and `get_ComputeConfig()`; the
+  parameters are kept when `intSolverIndex` changes or another `Solver`
+  replaces the one of the inner `Block`, and the new `Solver` gets them
+  all, `dblAbsAcc` and the cutoffs included; one of the `:Solver` itself,
+  given by index or by a name that `BendersBFunction` does not know while
+  the inner `Block` has no `Solver`, is kept for the `Solver` to come, as
+  in `LagBFunction`, which ignores a name it does not know if the
+  `ComputeConfig` is relaxed, while `compute()` throws if it is not
+
+- `BendersBFunction::set_par( dblUpCutOff , NaN )` (or `dblLwCutOff`) is no
+  cutoff, which the `Solver` of the inner `Block` is given as +INF (-INF):
+  it was given NaN divided by the weight
 
 - `BendersBFunction::compute( false )` at the same point solves the
   sub-Block again when a parameter has been given to its Solver (an

@@ -241,6 +241,7 @@ class Change {
   try {
    // if filename does not contain "[idx]" at the end
    if( filename.back() != ']' ) {
+    NcLock lock;
     netCDF::NcFile f( filename , netCDF::NcFile::read );
     return( deserialize( f ) );
     }
@@ -252,6 +253,7 @@ class Change {
 
    std::string fn( filename ); 
    fn.erase( pos );
+   NcLock lock;
    netCDF::NcFile f( fn , netCDF::NcFile::read );
 
    return( deserialize( f , idx ) );
@@ -364,6 +366,7 @@ class Change {
   * is not expected that derived classes will have a need to re-define it.  */
 
  virtual void serialize( const std::string & filename ) const {
+  NcLock lock;
   netCDF::NcFile f( filename, netCDF::NcFile::replace );
   serialize_f( f );
   }

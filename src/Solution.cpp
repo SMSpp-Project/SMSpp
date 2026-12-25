@@ -174,6 +174,7 @@ Solution * Solution::deserialize( const std::string & filename )
    }
   }
  try {
+  NcLock lock;
   netCDF::NcFile f( fn.c_str() , netCDF::NcFile::read );
   return( Solution::deserialize( f , idx ) );
   }

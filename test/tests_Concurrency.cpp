@@ -11,9 +11,11 @@
  * FilenamePrefix], set by a thread while another one reads it; the Solver
  * registered and unregistered with a Block, and whether anyone listens to
  * it, changed by a thread while another one issues Modification of a son
- * of the Block [see Block::register_Solver()]. The threads are ordered by
- * std::latch, so that each interleaving is the one wanted, but where many
- * rounds run at once, and then only what any interleaving gives is checked.
+ * of the Block [see Block::register_Solver()]; the images of netCDF files
+ * [see NcMemFile] written and read back by several threads at once. The
+ * threads are ordered by std::latch, so that each interleaving is the one
+ * wanted, but where many rounds run at once, and then only what any
+ * interleaving gives is checked.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -31,6 +33,7 @@
 #include "FakeSolver.h"
 #include "Solution.h"
 
+#include <algorithm>
 #include <iostream>
 #include <latch>
 #include <stdexcept>
@@ -318,6 +321,43 @@ static bool register_while_issued( bool toggle )
  }
 
 /*--------------------------------------------------------------------------*/
+/// images of netCDF files written and read back by several threads at
+/// once, each NcMemFile under the NcLock it holds, which nests
+
+static bool images_in_threads( void )
+{
+ const int num_threads = 8;
+ const int rounds = 200;
+ std::latch start( num_threads );
+ std::vector< int > ok( num_threads , 1 );
+ std::vector< std::thread > threads;
+ for( int t = 0 ; t < num_threads ; ++t )
+  threads.emplace_back( [ & , t ] {
+   start.arrive_and_wait();
+   for( int r = 0 ; r < rounds ; ++r ) {
+    std::vector< int > data( 100 , t * rounds + r );
+    NcMemFile::Image image;
+    {
+     NcMemFile mem;
+     NcLock nested;
+     auto g = mem.addGroup( "part" );
+     auto d = g.addDim( "N" , data.size() );
+     g.addVar( "x" , netCDF::NcInt() , d ).putVar( data.data() );
+     mem.close( image );
+     }
+    NcMemFile file( image );
+    std::vector< int > back( data.size() );
+    file.getGroup( "part" ).getVar( "x" ).getVar( back.data() );
+    if( back != data )
+     ok[ t ] = 0;
+    }
+   } );
+ for( auto & th : threads )
+  th.join();
+ return( std::find( ok.begin() , ok.end() , 0 ) == ok.end() );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -332,6 +372,7 @@ int main( void )
  assert( register_by_another_thread() );
  assert( register_while_issued( false ) );
  assert( register_while_issued( true ) );
+ assert( images_in_threads() );
 
  std::cout << "All tests passed!!" << std::endl;
 

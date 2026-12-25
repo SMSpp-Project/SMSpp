@@ -292,8 +292,13 @@ bool SMSpp_load_plugin( const std::string & classname );
  * sources of the modules, installed with the core and looked for in the
  * subdirectory smspp of the directories of the tables, gives the module
  * that has the class, the target of its library and the external libraries
- * that it needs; if the class is there, one line on std::cerr says so, and
- * how to get it where this core runs:
+ * that it needs, those that it needs at run time only (the target is built
+ * without them, and the class finds them when it is used) written as
+ * <name>:run, or <name>:run=<option> when the target is so only with the
+ * option <option> of CMake on; if the class is there, one line on std::cerr
+ * says so, and how to get it where this core runs, as the record of the
+ * channel of the core in the file channels.tsv next to the map says (a new
+ * channel is a new record), which today gives:
  *
  * - from the build tree of the umbrella, the commands of CMake that build
  *   it there, with -DBUILD_<module>=ON and the --config of the build of the
@@ -304,7 +309,8 @@ bool SMSpp_load_plugin( const std::string & classname );
  *   include in the makefile of the program;
  * - from the installation of INSTALL.sh (INSTALL.ps1 on Windows), which
  *   holds the tree, the same commands followed by cmake --install, or the
- *   option of the script that installs the external libraries it needs;
+ *   option of the script that installs the external libraries it needs
+ *   (not those needed at run time only);
  * - from the package of conda (a record of a package smspp in the
  *   conda-meta above the directory of the library that lists the library,
  *   not just any core in an environment of conda), or from the package of
@@ -318,7 +324,8 @@ bool SMSpp_load_plugin( const std::string & classname );
  * The line is written once per name, and nothing is written for a name
  * that the map has not (e.g., one of a class of the program), or whose
  * record has a module, a target, an acronym or a list with characters
- * other than letters, digits and "_+-", since they go into commands and
+ * other than letters, digits and "_+-" (and the ":run" of an external),
+ * since they go into commands and
  * the map may come from any directory of SMSpp_PLUGIN_PATH. Returns
  * whether the class has been made available, which the caller then looks
  * for again: it is not, hence false, and the caller throws. */

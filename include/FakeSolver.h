@@ -24,6 +24,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <optional>
+
 #include "Solver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -127,21 +129,23 @@ class FakeSolver : public Solver {
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// ensure that the list of Modification is locked, only return when it is
- /** The lock has to be given back by unlock_Modification_list() on every
-  * way out, an exception included: scoped_lock_Modification_list() does
-  * that by itself. */
+ /** Takes the FlagLock of the list of Modification and keeps it until
+  * unlock_Modification_list() is called.
+  *
+  * \deprecated scoped_lock_Modification_list() is to be used instead: the
+  * lock taken here has to be given back by unlock_Modification_list() on
+  * every way out, an exception included, while that one is given back by
+  * itself. */
 
- void lock_Modification_list() {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
- }
+ void lock_Modification_list() { f_mod_list_lock.emplace( f_mod_lock ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// release the lock on the list of Modification
+ /** Gives back the FlagLock taken by lock_Modification_list(), if any.
+  *
+  * \deprecated scoped_lock_Modification_list() is to be used instead. */
 
- void unlock_Modification_list() {
-  f_mod_lock.clear( std::memory_order_release );  // release lock
- }
+ void unlock_Modification_list() { f_mod_list_lock.reset(); }
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
@@ -154,6 +158,13 @@ class FakeSolver : public Solver {
 /*--------------------------------------------------------------------------*/
 
  SMSpp_insert_in_factory_h;
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- PRIVATE FIELDS ------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// the FlagLock taken by lock_Modification_list(), if any
+ std::optional< FlagLock > f_mod_list_lock;
 
 /*--------------------------------------------------------------------------*/
 

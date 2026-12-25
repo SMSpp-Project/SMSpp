@@ -747,6 +747,7 @@ class Solution
 
  virtual void serialize( const std::string & filename , bool replace = true )
   const {
+  NcLock lock;
   netCDF::NcFile f;
   if( ! replace ) {
    try { f.open( filename , netCDF::NcFile::write ); }

@@ -125,6 +125,7 @@ Configuration * Configuration::deserialize( const std::string & filename )
      catch( ... ) { idx = 0; }
      }
     }
+   NcLock lock;
    netCDF::NcFile f( fn.c_str() , netCDF::NcFile::read );
    return( Configuration::deserialize( f , idx ) );
    }

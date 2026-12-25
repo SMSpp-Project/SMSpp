@@ -6079,6 +6079,18 @@ class Block : public Observer {
 
  c_Lst_Solver & get_registered_solvers( void ) const { return( v_Solver ); }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the version of the list of the registered Solvers
+ /** Returns a number that grows each time a Solver is registered,
+  * unregistered or replaced in this Block. Two equal versions mean the same
+  * registered Solvers, even when a Solver deleted in between and a new one
+  * have the same address: one that keeps a pointer to a registered Solver
+  * (say, to give it a parameter only once) checks this too. */
+
+ unsigned long get_Solver_version( void ) const {
+  return( f_Solver_version.load( std::memory_order_acquire ) );
+  }
+
 /*--------------------------------------------------------------------------*/
  /// adding a Solver to the set of those currently registered
  /** Method for adding a Solver to the set of those currently registered
@@ -6125,6 +6137,7 @@ class Block : public Observer {
   else
    v_Solver.push_back( newSolver );
   f_any_Solver.store( true , std::memory_order_release );
+  f_Solver_version.fetch_add( 1 , std::memory_order_acq_rel );
 
   // set_Block() may have had sub-Block constructed (say, by generating the
   // abstract representation), and those know nothing yet
@@ -7348,6 +7361,7 @@ class Block : public Observer {
    throw( std::invalid_argument(
 	"Block::serialize( std:string ): invalid SMS++ netCDF file type" ) );
 
+  NcLock lock;
   netCDF::NcFile f;
   if( ( ! replace ) && std::filesystem::exists( filename ) ) {
    try { f.open( filename , netCDF::NcFile::write ); }
@@ -8381,6 +8395,7 @@ class Block : public Observer {
   if( it == v_Solver.end() )
    return;
   v_Solver.erase( it );
+  f_Solver_version.fetch_add( 1 , std::memory_order_acq_rel );
 
   if( v_Solver.empty() ) {
    f_any_Solver.store( false , std::memory_order_release );
@@ -8402,6 +8417,7 @@ class Block : public Observer {
   {
    std::scoped_lock lck( f_Solver_mutex );
    ( *it ) = newSolver;
+   f_Solver_version.fetch_add( 1 , std::memory_order_acq_rel );
    }
   if( deleteold )
    delete oldSolver;
@@ -8554,6 +8570,9 @@ class Block : public Observer {
 
  std::atomic< bool > f_any_Solver = false;
  ///< true if v_Solver is not empty, read without f_Solver_mutex
+
+ std::atomic< unsigned long > f_Solver_version = 0;
+ ///< how many times v_Solver has changed [see get_Solver_version()]
 
  mutable std::mutex f_Solver_mutex;
  ///< the lock of v_Solver

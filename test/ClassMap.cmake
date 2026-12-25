@@ -9,9 +9,10 @@
 # tree of the umbrella, built as CONFIG), as one of the core alone, or as one #
 # that a static core is linked into (if STATIC): a class of a module that is  #
 # not built, as a Block, as a Solver, in a file and twice; the class of a     #
-# target that a built module lacks; a module with no package, and the         #
-# packages of some channels; a class that the map has not, one whose record   #
-# is not safe, and Solver::has_Solver(), which write nothing.                 #
+# target that a built module lacks, which needs an external at build time and #
+# one at run time; a module with no package, and the packages of some         #
+# channels; a class that the map has not, two whose records are not safe, and #
+# Solver::has_Solver(), which write nothing.                                  #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -27,9 +28,18 @@ SMSppTestBlock SMSppTestModule SMSppTestModule smspptest - - -
 SMSppTestSolver SMSppTestModule SMSppTestModule smspptest - - -
 SMSppTestBuiltSolver SMSppTestBuilt SMSppTestBuilt smsppbuilt - - -
 SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend smsppbuilt - \\
-    highs -
+    highs,flatzinc:run,gurobi:run=SMSppTest_GUROBI_RUNTIME -
+SMSppTestUnsafeSolver SMSppTestModule SMSppTestModule smspptest - \\
+    gurobi:run=SMSppTest;RUNTIME -
 SMSppTestNoPackageBlock SMSppTestNoPackage SMSppTestNoPackage - - - private
 SMSppTestUnsafeBlock SMSppTest;Module SMSppTestModule smspptest - - -
+")
+# the channels of the core, and one that only the test has, which needs no
+# change of the code
+file(READ "${CHANNELS}" _channels)
+file(WRITE "${_dir}/smspp/channels.tsv" "${_channels}\
+testch  | this test installation | \\
+    install it by testch get smspp-{acronym}
 ")
 file(WRITE "${_dir}/SMSppTestBuilt.smspp"
      "SMSppTestBuiltSolver libSMSppTestBuilt.so\n")
@@ -108,13 +118,15 @@ _line(_l SMSppTestSolver SMSppTestModule SMSppTestModule FALSE "")
 _check(solver SMSppTestSolver "thrown" "${_l}")
 
 # the class of a target that a built module lacks
-_line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE highs)
+_line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE
+      "highs, flatzinc at run time, gurobi at run time")
 _check(solver SMSppTestBackendSolver "thrown" "${_l}")
 
-# a class that the map has not, one whose record has a field that cannot
+# a class that the map has not, two whose records have a field that cannot
 # go into a command, and has_Solver(), which say nothing
 _check(block SMSppNoSuchBlock "thrown" "")
 _check(block SMSppTestUnsafeBlock "thrown" "")
+_check(solver SMSppTestUnsafeSolver "thrown" "")
 _check(has SMSppTestSolver "false" "")
 
 # the channels, which a static core does not look at
@@ -130,7 +142,9 @@ smspp[smspptest] to vcpkg.json"
         "conda|SMSppTestBlock|the package of conda|build it from ${_url} \
 with -DBUILD_SMSppTestModule=ON"
         "brew|SMSppTestBlock|the package of brew|build it from ${_url} with \
--DBUILD_SMSppTestModule=ON")
+-DBUILD_SMSppTestModule=ON"
+        "testch|SMSppTestBlock|this test installation|install it by testch \
+get smspp-smspptest")
     string(REPLACE "|" ";" _case "${_case}")
     list(GET _case 0 _ch)
     list(GET _case 1 _name)

@@ -44,8 +44,9 @@
 #   without the external libraries of the modules it does not use.           #
 #                                                                            #
 #   The map of the classes of the modules, lib/smspp-classes.tsv of the      #
-#   core, is copied in the subdirectory smspp of the directory of libSMS++,  #
-#   where SMSpp_resolve_class() looks for it [see SMSFactory.h].             #
+#   core, and the channels, lib/channels.tsv, are copied in the              #
+#   subdirectory smspp of the directory of libSMS++, where                   #
+#   SMSpp_resolve_class() looks for them [see SMSFactory.h].                 #
 #                                                                            #
 #   On Windows (MinGW-w64) a DLL exports all its symbols, and a program      #
 #   keeps it by -u of the SMSpp_force_load_D() that the registration of      #
@@ -251,18 +252,22 @@ clean::
 endif
 endef
 
-# the map of the classes of the modules, copied next to libSMS++, where
-# SMSpp_resolve_class() looks for it [see SMSFactory.h], before the library
-# of the core is made
+# the map of the classes of the modules and the channels, copied next to
+# libSMS++, where SMSpp_resolve_class() looks for them [see SMSFactory.h],
+# before the library of the core is made
 SMSppSOmap = $(abspath $(SMS++SDR)/obj)/smspp/smspp-classes.tsv
+SMSppSOchn = $(abspath $(SMS++SDR)/obj)/smspp/channels.tsv
 
 define SMSppSOmaprule
-$(call SMSppSOname,$(abspath $(SMS++SDR))): | $(SMSppSOmap)
+$(call SMSppSOname,$(abspath $(SMS++SDR))): | $(SMSppSOmap) $(SMSppSOchn)
 $(SMSppSOmap): $(abspath $(SMS++SDR)/lib/smspp-classes.tsv)
 	mkdir -p $$(dir $$@)
 	cp $$< $$@
+$(SMSppSOchn): $(abspath $(SMS++SDR)/lib/channels.tsv)
+	mkdir -p $$(dir $$@)
+	cp $$< $$@
 clean::
-	rm -f $(SMSppSOmap)
+	rm -f $(SMSppSOmap) $(SMSppSOchn)
 endef
 
 # the commands that make the plugin $(2) of the module in directory $(1),

@@ -3764,9 +3764,25 @@ class LagBFunction : public C05Function , public Block
   if( auto v = find_par( f_CC->*pars , name ) )
    return( v );
   const auto is = inner_Solver();
-  if( ( ! is ) || ( is != f_last_slv ) )
+  if( ( ! is ) || ( ! same_slv( is ) ) )
    return( find_par( f_allCC->*pars , name ) );
   return( nullptr );
+  }
+
+/*--------------------------------------------------------------------------*/
+
+ /// whether is is the inner Solver that compute() last gave the parameters
+ /** Both the address and Block::get_Solver_version() of the inner Block
+  * must be the same: a Solver deleted by someone else and a new one at its
+  * address are thus told apart. The price is that any other Solver
+  * registered in the inner Block and then unregistered (as one that
+  * SDDPSimulationSolver registers for a simulation) makes the inner Solver
+  * look new, so that it is given all the parameters again; the result does
+  * not change. */
+
+ bool same_slv( Solver * is ) const {
+  return( ( is == f_last_slv ) && ( ! v_Block.empty() ) &&
+	  ( v_Block.front()->get_Solver_version() == f_last_slv_version ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -4084,6 +4100,9 @@ class LagBFunction : public C05Function , public Block
 
  /// true if set_inner_log() has been called [see set_inner_log()]
  bool f_inner_log_set = false;
+
+ /// the Block::get_Solver_version() of the inner Block then [see same_slv()]
+ unsigned long f_last_slv_version = 0;
 
  /// the parameters of the inner Solver given by index when there was none
  /** The name of a parameter of the inner Solver given by index (>=

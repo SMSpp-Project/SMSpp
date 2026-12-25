@@ -100,6 +100,7 @@ Block * Block::deserialize( const std::string & filename , Block * father ,
      catch( ... ) { idx = 0; }
      }
     }
+   NcLock lock;
    netCDF::NcFile file( fn , netCDF::NcFile::read );
    return( Block::deserialize( file , idx , father , f ) );
    }
@@ -142,6 +143,7 @@ Block::almost_deserialize( const std::string & filename , Block * father )
     catch( ... ) { idx = 0; }
     }
    }
+  NcLock lock;
   netCDF::NcFile f( fn , netCDF::NcFile::read );
   return( Block::almost_deserialize( f , idx , father ) );
   }

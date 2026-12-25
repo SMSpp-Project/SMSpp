@@ -213,6 +213,9 @@ void MasterProblemBlock::clear()
   if( ! inner )
    continue;
 
+  // the father changes under the lock [see configure()]
+  BlockLock lck( inner , this );
+
   auto it = std::find( v_Block.begin() , v_Block.end() , inner );
   if( it != v_Block.end() )
    v_Block.erase( it );
@@ -786,6 +789,12 @@ void MasterProblemBlock::configure(
    // passes it the Modification: it is LagBFunction, or the master problem
    // of another Solver that has registered inner before, which then passes
    // them to its own recorded father, so that each master Solver sees them.
+   // The father of inner is written under its lock, as it is read by
+   // add_Modification() of whoever changes inner in another thread, who
+   // owns it meanwhile: if lck fails, inner is held in this thread
+   // already, e.g., read_lock()-ed by the Solver of the master, and no
+   // other thread can be changing it
+   BlockLock lck( inner , this );
    auto * father = inner->get_f_Block();
    const bool father_was_listening = father && father->anyone_there();
    if( father_was_listening )
@@ -819,6 +828,8 @@ void MasterProblemBlock::configure(
    // from BendersBFunction::v_Block. BendersBFunction retains ownership and
    // direct access while inner Modifications propagate through MPB to the
    // father inner had, BendersBFunction or another master problem.
+   // the father changes under the lock [see configure()]
+   BlockLock lck( inner , this );
    auto * father = inner->get_f_Block();
    const bool father_was_listening = father && father->anyone_there();
    if( father_was_listening )
@@ -7533,6 +7544,8 @@ void MasterProblemBlock::set_hosted_Block( Block * block ,
    // the tree of the MP and keeps being owned by whoever owns it, and the
    // father it has is recorded, to which add_Modification() passes its
    // Modification
+   // the father changes under the lock [see configure()]
+   BlockLock lck( block , this );
    auto * father = block->get_f_Block();
    const bool father_was_listening = father && father->anyone_there();
    if( father_was_listening )
@@ -7615,6 +7628,8 @@ void MasterProblemBlock::unhost_Block( void )
  if( ! f_host )
   return;
 
+ // the father changes under the lock [see configure()]
+ BlockLock lck( f_host , this );
  auto it = std::find( v_Block.begin() , v_Block.end() , f_host );
  if( it != v_Block.end() )
   v_Block.erase( it );

@@ -125,6 +125,9 @@ ComputeConfig * R3BSolver::get_ComputeConfig( bool all ,
 
 int R3BSolver::compute( bool changedvars )
 {
+ // the mutex is released however compute() ends, a throw included
+ std::lock_guard< Solver > guard( *this );
+
  if( ! f_inner )
   return( kError );
 
@@ -219,6 +222,14 @@ void R3BSolver::make_R3B( void )
 
  const auto & V = f_R3Cfg->f_value;
 
+ // f_Block is read with the identity of the Solver until the R3 Block is
+ // ready, so that no other thread changes it while it is copied, nor maps
+ // a Modification of it into an R3 Block not yet configured
+ BlockLock lck( f_Block , f_id , true );
+ if( ! lck )
+  throw( std::runtime_error( "R3BSolver::make_R3B: unable to lock the "
+			     "Block" ) );
+
  f_R3B = f_Block->get_R3_Block( V[ 0 ] );
  if( ! f_R3B )
   throw( std::invalid_argument( "R3BSolver::make_R3B: " +
@@ -256,6 +267,7 @@ void R3BSolver::make_R3B( void )
   }
 
  f_inner = f_R3B->get_registered_solvers().front();
+ lck.unlock();
  }
 
 /*--------------------------------------------------------------------------*/

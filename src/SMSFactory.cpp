@@ -309,18 +309,29 @@ namespace {
 /*--------------------------------------------------------------------------*/
 /// a record of the map of the classes [see SMSpp_resolve_class()]: the
 /// module, the target of its library, the acronym of its packages ("-" if
-/// none), the modules it needs, the externals of the class, its access
+/// none), the modules it needs, the externals of the class (<name>:run for
+/// one that it needs at run time only, <name>:run=<option> if only with the
+/// option <option> of CMake on), its access
 
 struct Record {
  std::string module , target , acronym , needs , externals , access;
  };
 
-/// the map, read once, and the names already said, with their lock
+/// what the core of a channel is, and what gets a module there, as a row
+/// of channels.tsv, next to the map, says
+
+struct Way {
+ std::string what , action;
+ };
+
+/// the map, read once, the ways of the channels, by name, and the names
+/// already said, with their lock
 
 struct ClassMap {
  std::mutex mutex;
  bool read = false;
  std::map< std::string , Record > records;
+ std::map< std::string , Way > ways;
  std::set< std::string > said;
  };
 
@@ -346,8 +357,83 @@ bool safe( const std::string & field , bool list ) {
  }
 
 /*--------------------------------------------------------------------------*/
+/// whether an external of the map is needed at run time only, i.e., it ends
+/// with ":run" or ":run=<option>", which is taken away from it (the option
+/// going in option)
+
+bool at_run_time( std::string & external , std::string & option ) {
+ option.clear();
+ const auto pos = external.find( ":run" );
+ if( ( pos == std::string::npos ) || ( pos == 0 ) )
+  return( false );
+ const auto rest = external.substr( pos + 4 );
+ if( ( ! rest.empty() ) && ( rest.front() != '=' ) )
+  return( false );
+ if( ! rest.empty() )
+  option = rest.substr( 1 );
+ external.resize( pos );
+ return( true );
+ }
+
+/// whether the externals of a record are safe(), each without its ":run"
+/// and with its option, if any, safe() too
+
+bool safe_externals( const std::string & list ) {
+ if( list == "-" )
+  return( true );
+ std::stringstream ss( list );
+ for( std::string e , opt ; std::getline( ss , e , ',' ) ; ) {
+  const bool given = e.find( ":run=" ) != std::string::npos;
+  if( at_run_time( e , opt ) && given && ( ! safe( opt , false ) ) )
+   return( false );
+  if( ! safe( e , false ) )
+   return( false );
+  }
+ return( ( ! list.empty() ) && ( list.back() != ',' ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the text without its blanks at the two ends
+
+std::string trimmed( const std::string & text ) {
+ const auto b = text.find_first_not_of( " \t" );
+ if( b == std::string::npos )
+  return( "" );
+ return( text.substr( b , text.find_last_not_of( " \t" ) - b + 1 ) );
+ }
+
+/// reads the ways of the channels of the file channels.tsv: a row is a
+/// line, which goes on in the next one (whose leading blanks are dropped)
+/// when it ends with '\', made of the channel, what the core is there and
+/// what gets a module there, separated by '|'
+
+void read_ways( ClassMap & m , const fs::path & file ) {
+ std::ifstream f( file );
+ std::string rec;
+ for( std::string line ; std::getline( f , line ) ; ) {
+  if( ( ! line.empty() ) && ( line.back() == '\r' ) )
+   line.pop_back();
+  if( rec.empty() && ( line.empty() || ( line.front() == '#' ) ) )
+   continue;
+  if( ( ! line.empty() ) && ( line.back() == '\\' ) ) {
+   rec += trimmed( line.substr( 0 , line.size() - 1 ) ) + " ";
+   continue;
+   }
+  rec += trimmed( line );
+  const auto a = rec.find( '|' );
+  const auto b = ( a == std::string::npos ) ? a : rec.find( '|' , a + 1 );
+  if( b != std::string::npos )
+   m.ways[ trimmed( rec.substr( 0 , a ) ) ] =
+    { trimmed( rec.substr( a + 1 , b - a - 1 ) ) ,
+      trimmed( rec.substr( b + 1 ) ) };
+  rec.clear();
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// reads the map in the subdirectory smspp of the first directory of the
-/// tables that has it, without the records whose fields are not safe()
+/// tables that has it, without the records whose fields are not safe(),
+/// and the ways of the channels of channels.tsv next to it
 
 void read_map( ClassMap & m ) {
  for( const auto & d : plugin_dirs() ) {
@@ -375,9 +461,10 @@ void read_map( ClassMap & m ) {
 	   >> r.externals >> r.access ) &&
        safe( r.module , false ) && safe( r.target , false ) &&
        safe( r.acronym , false ) && safe( r.needs , true ) &&
-       safe( r.externals , true ) )
+       safe_externals( r.externals ) )
     m.records.emplace( name , std::move( r ) );
    }
+  read_ways( m , d / "smspp" / "channels.tsv" );
   return;
   }
  }
@@ -491,50 +578,6 @@ std::string channel( const Place & pl ) {
  }
 
 /*--------------------------------------------------------------------------*/
-/// what the core of a channel is, and what gets a module there, where
-/// {module}, {target}, {acronym}, {tree}, {config}, {installer} and {url}
-/// are replaced ({config} is " --config <type>" with the type of the build
-/// of the core, so that a generator of several configurations builds the
-/// module as the core, or nothing if the type is not known); a channel that
-/// has no row is the package of that channel, which has none of the
-/// modules it does not have, and a row with {acronym} is used only for a
-/// module that has packages
-
-struct Way {
- const char * channel;
- const char * what;
- const char * action;
- };
-
-const Way ways[] = {
- { "static" , "this program" ,
-   "link it to SMS++::{target}, of a build with -DBUILD_{module}=ON" } ,
- { "tree" , "this build of SMS++" ,
-   "build it by cmake -DBUILD_{module}=ON {tree} && "
-   "cmake --build {tree}{config} --target {target}" } ,
- { "install" , "this installation of SMS++" ,
-   "build it by cmake -DBUILD_{module}=ON {tree} && "
-   "cmake --build {tree}{config} --target {target} && "
-   "cmake --install {tree}{config}" } ,
- { "make" , "this build of SMS++" ,
-   "get it by git -C {tree} submodule update --init --recursive "
-   "{module} and include its lib/makefile-c in the makefile of the "
-   "program" } ,
- { "conda" , "the package of conda" ,
-   "build it from {url} with -DBUILD_{module}=ON" } ,
- { "apt" , "this installation of SMS++" ,
-   "install it by sudo apt install libsmspp-{acronym}" } ,
- { "aur" , "this installation of SMS++" ,
-   "install the package libsmspp-{acronym} of the AUR" } ,
- { "vcpkg" , "this installation of SMS++" ,
-   "add the feature smspp[{acronym}] to vcpkg.json" } ,
- { "spack" , "this installation of SMS++" ,
-   "install it by spack install smspp+{acronym}" } ,
- { "" , "this SMS++" ,
-   "build it from {url} with -DBUILD_{module}=ON, or by {installer}" }
- };
-
-/*--------------------------------------------------------------------------*/
 /// text with each {key} replaced by its value
 
 std::string fill( std::string text ,
@@ -547,33 +590,49 @@ std::string fill( std::string text ,
  }
 
 /*--------------------------------------------------------------------------*/
-/// the line that says how to get the class name of the record r, where the
-/// tables have the module of r if built
 
 #ifndef SMSpp_BUILD_CONFIG
  #define SMSpp_BUILD_CONFIG ""
 #endif
 
+/// the line that says how to get the class name of the record r, where the
+/// tables have the module of r if built, by the ways of m: the row of the
+/// channel, whose {module}, {target}, {acronym}, {tree}, {config},
+/// {installer}, {channel} and {url} are replaced ({config} is
+/// " --config <type>" with the type of the build of the core, so that a
+/// generator of several configurations builds the module as the core, or
+/// nothing if the type is not known), the row "-" if there is no channel,
+/// the row "@other" for a channel that has none, and the row "@none" for
+/// a module that has no package where the action has {acronym}; the row
+/// "@url" gives {url}. Without the ways, the line says no more than where
+/// the class is and what it needs
+
 std::string message( const std::string & name , const Record & r ,
-		     bool built ) {
+		     bool built , const ClassMap & m ) {
  const auto pl = place();
  const std::string type = SMSpp_BUILD_CONFIG;
  const std::string config = type.empty() ? "" : " --config " + type;
  const auto ch = channel( pl );
- const auto ext = items( r.externals );
+ // the externals that the target needs, and those that the class needs at
+ // run time only, without which the target is built all the same
+ std::vector< std::string > ext , run;
+ for( auto e : items( r.externals ) ) {
+  std::string opt;
+  ( at_run_time( e , opt ) ? run : ext ).push_back( e );
+  }
  const std::string installer = on_windows() ? "INSTALL.ps1" : "INSTALL.sh";
 
- const Way * way = nullptr;
- for( const auto & w : ways )
-  if( ch == w.channel )
-   way = & w;
- std::string what = way ? way->what : "the package of " + ch;
- std::string action = way ? way->action :
-                            "build it from {url} with -DBUILD_{module}=ON";
+ const auto way = [ & m ]( const std::string & key ) {
+  const auto w = m.ways.find( key );
+  return( ( w == m.ways.end() ) ? Way() : w->second );
+  };
+ const bool known = m.ways.count( ch.empty() ? "-" : ch );
+ const auto row = way( ch.empty() ? "-" : ( known ? ch : "@other" ) );
+ std::string what = row.what;
+ std::string action = row.action;
  if( ( r.acronym == "-" ) &&
      ( action.find( "{acronym}" ) != std::string::npos ) )
-  action = "no package of " + ch + " has it; build it from {url} with "
-           "-DBUILD_{module}=ON";
+  action = way( "@none" ).action;
 
  // the installation of INSTALL.sh has all the modules but those whose
  // external libraries it has been told not to install
@@ -593,17 +652,23 @@ std::string message( const std::string & name , const Record & r ,
 
  std::string line = "SMSpp: " + name + " is in the ";
  if( built )
-  line += "target {target} of the module {module}, which " + what +
-          " has without it";
+  line += "target {target} of the module {module}";
  else
-  line += "module {module}, which " + what + " does not have";
- if( ! ext.empty() ) {
+  line += "module {module}";
+ if( ! what.empty() )
+  line += ", which " + what + ( built ? " has without it" :
+                                        " does not have" );
+ if( ! ( ext.empty() && run.empty() ) ) {
   line += " (it needs ";
   for( std::size_t i = 0 ; i < ext.size() ; ++i )
    line += ( i ? ", " : "" ) + ext[ i ];
+  for( std::size_t i = 0 ; i < run.size() ; ++i )
+   line += ( ( i || ( ! ext.empty() ) ) ? ", " : "" ) + run[ i ] +
+           " at run time";
   line += ")";
   }
- line += "; " + action;
+ if( ! action.empty() )
+  line += "; " + action;
  if( r.access == "private" )
   line += " (the repository of {module} is private: ask for access to it)";
 
@@ -613,8 +678,8 @@ std::string message( const std::string & name , const Record & r ,
 			{ "{tree}" , quoted( pl.tree ) } ,
 			{ "{config}" , config } ,
 			{ "{installer}" , installer } ,
-			{ "{url}" , "https://gitlab.com/smspp/smspp-project" }
-                      } ) );
+			{ "{channel}" , ch } ,
+			{ "{url}" , way( "@url" ).what } } ) );
  }
 
 }  // end( namespace )
@@ -656,7 +721,7 @@ bool SMSpp_di_unipi_it::SMSpp_resolve_class( const std::string & classname )
       ( o->second.module == it->second.module ) )
    built = true;
 
- std::cerr << message( classname , it->second , built ) << std::endl;
+ std::cerr << message( classname , it->second , built , m ) << std::endl;
  return( false );
  }
 

@@ -4,7 +4,8 @@
 # A txt description of a ComputeConfig of a LagBFunction, not relaxed, that
 # only carries, by name, a parameter that no Solver knows; it is read by
 # tests_LagBFunction.cpp when there is no inner Solver yet, and compute()
-# with the BoxSolver of LagBFCfg-Box.txt is to throw
+# with the BoxSolver of LagBFCfg-Box.txt is to throw, and the same by
+# tests_BendersBFunction.cpp for a BendersBFunction and a BoxSolver
 #
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

@@ -724,8 +724,15 @@ class AbstractBlock : public Block
   * DQuadFunction, the Variable it has (FunctionMod and FunctionModVars), the
   * sides of a RowConstraint and the Variable of a OneVarConstraint, the
   * relaxing and enforcing of a Constraint, the type and the fixing of a
-  * ColVariable, the sense of an Objective, and dynamic Constraint added to
-  * or removed from a std::list, as well as dynamic ColVariable added to one.
+  * ColVariable, the sense of an Objective, the weights of a Block of the
+  * subtree [see Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which are set to the copy of the Block
+  * issuing a BlockWeightMod of its own, and dynamic Constraint added to or
+  * removed from a std::list, as well as dynamic ColVariable added to one.
+  * The weights of an inner Block copied into an ancestor [see mirror()] are
+  * not, being in the coefficients of the copy, nor are those of a copy a
+  * Solver of which cannot take the change [see
+  * Solver::handles_weight_change()].
   * A dynamic Variable removed is not, since the copy of it may be used
   * outside of the copy, nor are a group made of a boost::multi_array or the
   * "nuclear" NBModification: mirror() has to be called again. A
@@ -755,8 +762,13 @@ class AbstractBlock : public Block
   * bounds -1 / 1 of a unitary ColVariable become rows and the ColVariable
   * takes the type without them, a ColVariable fixed to c is unfixed and
   * given the row x - c v = 0, and the constant c0 of an Objective becomes
-  * the term c0 v. The added rows and ColVariable are in the last dynamic
-  * group of each kind of this AbstractBlock. The mirrored Block
+  * the term c0 v. The added rows are in the last dynamic group of
+  * Constraint of the copy of the Block of the object they stand for (this
+  * AbstractBlock or one of its sub-Block), so that a constraints weight of
+  * a sub-Block [see Block::set_constraints_weight()], which the copy has
+  * [see mirror()] and which only concerns the rows outside of the Block,
+  * does not multiply their terms; the added ColVariable are in the last
+  * dynamic group of Variable of this AbstractBlock. The mirrored Block
   * is not touched, and its Modification are written in the copy in this
   * form [see mirror_forward_Modification()]. Calling it again with the same
   * Variable changes nothing, and nullptr takes the Variable away, the copy
@@ -1306,17 +1318,20 @@ class AbstractBlock : public Block
  bool size_all( ModParam par );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// writes the rows that stand for \p key in the size group
+ /// writes the rows that stand for \p key in the size group of \p where
  /** Each element of \p rows is the LinearFunction of a row, as pairs of a
   * ColVariable of the copy (or the size Variable) and a coefficient, with
-  * its two sides; the rows of \p key in the size group become those, the
-  * ones that are there being changed in place, the others added or
-  * removed, and all of them relaxed if \p relaxed. */
+  * its two sides; the rows of \p key in the size group of \p where, the
+  * copy of the Block that \p key belongs to, become those, the ones that
+  * are there being changed in place, the others added or removed, and all
+  * of them relaxed if \p relaxed. */
 
- void size_rows( const void * key ,
-                 std::vector< std::tuple< LinearFunction::v_coeff_pair ,
-                                          double , double > > && rows ,
-                 bool relaxed , ModParam par );
+ void size_rows(
+   const void * key , AbstractBlock * where ,
+   std::vector< std::tuple< LinearFunction::v_coeff_pair , double ,
+			    double > > &&
+     rows ,
+   bool relaxed , ModParam par );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the ColVariable of the size group that the copy of a bound is on
@@ -1429,10 +1444,12 @@ class AbstractBlock : public Block
  ///< the size Variable the mirrored AbstractBlock had been given, with which
  ///< its rows, and hence those of the copy, are sized [see mirror()]
 
- /// the rows the size Variable adds [see set_size_variable()]
+ /// the rows the size Variable adds to this Block, the copy of a Block of
+ /// the mirrored tree [see set_size_variable()]
  std::list< FRowConstraint > * f_size_list = nullptr;
 
- /// the rows of f_size_list that stand for each object of the mirrored Block
+ /// the rows of the f_size_list of the copies that stand for each object
+ /// of the mirrored Block
  std::map< const void * , std::vector< FRowConstraint * > > f_size_help;
 
  /// the ColVariable that the copies of the bounds are on [see size_dummy()]
