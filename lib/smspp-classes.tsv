@@ -54,6 +54,8 @@ ColorTV SubGradSolver SubGradSolver subgrad - - -
 ConstellationBlock SatellitesBlock SatellitesBlock satellites - - -
 ConversionUnitBlock UCBlock UCBlock ucblock - - -
 ConversionUnitBlockSolution UCBlock UCBlock ucblock - - -
+ConversionUnitDPSolver UCBlock UCBlock ucblock - - -
+ConversionUnitExtDPSolver UCBlock UCBlock ucblock - - -
 CoreDPBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
 DAQPMILPSolver MILPSolver DAQPMILPSolver milp - daqp -
 DCNetworkBlock UCBlock UCBlock ucblock - - -
