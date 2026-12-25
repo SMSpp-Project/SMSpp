@@ -125,6 +125,9 @@ ComputeConfig * R3BSolver::get_ComputeConfig( bool all ,
 
 int R3BSolver::compute( bool changedvars )
 {
+ // the mutex is released however compute() ends, a throw included
+ std::lock_guard< Solver > guard( *this );
+
  if( ! f_inner )
   return( kError );
 

@@ -260,7 +260,8 @@ public:
  /** Returns what compute( \p changedvars ) of the inner Solver returns, or
   * kError if there is no inner Solver yet (no Block, or no extra
   * Configuration). The Modification of the original Block have all been
-  * mapped to the R3 Block already, as they came. */
+  * mapped to the R3 Block already, as they came. The Solver is locked
+  * [see Solver::lock()] until compute() ends, a throw included. */
 
  int compute( bool changedvars = true ) override;
 

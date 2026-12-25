@@ -730,6 +730,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `compute()` of `R3BSolver` holds the mutex of the `Solver` until it ends,
+  a throw included, so that a call from another thread waits for it
+
 - `LagBFunction::set_par()` keeps by index a parameter of the inner
   `Solver` given by index while the `BlockSolverConfig` of
   `set_lazy_inner_BlockSolverConfig()` is still to be applied, and the

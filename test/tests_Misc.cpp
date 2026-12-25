@@ -55,6 +55,8 @@
 #include "UpdateSolver.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <concepts>
 #include <cmath>
 #include <cstdio>
@@ -1078,7 +1080,8 @@ static void test_UpdateSolver( void )
  * kind of R3 Block allows, the solution is mapped back, a change of the
  * original Block reaches the mirror, and the mirror goes when R3BSolver is
  * detached. Without its extra Configuration there is no R3 Block, and one
- * that is not the vector of the three Configuration is refused. */
+ * that is not the vector of the three Configuration is refused. compute(),
+ * called while another thread holds the Solver, waits for it. */
 
 /// a box LP whose R3 Block is a mirror of it
 
@@ -1158,6 +1161,31 @@ static void test_R3BSolver( void )
  assert( slv->compute() == Solver::kOK );
  expect( equal( slv->get_lb() , -6 ) , "R3BSolver: after the change of a "
 	 "bound, lb = " + std::to_string( slv->get_lb() ) + ", expected -6" );
+
+ // compute() called by another thread while this one holds the Solver
+ // waits until it is given back, and then leaves the Solver free
+ {
+  std::atomic< bool > done = false;
+  int status = Solver::kError;
+  slv->lock();
+  std::thread t( [ & ]() {
+   status = slv->compute();
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+  const bool waited = ! done;
+  slv->unlock();
+  t.join();
+  expect( waited , "R3BSolver: compute() waits for the Solver" );
+  assert( status == Solver::kOK );
+  bool free = false;
+  std::thread u( [ & ]() {
+   if( ( free = slv->try_lock() ) )
+    slv->unlock();
+   } );
+  u.join();
+  expect( free , "R3BSolver: after compute() the Solver is not locked" );
+  }
 
  // a Relaxation only gives the lower bound, a Restriction the upper one
  slv->set_par( R3BSolver::intR3BKind , R3BSolver::kRelaxation );
