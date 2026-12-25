@@ -735,6 +735,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock` changes the father of an easy inner `Block` and of
+  the hosted `Block`, when it registers them and when it gives them back,
+  under the lock of that `Block`, since whoever changes it in another
+  thread reads its father in `add_Modification()`; if the `Block` is held
+  in the calling thread already, no other thread can be changing it
+
 - `NcMemFile` holds an `NcLock` from the opening of the file to its
   closing, and so do the functions of `Block`, `Configuration`, `Solution`,
   `State` and `Change` that open a file by its name: netCDF-C is not

@@ -425,7 +425,12 @@ class MasterProblemBlock : public Block {
   * so that the Modification reach the master Solver of each of them and
   * finally the Function Block. clear() gives the inner Block back the father
   * it had, or has the MasterProblemBlock that registered it next record that
-  * father in its place.
+  * father in its place. Both change the father under the lock of the inner
+  * Block, taken with this MasterProblemBlock as owner, since whoever changes
+  * the inner Block in another thread reads it in add_Modification(); if the
+  * lock fails, the inner Block is held in the calling thread already (e.g.,
+  * read_lock()-ed by the Solver of the master), and no other thread can be
+  * changing it. The same holds for the hosted Block [see set_hosted_Block()].
   *
   * In the dual MP the mass lambda of the lower model can differ from 1 only
   * if the feasible set of every easy component is scaled by it, which is
