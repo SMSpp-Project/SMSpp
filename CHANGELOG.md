@@ -1170,6 +1170,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   take turns on the same `Block` could happen at any time; `BlockLock_test`
   holds the instant open by a sub-`Block` whose `lock()` pauses
 
+- `MasterProblemBlock` counts once the constraints weight of an easy
+  component, which was squared in the coupling rows and made the bound
+  wrong; `add_easy_coupling()` also replaces the coefficients that have
+  changed
+
 - `C05SumFunction::compute()`, when it computes the members together and
   one of them throws (the one it runs itself or one run on another thread),
   rethrows the exception only after every member that has been started has

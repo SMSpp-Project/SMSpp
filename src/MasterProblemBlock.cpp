@@ -2178,7 +2178,7 @@ void MasterProblemBlock::add_LBF_to_coupling_rows(
    for( Function::Index h = 0 ; h < gi->get_num_active_var() ; ++h ) {
     auto * u = easy_var( easy_id , static_cast< ColVariable * >(
                                                   gi->get_active_var( h ) ) );
-    const double a = gi->get_coefficient( h );
+    const double a = easy_row_coeff( u , gi->get_coefficient( h ) );
 
     // Append the new term to the coupling constraint terms associated
     // with the j-th global variable
@@ -2281,7 +2281,7 @@ void MasterProblemBlock::add_easy_coupling( Index easy_id , Index j ,
   for( Function::Index h = 0 ; h < gi->get_num_active_var() ; ++h ) {
    auto * u = easy_var( easy_id , static_cast< ColVariable * >(
                                                   gi->get_active_var( h ) ) );
-   const double a = easy_sign * gi->get_coefficient( h );
+   const double a = easy_sign * easy_row_coeff( u , gi->get_coefficient( h ) );
    const auto idx = lf->is_active( u );
    if( idx < lf->get_num_active_var() )
     lf->modify_coefficient( idx , a , cpar );
@@ -2330,7 +2330,15 @@ void MasterProblemBlock::add_easy_objective_terms( Index easy_id , Index j ,
    dqf->add_variable( u , 0.0 , 0.0 , issueMod );
    }
 
-  EasyObjCoeffs[ pos ].emplace_back( j , gi->get_coefficient( h ) );
+  // the coefficient on j replaces the one that was there, if any
+  auto & coeffs = EasyObjCoeffs[ pos ];
+  auto cit =
+    std::find_if( coeffs.begin() , coeffs.end() ,
+		  [ j ]( const auto & el ) { return( el.first == j ); } );
+  if( cit == coeffs.end() )
+   coeffs.emplace_back( j , gi->get_coefficient( h ) );
+  else
+   cit->second = gi->get_coefficient( h );
   dqf->modify_term( DQuadFunction::Index( easy_obj_idx[ pos ] ) ,
                     easy_obj_coeff( pos ) , 0.0 , issueMod );
   }
