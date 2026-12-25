@@ -261,7 +261,9 @@ public:
   * Objective over the feasible region. Of course the two can be infinite.
   * Also, compute() immediately writes the primal/dual optimal solution in
   * the ColVariable / dual values of the :OneVarConstraint, if so
-  * instructed [see set_sol()]. */
+  * instructed [see set_sol()]. Hence, the Block is lock()-ed for the
+  * whole call, unless the identity of the Solver owns it already [see
+  * Block::is_owned_by()]: kBlockLocked is returned if it cannot be. */
 
  int compute( bool changedvars = true ) override;
 

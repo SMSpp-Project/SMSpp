@@ -856,6 +856,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a child and to change the list or the owner (`PluginDirPerms_test`) [see
   Security]
 
+- `BoxSolver::compute()`, which may write the `Variable` of its `Block`,
+  `lock()`s the `Block` for the whole call by a `BlockLock`, unless its
+  identity owns it already (as lent to it), as `Block.h` asks of a
+  `Solver` that writes its `Block`, and returns `kBlockLocked` if it cannot
+  be locked; `test/tests_BlockLock.cpp` checks that it waits for a lock of
+  another thread, refuses one of another owner of its thread and goes on
+  under its lent identity
+
 - The members of a `C05SumFunction` evaluated together are given an
   `intMaxThread` of 1 each, so that they do not take what each was given
   times the members run at once, and get back the one given to the group

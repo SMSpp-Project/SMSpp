@@ -146,10 +146,15 @@ int BoxSolver::compute( bool changedvars )
  // lock the mutex, given back however this ends, the exceptions included
  std::lock_guard< BoxSolver > held( *this );
 
- if( ! f_Block ) {    // no Block
-  f_state = kError;   // that's an error
-  goto Return_state;  // all done
-  }
+ if( ! f_Block )                // no Block
+  return( f_state = kError );   // that's an error
+
+ // the Block is lock()-ed, since its Variable may take values below, unless
+ // the identity of this Solver owns it already, and given back however
+ // this ends; one that cannot be locked is reported by the return value
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  return( kBlockLocked );
 
  if( f_sense < 0 )     // have to compute/update the sense
   check_sense( f_Block );

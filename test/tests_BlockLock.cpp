@@ -10,6 +10,11 @@
  * test is deterministic: the caller enters lock(), then read_lock(), while
  * the new owner is paused, and either has to succeed.
  *
+ * BoxSolver::compute(), which writes the Variable of its Block, waits for a
+ * lock of the Block that another thread holds, returns kBlockLocked under
+ * one of another owner in its thread, goes on under one of its identity (as
+ * lent to it), and gives the Block back.
+ *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
@@ -22,11 +27,17 @@
 /*--------------------------------------------------------------------------*/
 
 #include "AbstractBlock.h"
+#include "BoxSolver.h"
+#include "FRealObjective.h"
+#include "LinearFunction.h"
+#include "OneVarConstraint.h"
 
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <latch>
 #include <thread>
+#include <vector>
 
 // last, so that the headers above are read as the library was compiled
 #include "TestAssert.h"
@@ -114,6 +125,86 @@ static bool lock_in_the_window( bool read )
  }
 
 /*--------------------------------------------------------------------------*/
+/// whether BoxSolver::compute() waits for a lock of the Block that another
+/// thread holds, returns kBlockLocked under one of another owner in this
+/// thread, goes on under one of its identity, and gives the Block back
+
+static bool box_solver_lock( void )
+{
+ // min x , 0 <= x <= 1
+ auto b = new AbstractBlock();
+ auto x = new std::vector< ColVariable >( 1 );
+ b->add_static_variable( *x , "x" );
+ auto box = new std::vector< BoxConstraint >( 1 );
+ ( *box )[ 0 ].set_variable( & ( *x )[ 0 ] );
+ ( *box )[ 0 ].set_lhs( 0 );
+ ( *box )[ 0 ].set_rhs( 1 );
+ b->add_static_constraint( *box , "box" );
+ LinearFunction::v_coeff_pair cost = { { & ( *x )[ 0 ] , 1 } };
+ auto obj = new FRealObjective( b , new LinearFunction( std::move( cost ) ) );
+ obj->set_sense( Objective::eMin , eNoMod );
+ b->set_objective( obj );
+ auto bs = new BoxSolver();
+ b->register_Solver( bs );
+
+ bool ok = true;
+ int other = 0;  // the identity of another owner
+
+ // a lock of another thread: compute() waits until it is given back
+ {
+  std::latch held( 1 );
+  std::latch release( 1 );
+  std::atomic< bool > done = false;
+  bool locked = false;
+  int st = Solver::kUnEval;
+  std::thread holder( [ & ]() {
+   locked = b->lock( & other );
+   held.count_down();
+   release.wait();
+   if( locked )
+    b->unlock( & other );
+   } );
+  held.wait();
+  std::thread solver( [ & ]() {
+   st = bs->compute();
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+  const bool waited = ! done;
+  release.count_down();
+  holder.join();
+  solver.join();
+  ok &= locked && waited && ( st == Solver::kOK );
+  }
+
+ // a lock of another owner in this thread
+ if( b->lock( & other ) ) {
+  ok &= ( bs->compute() == Solver::kBlockLocked );
+  b->unlock( & other );
+  }
+ else
+  ok = false;
+
+ // a lock of the identity of the Solver, as lent to it
+ if( b->lock( bs->id() ) ) {
+  ok &= ( bs->compute() == Solver::kOK ) && b->is_owned_by( bs->id() );
+  b->unlock( bs->id() );
+  }
+ else
+  ok = false;
+
+ // the Block is free after compute()
+ if( b->lock( & other ) )
+  b->unlock( & other );
+ else
+  ok = false;
+
+ b->unregister_Solver( bs , true );
+ delete b;
+ return( ok );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -121,6 +212,7 @@ int main( void )
 {
  assert( lock_in_the_window( false ) );
  assert( lock_in_the_window( true ) );
+ assert( box_solver_lock() );
 
  std::cout << "All tests passed!!" << std::endl;
 
