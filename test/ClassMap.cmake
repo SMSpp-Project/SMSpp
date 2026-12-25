@@ -28,9 +28,9 @@ SMSppTestBlock SMSppTestModule SMSppTestModule smspptest - - -
 SMSppTestSolver SMSppTestModule SMSppTestModule smspptest - - -
 SMSppTestBuiltSolver SMSppTestBuilt SMSppTestBuilt smsppbuilt - - -
 SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend smsppbuilt - \\
-    highs,gurobi:run -
+    highs,flatzinc:run,gurobi:run=SMSppTest_GUROBI_RUNTIME -
 SMSppTestUnsafeSolver SMSppTestModule SMSppTestModule smspptest - \\
-    gurobi:ru;n -
+    gurobi:run=SMSppTest;RUNTIME -
 SMSppTestNoPackageBlock SMSppTestNoPackage SMSppTestNoPackage - - - private
 SMSppTestUnsafeBlock SMSppTest;Module SMSppTestModule smspptest - - -
 ")
@@ -112,7 +112,7 @@ _check(solver SMSppTestSolver "thrown" "${_l}")
 
 # the class of a target that a built module lacks
 _line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE
-      "highs, gurobi at run time")
+      "highs, flatzinc at run time, gurobi at run time")
 _check(solver SMSppTestBackendSolver "thrown" "${_l}")
 
 # a class that the map has not, two whose records have a field that cannot

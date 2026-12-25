@@ -294,7 +294,8 @@ bool SMSpp_load_plugin( const std::string & classname );
  * that has the class, the target of its library and the external libraries
  * that it needs, those that it needs at run time only (the target is built
  * without them, and the class finds them when it is used) written as
- * <name>:run; if the class is there, one line on std::cerr says so, and
+ * <name>:run, or <name>:run=<option> when the target is so only with the
+ * option <option> of CMake on; if the class is there, one line on std::cerr says so, and
  * how to get it where this core runs:
  *
  * - from the build tree of the umbrella, the commands of CMake that build

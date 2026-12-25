@@ -73,8 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   package of conda (a record of `conda-meta` that lists the library, not
   any core in an environment of conda) and for a channel with no package
   of it, the library to link with a static core; an external that the
-  class needs at run time only (`<name>:run` in the map, e.g.,
-  `gurobi:run` of `GRBMILPSolver`, which opens Gurobi when it is used, or
+  class needs at run time only (`<name>:run` in the map, with the option
+  of CMake that makes it so, if any, e.g.,
+  `gurobi:run=MILPSolver_GUROBI_RUNTIME` of `GRBMILPSolver`, which opens
+  Gurobi when it is used, or
   `flatzinc:run` of `FlatZincCSPSolver`, which runs the bundle of MiniZinc)
   is said to be needed at run time, and is not among the `--without-<name>`
   of `INSTALL.sh`; once per class, and nothing for a class that the map has
@@ -85,7 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `lib/smspp-classes.tsv`, the map of the classes of the modules (module,
   target, acronym of the packages, modules needed, external libraries,
-  those needed at run time only as `<name>:run`, access), written out of
+  those needed at run time only as `<name>:run` or `<name>:run=<option>`,
+  access), written out of
   the sources of the modules by `packaging/gen_class_map.py` of the
   umbrella, which the workflow `Class map` of the umbrella brings up to
   date when a module adds or removes a class, copied by CMake in the

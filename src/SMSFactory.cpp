@@ -310,7 +310,8 @@ namespace {
 /// a record of the map of the classes [see SMSpp_resolve_class()]: the
 /// module, the target of its library, the acronym of its packages ("-" if
 /// none), the modules it needs, the externals of the class (<name>:run for
-/// one that it needs at run time only), its access
+/// one that it needs at run time only, <name>:run=<option> if only with the
+/// option <option> of CMake on), its access
 
 struct Record {
  std::string module , target , acronym , needs , externals , access;
@@ -348,26 +349,34 @@ bool safe( const std::string & field , bool list ) {
 
 /*--------------------------------------------------------------------------*/
 /// whether an external of the map is needed at run time only, i.e., it ends
-/// with ":run", which is taken away from it
+/// with ":run" or ":run=<option>", which is taken away from it (the option
+/// going in option)
 
-bool at_run_time( std::string & external ) {
- static const std::string run = ":run";
- if( ( external.size() <= run.size() ) ||
-     ( external.compare( external.size() - run.size() , run.size() , run )
-       != 0 ) )
+bool at_run_time( std::string & external , std::string & option ) {
+ option.clear();
+ const auto pos = external.find( ":run" );
+ if( ( pos == std::string::npos ) || ( pos == 0 ) )
   return( false );
- external.resize( external.size() - run.size() );
+ const auto rest = external.substr( pos + 4 );
+ if( ( ! rest.empty() ) && ( rest.front() != '=' ) )
+  return( false );
+ if( ! rest.empty() )
+  option = rest.substr( 1 );
+ external.resize( pos );
  return( true );
  }
 
 /// whether the externals of a record are safe(), each without its ":run"
+/// and with its option, if any, safe() too
 
 bool safe_externals( const std::string & list ) {
  if( list == "-" )
   return( true );
  std::stringstream ss( list );
- for( std::string e ; std::getline( ss , e , ',' ) ; ) {
-  at_run_time( e );
+ for( std::string e , opt ; std::getline( ss , e , ',' ) ; ) {
+  const bool given = e.find( ":run=" ) != std::string::npos;
+  if( at_run_time( e , opt ) && given && ( ! safe( opt , false ) ) )
+   return( false );
   if( ! safe( e , false ) )
    return( false );
   }
@@ -592,8 +601,10 @@ std::string message( const std::string & name , const Record & r ,
  // the externals that the target needs, and those that the class needs at
  // run time only, without which the target is built all the same
  std::vector< std::string > ext , run;
- for( auto e : items( r.externals ) )
-  ( at_run_time( e ) ? run : ext ).push_back( e );
+ for( auto e : items( r.externals ) ) {
+  std::string opt;
+  ( at_run_time( e , opt ) ? run : ext ).push_back( e );
+  }
  const std::string installer = on_windows() ? "INSTALL.ps1" : "INSTALL.sh";
 
  const Way * way = nullptr;

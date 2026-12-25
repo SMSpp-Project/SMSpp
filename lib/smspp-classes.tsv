@@ -20,7 +20,8 @@
 #   externals  the dependencies that the class needs, by the names of         #
 #              packages.tsv, as <name>:run if it needs it only at run time    #
 #              (its target is built without it, and the class finds it when   #
-#              it is used)                                                    #
+#              it is used), <name>:run=<option> if the target is so only      #
+#              with the option <option> of CMake on                           #
 #   access     private if the repository of the module is not public          #
 ###############################################################################
 ACNetworkBlock UCBlock UCBlock ucblock - - -
@@ -42,7 +43,8 @@ BundleSolver BundleSolver BundleSolver bundle MILPSolver - -
 BundleSolverML BundleSolver BundleSolverML bundle MILPSolver torch -
 BundleSolverState BundleSolver BundleSolver bundle MILPSolver - -
 COMBOBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
-CPXMILPSolver MILPSolver CPXMILPSolver milp - cplex:run -
+CPXMILPSolver MILPSolver CPXMILPSolver milp - \
+    cplex:run=MILPSolver_CPLEX_RUNTIME -
 CSPBlock CSPBlock CSPBlock csp - - -
 CSPBlockChange CSPBlock CSPBlock csp - - -
 CSSCScenarioReductionSolver ScenarioReductionSolver ScenarioReductionSolver \
@@ -85,7 +87,8 @@ FastDownwardSolver PlanningBlock PlanningBlock planning MCFBlock \
 FlatZincCSPSolver CSPBlock CSPBlock csp - flatzinc:run -
 FrankWolfeSolver FrankWolfeSolver FrankWolfeSolver frankwolfe - - -
 FumeroTV SubGradSolver SubGradSolver subgrad - - -
-GRBMILPSolver MILPSolver GRBMILPSolver milp - gurobi:run -
+GRBMILPSolver MILPSolver GRBMILPSolver milp - \
+    gurobi:run=MILPSolver_GUROBI_RUNTIME -
 GeneralizedAssignmentBlock GeneralizedAssignmentBlock \
     GeneralizedAssignmentBlock gab BinaryKnapsackBlock - -
 GreedyRelaxationBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock \
