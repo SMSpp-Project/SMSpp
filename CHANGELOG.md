@@ -1078,13 +1078,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the last solve only if `Block::get_Solver_version()` is also the same:
   a new `Solver` at the address of a deleted one (as the recovery `Solver`
   of `BendersDecompositionSolver`) got only the changed parameters, and
-  `compute( false )` could give the status of the old one without solving
+  `compute( false )` could give the status of the old one without solving;
+  any other `Solver` registered in the inner `Block` and then unregistered
+  (as one of `SDDPSimulationSolver`) makes it look new as well, which costs
+  a solve and the parameters given again, not a different result
 
 - `LagBFunction` takes its inner `Solver` for the one it last gave the
   parameters only if `Block::get_Solver_version()` of the inner `Block`
   is also the same (the `BoxSolver` of the Lipschitz constant, which comes
   and goes, aside): a new `Solver` at the address of a deleted one did not
-  get them
+  get them; any other `Solver` registered in the inner `Block` and then
+  unregistered (as one of `SDDPSimulationSolver`) makes it look new as
+  well, which costs the parameters given again, not a different result
 
 - `BendersBFunction` writes NaN as all the dual values of the inner `Block`
   before asking them, and a dual value that the `Solver` has not written

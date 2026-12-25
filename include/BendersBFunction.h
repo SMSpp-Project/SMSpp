@@ -3491,6 +3491,11 @@ void print( std::ostream & output ) override {
 
 /*--------------------------------------------------------------------------*/
  /// whether solver is the Solver of the sub-Block at the last solve
+ /** Both the address and Block::get_Solver_version() of the sub-Block must
+  * be the same, as in LagBFunction: any other Solver registered in the
+  * sub-Block and then unregistered makes the Solver look new, so that it is
+  * given all the parameters again and compute( false ) solves again; the
+  * result does not change. */
 
  bool same_solver( Solver * solver ) const {
   return( ( solver == f_last_solver ) && ( ! v_Block.empty() ) &&

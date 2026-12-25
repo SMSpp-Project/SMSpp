@@ -3774,7 +3774,11 @@ class LagBFunction : public C05Function , public Block
  /// whether is is the inner Solver that compute() last gave the parameters
  /** Both the address and Block::get_Solver_version() of the inner Block
   * must be the same: a Solver deleted by someone else and a new one at its
-  * address are thus told apart. */
+  * address are thus told apart. The price is that any other Solver
+  * registered in the inner Block and then unregistered (as one that
+  * SDDPSimulationSolver registers for a simulation) makes the inner Solver
+  * look new, so that it is given all the parameters again; the result does
+  * not change. */
 
  bool same_slv( Solver * is ) const {
   return( ( is == f_last_slv ) && ( ! v_Block.empty() ) &&
