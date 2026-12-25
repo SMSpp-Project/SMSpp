@@ -98,12 +98,12 @@ bool rmvd_rows( const Modification * mod , const void * & cell ,
  }
 
 /*--------------------------------------------------------------------------*/
-/// the value of the parameter with the given name in a list of pairs, nullptr
-/// if it is not there
+/// the value of the parameter with the given name (or index) in a list of
+/// pairs, nullptr if it is not there
 
-template< class T >
-const T * find_par( const std::vector< std::pair< std::string , T > > & pars ,
-		    const std::string & name )
+template< class K , class T >
+const T * find_par( const std::vector< std::pair< K , T > > & pars ,
+		    const K & name )
 {
  for( const auto & [ n , v ] : pars )
   if( n == name )
@@ -523,7 +523,11 @@ void BendersBFunction::set_par( const idx_type par , const int value ) {
  // a parameter of the Solver of the sub-Block, which a reset leaves to its
  // BlockSolverConfig [see set_ComputeConfig()]
  if( const auto ipar = inner_int_par( par ) ; ipar < Inf< idx_type >() ) {
-  if( ! f_reset )
+  if( f_reset )
+   return;
+  if( ( par >= intLastBendersBFPar ) && ( ! get_solver() ) )
+   keep_idx_par( v_pnd_int , par , int( value ) );
+  else
    add_par( inner_int_name( par , ipar ) , value );
   return;
   }
@@ -559,7 +563,11 @@ void BendersBFunction::set_par( const idx_type par , const double value ) {
   }
 
  if( const auto ipar = inner_dbl_par( par ) ; ipar < Inf< idx_type >() ) {
-  if( ! f_reset )
+  if( f_reset )
+   return;
+  if( ( par >= dblLastBendersBFPar ) && ( ! get_solver() ) )
+   keep_idx_par( v_pnd_dbl , par , double( value ) );
+  else
    add_par( inner_dbl_name( par , ipar ) , value );
   return;
   }
@@ -573,7 +581,11 @@ void BendersBFunction::set_par( const idx_type par , const double value ) {
 void BendersBFunction::set_par( const idx_type par , std::string && value )
 {
  if( const auto ipar = inner_str_par( par ) ; ipar < Inf< idx_type >() ) {
-  if( ! f_reset )
+  if( f_reset )
+   return;
+  if( ! get_solver() )
+   keep_idx_par( v_pnd_str , par , std::move( value ) );
+  else
    add_par( inner_par_name( ipar , 's' ) , std::move( value ) );
   return;
   }
@@ -587,7 +599,11 @@ void BendersBFunction::set_par( const idx_type par ,
 				std::vector< int > && value )
 {
  if( const auto ipar = inner_vint_par( par ) ; ipar < Inf< idx_type >() ) {
-  if( ! f_reset )
+  if( f_reset )
+   return;
+  if( ! get_solver() )
+   keep_idx_par( v_pnd_vint , par , std::move( value ) );
+  else
    add_par( inner_par_name( ipar , 'I' ) , std::move( value ) );
   return;
   }
@@ -601,7 +617,11 @@ void BendersBFunction::set_par( const idx_type par ,
 				std::vector< double > && value )
 {
  if( const auto ipar = inner_vdbl_par( par ) ; ipar < Inf< idx_type >() ) {
-  if( ! f_reset )
+  if( f_reset )
+   return;
+  if( ! get_solver() )
+   keep_idx_par( v_pnd_vdbl , par , std::move( value ) );
+  else
    add_par( inner_par_name( ipar , 'D' ) , std::move( value ) );
   return;
   }
@@ -615,7 +635,11 @@ void BendersBFunction::set_par( const idx_type par ,
 				std::vector< std::string > && value )
 {
  if( const auto ipar = inner_vstr_par( par ) ; ipar < Inf< idx_type >() ) {
-  if( ! f_reset )
+  if( f_reset )
+   return;
+  if( ! get_solver() )
+   keep_idx_par( v_pnd_vstr , par , std::move( value ) );
+  else
    add_par( inner_par_name( ipar , 'S' ) , std::move( value ) );
   return;
   }
@@ -823,6 +847,8 @@ int BendersBFunction::get_int_par( idx_type par ) const
   }
 
  if( const auto ipar = inner_int_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( const auto v = find_par( v_pnd_int , par ) )
+   return( *v );
   const auto solver = get_solver();
   if( ( ! solver ) && ( par >= intLastBendersBFPar ) )
    return( get_dflt_int_par( par ) );
@@ -866,6 +892,8 @@ double BendersBFunction::get_dbl_par( idx_type par ) const
   }
 
  if( const auto ipar = inner_dbl_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( const auto v = find_par( v_pnd_dbl , par ) )
+   return( *v );
   const auto solver = get_solver();
   if( ( ! solver ) && ( par >= dblLastBendersBFPar ) )
    return( get_dflt_dbl_par( par ) );
@@ -885,6 +913,8 @@ double BendersBFunction::get_dbl_par( idx_type par ) const
 const std::string & BendersBFunction::get_str_par( idx_type par ) const
 {
  if( const auto ipar = inner_str_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( const auto v = find_par( v_pnd_str , par ) )
+   return( *v );
   const auto solver = get_solver();
   if( ! solver )
    return( get_dflt_str_par( par ) );
@@ -902,6 +932,8 @@ const std::vector< int > & BendersBFunction::get_vint_par( idx_type par )
  const
 {
  if( const auto ipar = inner_vint_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( const auto v = find_par( v_pnd_vint , par ) )
+   return( *v );
   const auto solver = get_solver();
   if( ! solver )
    return( get_dflt_vint_par( par ) );
@@ -920,6 +952,8 @@ const std::vector< double > & BendersBFunction::get_vdbl_par( idx_type par )
  const
 {
  if( const auto ipar = inner_vdbl_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( const auto v = find_par( v_pnd_vdbl , par ) )
+   return( *v );
   const auto solver = get_solver();
   if( ! solver )
    return( get_dflt_vdbl_par( par ) );
@@ -938,6 +972,8 @@ const std::vector< std::string > & BendersBFunction::get_vstr_par(
 						     idx_type par ) const
 {
  if( const auto ipar = inner_vstr_par( par ) ; ipar < Inf< idx_type >() ) {
+  if( const auto v = find_par( v_pnd_vstr , par ) )
+   return( *v );
   const auto solver = get_solver();
   if( ! solver )
    return( get_dflt_vstr_par( par ) );
@@ -1226,6 +1262,10 @@ void BendersBFunction::add_scaled_parameters( void )
 
 void BendersBFunction::push_parameters( Solver * solver )
 {
+ // first those given while there was no Solver [see v_pnd_int]
+ if( has_idx_pars() )
+  name_idx_pars( solver );
+
  add_scaled_parameters();
 
  // a new Solver gets them all, the same one only what has changed: f_CC is
@@ -1234,6 +1274,57 @@ void BendersBFunction::push_parameters( Solver * solver )
   if( ! f_CC.empty() )
    solver->set_ComputeConfig( & f_CC );
   f_CC_changed = false;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void BendersBFunction::name_idx_pars( Solver * solver )
+{
+ // moved out first, since add_par() would come back here
+ auto pint = std::move( v_pnd_int );
+ auto pdbl = std::move( v_pnd_dbl );
+ auto pstr = std::move( v_pnd_str );
+ auto pvint = std::move( v_pnd_vint );
+ auto pvdbl = std::move( v_pnd_vdbl );
+ auto pvstr = std::move( v_pnd_vstr );
+ auto pchk = std::move( v_pnd_chk );
+ clear_idx_pars();
+
+ for( auto & [ par , value ] : pint )
+  add_par( std::string( solver->int_par_idx2str( inner_int_par( par ) ) ) ,
+	   value );
+ for( auto & [ par , value ] : pdbl )
+  add_par( std::string( solver->dbl_par_idx2str( inner_dbl_par( par ) ) ) ,
+	   value );
+ for( auto & [ par , value ] : pstr )
+  add_par( std::string( solver->str_par_idx2str( inner_str_par( par ) ) ) ,
+	   std::move( value ) );
+ for( auto & [ par , value ] : pvint )
+  add_par( std::string( solver->vint_par_idx2str( inner_vint_par( par ) ) ) ,
+	   std::move( value ) );
+ for( auto & [ par , value ] : pvdbl )
+  add_par( std::string( solver->vdbl_par_idx2str( inner_vdbl_par( par ) ) ) ,
+	   std::move( value ) );
+ for( auto & [ par , value ] : pvstr )
+  add_par( std::string( solver->vstr_par_idx2str( inner_vstr_par( par ) ) ) ,
+	   std::move( value ) );
+
+ // the names of a ComputeConfig not relaxed must be known to it
+ for( const auto & [ name , kind ] : pchk ) {
+  idx_type idx = Inf< idx_type >();
+  switch( kind ) {
+   case( par_kind::eInt ):  idx = solver->int_par_str2idx( name ); break;
+   case( par_kind::eDbl ):  idx = solver->dbl_par_str2idx( name ); break;
+   case( par_kind::eStr ):  idx = solver->str_par_str2idx( name ); break;
+   case( par_kind::eVInt ): idx = solver->vint_par_str2idx( name ); break;
+   case( par_kind::eVDbl ): idx = solver->vdbl_par_str2idx( name ); break;
+   case( par_kind::eVStr ): idx = solver->vstr_par_str2idx( name ); break;
+   }
+  if( idx == Inf< idx_type >() )
+   throw( std::invalid_argument( "BendersBFunction::name_idx_pars: invalid "
+				 + std::string( par_kind_name( kind ) ) +
+				 " parameter name " + name ) );
   }
  }
 
@@ -2535,6 +2626,7 @@ void BendersBFunction::set_ComputeConfig( const ComputeConfig * scfg )
   f_CC.set_diff( true );
   f_CC.set_relax( true );
   f_CC_changed = false;
+  clear_idx_pars();
   FlagGuard reset( f_reset , true );
   ThinComputeInterface::set_ComputeConfig();
   }
@@ -2542,26 +2634,33 @@ void BendersBFunction::set_ComputeConfig( const ComputeConfig * scfg )
  if( ! scfg )
   return;
 
- const auto check = [ scfg ]( bool set , const std::string & type ,
-			      const std::string & name ) {
-  if( ( ! set ) && ( ! scfg->relax() ) )
-   throw( std::invalid_argument( "BendersBFunction::set_ComputeConfig: "
-				 "invalid " + type + " parameter name " +
-				 name ) );
+ // a name unknown while there is no Solver may be one of its parameters,
+ // and it is kept for it as one given by index [see add_par()], to be
+ // checked against it if scfg is not relaxed [see v_pnd_chk]
+ const auto give = [ this , scfg ]( const auto & pars , par_kind kind ) {
+  for( const auto & [ name , value ] : pars ) {
+   if( set_par( name , value ) )
+    continue;
+   if( ! get_solver() ) {
+    add_par( std::string( name ) ,
+	     std::decay_t< decltype( value ) >( value ) );
+    if( ! scfg->relax() )
+     v_pnd_chk.emplace_back( name , kind );
+    }
+   else if( ! scfg->relax() )
+    throw( std::invalid_argument( "BendersBFunction::set_ComputeConfig: "
+				  "invalid " +
+				  std::string( par_kind_name( kind ) ) +
+				  " parameter name " + name ) );
+   }
   };
 
- for( const auto & [ name , value ] : scfg->int_pars )
-  check( set_par( name , value ) , "int" , name );
- for( const auto & [ name , value ] : scfg->dbl_pars )
-  check( set_par( name , value ) , "double" , name );
- for( const auto & [ name , value ] : scfg->str_pars )
-  check( set_par( name , value ) , "string" , name );
- for( const auto & [ name , value ] : scfg->vint_pars )
-  check( set_par( name , value ) , "vector-of-int" , name );
- for( const auto & [ name , value ] : scfg->vdbl_pars )
-  check( set_par( name , value ) , "vector-of-double" , name );
- for( const auto & [ name , value ] : scfg->vstr_pars )
-  check( set_par( name , value ) , "vector-of-string" , name );
+ give( scfg->int_pars , par_kind::eInt );
+ give( scfg->dbl_pars , par_kind::eDbl );
+ give( scfg->str_pars , par_kind::eStr );
+ give( scfg->vint_pars , par_kind::eVInt );
+ give( scfg->vdbl_pars , par_kind::eVDbl );
+ give( scfg->vstr_pars , par_kind::eVStr );
 
 }  // end( BendersBFunction::set_ComputeConfig )
 

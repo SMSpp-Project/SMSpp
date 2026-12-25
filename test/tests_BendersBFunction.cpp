@@ -1632,6 +1632,81 @@ static void test_parameters_before_Solver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A parameter of the :Solver of the sub-Block given while the sub-Block has
+ * no Solver, by index or by a name that the BendersBFunction does not know,
+ * is kept and reaches the Solver registered later: with a relaxed
+ * ComputeConfig a name that the Solver does not know either is ignored,
+ * with one not relaxed compute() throws [see set_ComputeConfig()]. */
+
+static void test_parameters_new_Solver( void )
+{
+ using idx = BBF::idx_type;
+ const auto ipd = idx( BBF::intLastBendersBFPar ) + BoxSolver::intPDSol -
+                  Solver::intLastAlgPar;
+
+ // by index: intPDSol 3, without which the BoxSolver gives no dual values
+ {
+  Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	     { BBF::eRHS , BBF::eLHS } );
+  std::string what;
+  try { f.bbf->set_par( ipd , 3 ); }
+  catch( const std::exception & e ) { what = e.what(); }
+  expect( what.empty() , "intPDSol by index without a Solver threw: " +
+	  what );
+  expect( f.bbf->get_int_par( ipd ) == 3 , "intPDSol given by index "
+	  "without a Solver reads " +
+	  std::to_string( f.bbf->get_int_par( ipd ) ) );
+  auto rs = new RecordingBoxSolver();
+  f.inner->register_Solver( rs );
+  f.set_x( { 1 , 1 } );
+  expect( f.bbf->compute() == Solver::kOK ,
+	  "compute() failed with intPDSol given by index" );
+  expect( recorded( rs->f_int , idx( BoxSolver::intPDSol ) , 3 ) ,
+	  "intPDSol given by index without a Solver is lost" );
+  }
+
+ // by name, relaxed and not
+ for( bool relaxed : { true , false } ) {
+  Fixture g( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	     { BBF::eRHS , BBF::eLHS } );
+  const char * file = relaxed ? "BBFCfg-PDSol.txt" : "LagBFCfg-Bad.txt";
+  auto gc = dynamic_cast< ComputeConfig * >(
+				      Configuration::deserialize( file ) );
+  if( ! gc ) {
+   expect( false , std::string( file ) + " is not a ComputeConfig" );
+   return;
+   }
+  std::string what;
+  try { g.bbf->set_ComputeConfig( gc ); }
+  catch( const std::exception & e ) { what = e.what(); }
+  delete gc;
+  expect( what.empty() , std::string( file ) + " without a Solver threw: " +
+	  what );
+  auto rs = new RecordingBoxSolver();
+  if( ! relaxed )
+   rs->set_par( BoxSolver::intPDSol , 3 );
+  g.inner->register_Solver( rs );
+  g.set_x( { 1 , 1 } );
+  bool thrown = false;
+  try {
+   const auto rc = g.bbf->compute();
+   expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+   }
+  catch( const std::invalid_argument & ) {
+   thrown = true;
+   }
+  expect( thrown != relaxed , relaxed ?
+	  "an unknown name of a relaxed ComputeConfig makes compute() throw" :
+	  "an unknown name of a ComputeConfig not relaxed is ignored" );
+  if( relaxed )
+   expect( recorded( rs->f_int , idx( BoxSolver::intPDSol ) , 3 ) ,
+	   "intPDSol given by name without a Solver is lost" );
+  }
+
+ std::cout << "parameters before a new Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A changed constant of the Objective of the sub-Block moves the diagonal
  * linearizations of the global pool by it, keeping them, and is issued
  * with that exact shift; one that can only increase (as a cost that grows)
@@ -1729,6 +1804,7 @@ int main( int argc , char ** argv )
  test_compute_false_resolves();
  test_unwritten_duals();
  test_parameters_before_Solver();
+ test_parameters_new_Solver();
  test_objective_mods();
 
  while( ! given.empty() )

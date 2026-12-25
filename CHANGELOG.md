@@ -1114,7 +1114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_int_par()`, `get_dbl_par()` and `get_ComputeConfig()`; the
   parameters are kept when `intSolverIndex` changes or another `Solver`
   replaces the one of the inner `Block`, and the new `Solver` gets them
-  all, `dblAbsAcc` and the cutoffs included
+  all, `dblAbsAcc` and the cutoffs included; one of the `:Solver` itself,
+  given by index or by a name that `BendersBFunction` does not know while
+  the inner `Block` has no `Solver`, is kept for the `Solver` to come, as
+  in `LagBFunction`, which ignores a name it does not know if the
+  `ComputeConfig` is relaxed, while `compute()` throws if it is not
 
 - `BendersBFunction::set_par( dblUpCutOff , NaN )` (or `dblLwCutOff`) is no
   cutoff, which the `Solver` of the inner `Block` is given as +INF (-INF):

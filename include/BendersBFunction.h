@@ -878,8 +878,9 @@ class BendersBFunction : public C05Function , public Block {
   * Each index >= intLastBendersBFPar is the parameter of the Solver of the
   * inner Block with index Solver::intLastAlgPar plus the difference, i.e.,
   * one of those that the :Solver itself adds to the ones of Solver, whose
-  * name only that Solver knows: without a Solver, setting one throws
-  * std::invalid_argument [see int_par_str2idx()]. Any other parameter is
+  * name only that Solver knows: without a Solver, it is kept by index and
+  * given by its name to the first Solver there is [see name_idx_pars()].
+  * Any other parameter is
   * handled by the C05Function.
   *
   * @param par The parameter to be set.
@@ -972,7 +973,8 @@ class BendersBFunction : public C05Function , public Block {
  * the :Solver of the inner Block adds to the ones of Solver, after them. A
  * parameter of the Solver is the value it has been given [see set_par()],
  * or else that of the Solver, or else the default; without a Solver, those
- * of the :Solver itself are not there, and none of the methods throws.
+ * of the :Solver itself are the value given by index, if any, or else the
+ * default, and none of the methods throws.
  *  @{ */
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override;
@@ -1898,7 +1900,12 @@ class BendersBFunction : public C05Function , public Block {
   * Configuration has been applied, so that those of the Solver of the inner
   * Block are kept for the Solver that a "BlockSolverConfig" has just
   * registered [see set_par()], and with no inner Block they are set all the
-  * same.
+  * same. A name that neither this BendersBFunction nor C05Function know,
+  * given while the inner Block has no Solver, may be one of the parameters
+  * of the Solver to come, and it is kept for it as one given by index: if
+  * it does not know it, the Solver ignores it when scfg->relax() == true,
+  * while compute() throws std::invalid_argument when it is not, as this
+  * method does when there is a Solver [see name_idx_pars()].
   *
   * If the given pointer to the ComputeConfig is nullptr, then the
   * Configuration of the BendersBFunction is reset to its default. This means
@@ -1906,7 +1913,8 @@ class BendersBFunction : public C05Function , public Block {
   *
   *  (1) all parameters of the BendersBFunction are reset to their default
   *      values, and those kept for the Solver of the inner Block are
-  *      forgotten, leaving the Solver with the ones of its
+  *      forgotten (those given by index or by name while there was no
+  *      Solver included), leaving the Solver with the ones of its
   *      BlockSolverConfig (this needs no Solver);
   *
   *  (2) the inner Block (if any) is configured to its default configuration;
@@ -2594,6 +2602,32 @@ void print( std::ostream & output ) override {
 
  bool f_CC_changed = false;
  ///< whether f_CC has changed since it was last given to the Solver
+
+ /// the type of a parameter, i.e., which of the *_par_str2idx() knows it
+ enum class par_kind { eInt , eDbl , eStr , eVInt , eVDbl , eVStr };
+
+ /// parameters of the Solver of the inner Block given by index, by type
+ template< class T >
+ using v_idx_par = std::vector< std::pair< idx_type , T > >;
+
+ v_idx_par< int > v_pnd_int;
+ /**< The parameters of the :Solver of the inner Block (those with index >=
+  * intLastBendersBFPar) given by index while the inner Block has no Solver,
+  * whose name only the Solver knows: name_idx_pars() translates them into
+  * their names, and keeps them in f_CC, as soon as there is one. */
+
+ v_idx_par< double > v_pnd_dbl;                         ///< as v_pnd_int
+ v_idx_par< std::string > v_pnd_str;                    ///< as v_pnd_int
+ v_idx_par< std::vector< int > > v_pnd_vint;            ///< as v_pnd_int
+ v_idx_par< std::vector< double > > v_pnd_vdbl;         ///< as v_pnd_int
+ v_idx_par< std::vector< std::string > > v_pnd_vstr;    ///< as v_pnd_int
+
+ std::vector< std::pair< std::string , par_kind > > v_pnd_chk;
+ /**< The names that neither this BendersBFunction nor C05Function know,
+  * given by a ComputeConfig with relax() == false while the inner Block has
+  * no Solver: they are kept in f_CC as all the others, and here with their
+  * type, and name_idx_pars() throws if the Solver does not know them, as
+  * set_ComputeConfig() does when there is a Solver. */
 
  bool f_reset = false;
  ///< the parameters are being reset: those of the Solver are not kept
@@ -3384,8 +3418,58 @@ void print( std::ostream & output ) override {
 
  template< class T >
  void add_par( std::string && name , T && value ) {
+  // those given by index before have been given before this one
+  if( has_idx_pars() )
+   if( const auto solver = get_solver() )
+    name_idx_pars( solver );
   if( f_CC.set_par( std::move( name ) , std::forward< T >( value ) ) )
    f_CC_changed = true;
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the name of the type of a parameter [see par_kind]
+
+ static const char * par_kind_name( par_kind kind ) {
+  static constexpr const char * names[] = { "int" , "double" , "string" ,
+					    "vector-of-int" ,
+					    "vector-of-double" ,
+					    "vector-of-string" };
+  return( names[ int( kind ) ] );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// keeps \p value for the parameter \p par, given while there is no Solver
+ template< class T >
+ static void keep_idx_par( v_idx_par< T > & pnd , idx_type par ,
+			   T && value ) {
+  for( auto & el : pnd )
+   if( el.first == par ) {
+    el.second = std::move( value );
+    return;
+    }
+  pnd.emplace_back( par , std::move( value ) );
+  }
+
+ /// whether some parameter waits for the Solver [see v_pnd_int]
+ bool has_idx_pars( void ) const {
+  return( ! ( v_pnd_int.empty() && v_pnd_dbl.empty() && v_pnd_str.empty() &&
+	      v_pnd_vint.empty() && v_pnd_vdbl.empty() &&
+	      v_pnd_vstr.empty() && v_pnd_chk.empty() ) );
+  }
+
+ /// gives their name to the parameters given by index [see v_pnd_int],
+ /// and checks that \p solver knows the names in v_pnd_chk
+ void name_idx_pars( Solver * solver );
+
+ /// forgets the parameters waiting for the Solver [see v_pnd_int]
+ void clear_idx_pars( void ) {
+  v_pnd_int.clear();
+  v_pnd_dbl.clear();
+  v_pnd_str.clear();
+  v_pnd_vint.clear();
+  v_pnd_vdbl.clear();
+  v_pnd_vstr.clear();
+  v_pnd_chk.clear();
   }
 
 /*--------------------------------------------------------------------------*/
