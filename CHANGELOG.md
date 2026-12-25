@@ -715,6 +715,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   started for a commit of the core) runs them with the system tests that
   exercise the core
 
+### Deprecated
+
+- `FakeSolver::lock_Modification_list()` and `unlock_Modification_list()`,
+  in favor of `scoped_lock_Modification_list()`: the pair stays, and now
+  takes and gives back the `FlagLock` of the list of the `Modification`
+  in place of a spin by hand on its flag
+
 ### Removed
 
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
