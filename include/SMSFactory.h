@@ -295,8 +295,10 @@ bool SMSpp_load_plugin( const std::string & classname );
  * that it needs, those that it needs at run time only (the target is built
  * without them, and the class finds them when it is used) written as
  * <name>:run, or <name>:run=<option> when the target is so only with the
- * option <option> of CMake on; if the class is there, one line on std::cerr says so, and
- * how to get it where this core runs:
+ * option <option> of CMake on; if the class is there, one line on std::cerr
+ * says so, and how to get it where this core runs, as the record of the
+ * channel of the core in the file channels.tsv next to the map says (a new
+ * channel is a new record), which today gives:
  *
  * - from the build tree of the umbrella, the commands of CMake that build
  *   it there, with -DBUILD_<module>=ON and the --config of the build of the

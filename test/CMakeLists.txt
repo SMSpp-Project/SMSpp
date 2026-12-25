@@ -257,6 +257,7 @@ add_test(NAME ClassMap_test
          -DUMBRELLA=$<NOT:$<BOOL:${PROJECT_IS_TOP_LEVEL}>>
          -DCONFIG=$<CONFIG>
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}
+         -DCHANNELS=${PROJECT_SOURCE_DIR}/lib/channels.tsv
          -P ${CMAKE_CURRENT_SOURCE_DIR}/ClassMap.cmake)
 unset(_type)
 unset(_static)

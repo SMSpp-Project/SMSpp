@@ -100,6 +100,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   --recursive`, since a module may have submodules of its own;
   `ClassMap_test` checks the line of each case
 
+- `lib/channels.tsv`, the channels of the core and what gets a module in
+  each (`static`, `tree`, `install`, `make`, `conda`, `apt`, `aur`,
+  `vcpkg`, `spack`, a core of no channel, any other channel, a module with
+  no package, and the address of the umbrella), a copy of the table of the
+  umbrella that `packaging/gen_class_map.py` writes and checks, copied and
+  installed with the map, from which `SMSpp_resolve_class()` takes the
+  line it writes, so that a new channel is a new record and no change of
+  the code; `ClassMap_test` checks the lines of the channels as before and
+  that of a channel that only its copy of the table has
+
 - `lib/deps.tsv`, `lib/packages.tsv` and `lib/toolchains.tsv`, copies of
   the tables of the umbrella that `packaging/gen_class_map.py` writes and
   checks with the map, installed with it in `<libdir>/smspp`, where their

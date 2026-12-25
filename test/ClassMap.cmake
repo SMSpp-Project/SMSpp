@@ -34,6 +34,13 @@ SMSppTestUnsafeSolver SMSppTestModule SMSppTestModule smspptest - \\
 SMSppTestNoPackageBlock SMSppTestNoPackage SMSppTestNoPackage - - - private
 SMSppTestUnsafeBlock SMSppTest;Module SMSppTestModule smspptest - - -
 ")
+# the channels of the core, and one that only the test has, which needs no
+# change of the code
+file(READ "${CHANNELS}" _channels)
+file(WRITE "${_dir}/smspp/channels.tsv" "${_channels}\
+testch  | this test installation | \\
+    install it by testch get smspp-{acronym}
+")
 file(WRITE "${_dir}/SMSppTestBuilt.smspp"
      "SMSppTestBuiltSolver libSMSppTestBuilt.so\n")
 set(ENV{SMSpp_PLUGIN_PATH} "${_dir}")
@@ -135,7 +142,9 @@ smspp[smspptest] to vcpkg.json"
         "conda|SMSppTestBlock|the package of conda|build it from ${_url} \
 with -DBUILD_SMSppTestModule=ON"
         "brew|SMSppTestBlock|the package of brew|build it from ${_url} with \
--DBUILD_SMSppTestModule=ON")
+-DBUILD_SMSppTestModule=ON"
+        "testch|SMSppTestBlock|this test installation|install it by testch \
+get smspp-smspptest")
     string(REPLACE "|" ";" _case "${_case}")
     list(GET _case 0 _ch)
     list(GET _case 1 _name)
