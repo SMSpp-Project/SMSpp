@@ -35,12 +35,12 @@ you can see:
 
 These instructions will let you build and install SMS++ on your system.
 If you encounter issues, see the [troubleshooting
-section](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Troubleshooting.html).
+section](https://gitlab.com/smspp/smspp-project/-/wikis/Troubleshooting).
 
 
 The core also comes ready-made: on Ubuntu as `libsmspp-dev`, in vcpkg as
 `smspp[core]`, and in the other channels that the [installation
-guide](https://smspp.gitlab.io/smspp-project/latest/manual/chapters/E-installing.html) of
+guide](https://gitlab.com/smspp/smspp-project/-/wikis/Installing-SMS++) of
 SMS++ lists. What follows is about building it yourself.
 
 ### Requirements
@@ -52,9 +52,9 @@ SMS++ lists. What follows is about building it yourself.
 - [netCDF-C++](https://www.unidata.ucar.edu/software/netcdf)
 
 For further details on software dependencies, see [this
-page](https://smspp.gitlab.io/smspp-project/latest/manual/chapters/E-installing.html#E-requirements).
+page](https://gitlab.com/smspp/smspp-project/-/wikis/About-SMS++-requirements).
 If you can't or won't install the required libraries, you will need to specify
-their custom path, see [here](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Customize-the-Configuration.html).
+their custom path, see [here](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration).
 
 
 ### Build and install with CMake
@@ -69,7 +69,7 @@ cmake --build .
 ```
 
 Some configuration options are available, see
-[here](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Customize-the-Configuration.html).
+[here](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration).
 
 Optionally, install the library in the system with:
 
@@ -210,7 +210,7 @@ the objects are linked as they are, and
 `lib/makefile-lib` archives `lib/libSMS++.a` anyway [see
 `lib/makefile-shared`].
 
-Check the [SMS++ configuration guide](https://smspp.gitlab.io/smspp-project/latest/manual/guides/Customize-the-Configuration.html#location-of-external-libraries)
+Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-external-libraries)
 for further details.
 
 
