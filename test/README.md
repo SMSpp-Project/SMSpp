@@ -61,8 +61,9 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   Hessian, convexity, the changes of the coefficients and the `Modification`
   they issue.
 - `C05SumFunction_test` covers `C05SumFunction`: the translation of the
-  `Modification` of its members into its own, and its value and
-  linearization as the sums of those of the members.
+  `Modification` of its members into its own, its value and linearization
+  as the sums of those of the members, and the global pools of the members
+  shared with somebody else and with another group.
 - `AbstractPath_test` covers `AbstractPath`, and in particular its edges:
   empty ranges and subsets on the last node, indices out of range, paths to
   `OneVarConstraint`, paths after a dynamic removal and an empty vector of

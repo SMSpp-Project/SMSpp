@@ -672,6 +672,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so that the noise reduction of the solver driving it could not change
   its solution
 
+- `C05SumFunction` keeps to its own entries in the global pools of its
+  members, which it shares with the other `Solver` of their `Block` and
+  with other groups on them: the entry of member h in the linearization i
+  of the group has name i in the pool of h if h has nothing there, else
+  the first name h has nothing at (the pool growing by half if full), and
+  the group records it; the Modification of a member concern the group
+  only through its entries, while a linearization of the group was the sum
+  of whatever the members held under its name, so that a group only
+  registered on the `Block` deleted from every member, with no
+  `Modification`, the name another `Solver` had deleted from one, and the
+  other `BundleSolver` on the same components stopped with "invalid
+  linearization name" (`aggregation_test` with a group next to the other
+  9, `LagBFunction_test` with a `BundleSolver` with `dblCmpAggr` next to
+  one without); the members issue the `Modification` of the changes the
+  group makes to their pools also under `eNoMod`, i.e., with `eNoBlck`,
+  since the others reading them have to see them; the destructor gives
+  the `Observer` of a member back also when a later group holds the group
+  as that `Observer`, whatever the order in which they are destroyed;
+  `C05SumFunction_test` checks a pool shared with another user and two
+  groups on the same members
+
 - `QuadFunction::is_convex()` and `is_concave()` follow the changes of the
   diagonal made by `modify_term()`, `modify_terms()` and `add_variable[s]()`
   of `DQuadFunction`, and by `clear()`, which once left the convexity found

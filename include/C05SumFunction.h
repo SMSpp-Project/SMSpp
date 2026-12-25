@@ -79,9 +79,8 @@ namespace SMSpp_di_unipi_it {
  * global pools used. Its "active" Variable are the union of those of the
  * members, in the order given to the constructor.
  *
- * A linearization of the group is a sum of linearizations of the members
- * stored under the *same* name in their global pools, which therefore must
- * all have (at least) the size of the one of the group:
+ * A linearization of the group is a sum of linearizations of the members,
+ * its entries, which the group stores in their global pools:
  *
  * - a diagonal one is the sum of one diagonal linearization per member,
  *   all of them computed at the same point; a member that gives none there
@@ -94,18 +93,37 @@ namespace SMSpp_di_unipi_it {
  *
  * - a vertical one is the sum of the vertical linearizations of the members
  *   taking part in it, since for each of them 0 >= alpha_h + g_h x holds;
- *   the members that take no part in it do not hold that name in their
- *   global pool. The ones the group produces have a single member taking
- *   part, the sum of two being implied by the two of them together while
- *   the converse fails, hence weaker than either [see
- *   has_linearization()].
+ *   the members that take no part in it have no entry in it. The ones the
+ *   group produces have a single member taking part, the sum of two being
+ *   implied by the two of them together while the converse fails, hence
+ *   weaker than either [see has_linearization()].
+ *
+ * The global pool of a member is not the group's alone: the Block the
+ * member belongs to may have other Solver, each of them storing and deleting
+ * linearizations of the member in it, and other groups may have the member.
+ * The group therefore keeps which entries of each member are its own, and
+ * never changes nor deletes the others. The entry of member h in the
+ * linearization i of the group has name i in the global pool of h, if h
+ * has nothing there, and otherwise the first name h has nothing at, the
+ * global pool of h growing if it is full; alone on its members, the group
+ * finds every name of its own free, and the names of the entries are its
+ * names. A Modification of a member is one of the group only as far as it
+ * concerns the entries of the group: the linearization of the group that
+ * has an entry that the member no longer has, or has replaced with one that
+ * is not of the group, is removed from the global pool of the group, and
+ * what happens to the other entries of the member only shares its shift
+ * with the group. The member has the Modification of the changes the group
+ * makes to its global pool issued (to the Observer it had) even when the
+ * group is asked not to issue its own, since whoever else reads the global
+ * pool of the member has to see them.
  *
  * Accordingly, a combination of linearizations of the group is the
- * combination, member by member, of those among them that the member holds.
- * A member that holds diagonal ones among them is expected to give to the
- * mass their multipliers leave the horizontal linearization at its bound, as
- * PolyhedralFunction does; a member that holds none takes part in a diagonal
- * combination with the horizontal one, if any of the combined ones is such.
+ * combination, member by member, of the entries among them that the member
+ * holds. A member that holds diagonal ones among them is expected to give
+ * to the mass their multipliers leave the horizontal linearization at its
+ * bound, as PolyhedralFunction does; a member that holds none takes part in
+ * a diagonal combination with the horizontal one, if any of the combined
+ * ones is such.
  *
  * The value, the estimates, the global bounds and the Lipschitz constant are
  * the sums of those of the members. Parameters are passed on to every member
@@ -121,7 +139,8 @@ namespace SMSpp_di_unipi_it {
  * its members. The Observer each member had keeps receiving its
  * Modification, which the group passes on after dealing with them [see the
  * constructor], and it is up to that one to know that the member is part of
- * a group. */
+ * a group; a group built later on the same member is the Observer of the
+ * member, the earlier one being the Observer it had. */
 
 class C05SumFunction : public C05Function , public Observer
 {
@@ -243,6 +262,11 @@ class C05SumFunction : public C05Function , public Observer
 
 /*--------------------------------------------------------------------------*/
  /// destructor: gives the members back the Observer they had
+ /** The Observer a member had goes back to the member if the group is still
+  * its Observer, and otherwise to the group built later that holds this one
+  * as the Observer the member had, so that the groups on the same members
+  * can be destroyed in any order. The entries of the group stay in the
+  * global pools of the members, as any linearization stored there does. */
 
  ~C05SumFunction() override;
 
@@ -330,8 +354,9 @@ class C05SumFunction : public C05Function , public Observer
   * lower [upper] bound of member h, if convex [concave], when pick[ h ] is
   * Inf< Index >(). A sum of lower models of the members being a lower model
   * of their sum, this is a linearization of the group whatever the names,
-  * the "full aggregation" of the pools of the members; storing it under a
-  * name makes each member copy its entry there [see store_linearization()].
+  * the "full aggregation" of the pools of the members, whoever stored them;
+  * storing it under a name makes each member copy the linearization pick[ h ]
+  * into an entry of the group [see store_linearization()].
   *
   * Returns false, and changes nothing, if pick does not have one entry per
   * member, or if one of them is neither a diagonal linearization the member
@@ -583,8 +608,7 @@ class C05SumFunction : public C05Function , public Observer
  /// true if member h gives coefficients to the linearization name
  [[nodiscard]] bool takes_part( Index h , Index name ) const {
   return( name == Inf< Index >() ? ( v_part[ h ] == 1 )
-                                 : v_members[ h ]->is_linearization_there(
-                                                                   name ) );
+                                 : ( v_own[ h ].count( name ) > 0 ) );
   }
 
  /// true if member h is horizontal at its bound in the linearization name
@@ -602,8 +626,38 @@ class C05SumFunction : public C05Function , public Observer
  /// records member h as horizontal at its current bound in name
  void set_flat( Index h , Index name , ModParam issueMod );
 
- /// removes from member h the linearization name, if any
+ /// removes from member h its entry in the linearization name, if any
  void unset( Index h , Index name , ModParam issueMod );
+
+ /// the name in the global pool of member h of its entry in name
+ /** The entry member h already has in the linearization name, if any; else
+  * name, if the global pool of h has nothing there, or else the first name
+  * it has nothing at, the global pool of h growing by half if it is full. */
+
+ Index place_of( Index h , Index name );
+
+ /// records entry as the one of member h in the linearization name
+ void keep( Index h , Index name , Index entry );
+
+ /// forgets the entries of member h among entries, returning their names
+ /** The entries of the group among entries, which member h no longer has
+  * as such, are no longer recorded, and the names of the linearizations of
+  * the group they were in are returned, ordered. */
+
+ Subset forget( Index h , c_Subset & entries );
+
+ /// the names of the linearizations of the group with an entry in entries
+ [[nodiscard]] Subset names_of( Index h , c_Subset & entries ) const;
+
+ /// what a member is asked when the group changes its global pool
+ /** A change of the global pool of a member is seen by whoever else reads
+  * it: the member issues its Modification even when the group is asked not
+  * to issue its own, i.e., eNoMod becomes eNoBlck on the same channel. */
+
+ static ModParam member_par( ModParam issueMod ) {
+  return( par2mod( issueMod ) == eNoMod ?
+          make_par( eNoBlck , par2chnl( issueMod ) ) : issueMod );
+  }
 
  /// how the absolute accuracies are shared out among the members
  std::vector< double > accuracy_shares( void ) const;
@@ -624,8 +678,9 @@ class C05SumFunction : public C05Function , public Observer
 
  /// the name member h contributes to the linearization name of the group
  [[nodiscard]] Index name_of( Index h , Index name ) const {
-  return( ( name == Inf< Index >() ) && ( ! v_pick.empty() ) ? v_pick[ h ]
-                                                             : name );
+  if( name == Inf< Index >() )
+   return( v_pick.empty() ? name : v_pick[ h ] );
+  return( v_own[ h ].at( name ) );
   }
 
  /// the Modification of a member, seen by the sum [see add_Modification()]
@@ -765,9 +820,6 @@ class C05SumFunction : public C05Function , public Observer
  ///< when it is not there the group starts a thread of its own
  ///< [see set_member_runner()]
 
- Index f_gp_size = 0;
- ///< how many names the global pool of each member holds [intGPMaxSz]
-
  std::vector< Index > v_pick;
  ///< when not empty, the current linearization of the group is the vector
  ///< that takes the linearization v_pick[ h ] of each member h, rather than
@@ -800,6 +852,14 @@ class C05SumFunction : public C05Function , public Observer
 
  std::vector< std::unordered_map< Index , FunctionValue > > v_flat;
  ///< v_flat[ h ][ name ] = the bound member h is horizontal at in name
+
+ std::vector< std::unordered_map< Index , Index > > v_own;
+ ///< v_own[ h ][ name ] = the name in the global pool of member h of its
+ ///< entry in the linearization name of the group, if it has one
+
+ std::vector< std::unordered_map< Index , Index > > v_back;
+ ///< v_back[ h ][ e ] = the linearization of the group whose entry of
+ ///< member h is e, i.e., v_own[ h ] the other way round
 
  bool f_convex;   ///< true if the members are convex
 

@@ -15,7 +15,10 @@
  * linearization are the sums of those of the members, a member with no
  * Variable included, the share of an absolute accuracy that each member is
  * given, proportional or equal, and what the sum does not allow is
- * rejected.
+ * rejected. Last, the global pools of the members are shared with somebody
+ * else, as those of the components of a Block with more than one Solver
+ * are: the sum keeps to its own entries, and two sums on the same members
+ * can be destroyed in either order.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -396,6 +399,146 @@ static void test_what_is_not_allowed( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/*------------------- GLOBAL POOLS SHARED WITH OTHERS ----------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// true if mod is a C05FunctionMod of f of type GlobalPoolRemoved
+static bool is_removal( const sp_Mod & mod , const Function * f )
+{
+ const auto cmod = std::dynamic_pointer_cast< C05FunctionMod >( mod );
+ return( cmod && ( cmod->function() == f ) &&
+         ( cmod->type() == C05FunctionMod::GlobalPoolRemoved ) );
+ }
+
+/* The members m0 = max{ x0 , x1 } and m1 = max{ 2 x0 , 2 x1 } have their
+ * global pools shared with somebody else, who stores in m0 the
+ * linearization ( 0 , 1 ) at ( -1 , 1 ) under name 0, as another Solver of
+ * their Block would. The sum, computed at ( 1 , -1 ), stores ( 3 , 0 ) under
+ * its name 0: the entry of m1 goes to name 0 of m1, that of m0 to the first
+ * name m0 has nothing at, and the linearization of the other is left as it
+ * was. What the other does to its own entries is nothing to the sum, which
+ * keeps its linearization; deleting its own, the sum deletes its entries
+ * only, and the members say so to the Observer they had even under eNoMod;
+ * when the other deletes an entry of the sum, the linearization it is in
+ * leaves the sum, with the other entry. Two sums on the same members give
+ * the members back their Observer whatever the order of their destruction.
+ */
+
+static void test_shared_pools( void )
+{
+ std::vector< ColVariable > x( 2 );
+ auto make = [ & x ]( double c ) {
+  return( std::make_unique< PolyhedralFunction >(
+           PolyhedralFunction::VarVector( { & x[ 0 ] , & x[ 1 ] } ) ,
+           PolyhedralFunction::MultiVector( { { c , 0 } , { 0 , c } } ) ,
+           PolyhedralFunction::RealVector( { 0 , 0 } ) ) );
+  };
+ auto m0 = make( 1 );
+ auto m1 = make( 2 );
+
+ Recorder before;
+ m0->register_Observer( & before );
+ m1->register_Observer( & before );
+ m0->set_par( C05Function::intGPMaxSz , 4 );
+ m1->set_par( C05Function::intGPMaxSz , 4 );
+
+ auto coeffs = []( C05Function & f , Index name ) {
+  std::vector< FunctionValue > g( 2 );
+  f.get_linearization_coefficients( g.data() , Range( 0 , 2 ) , name );
+  return( g );
+  };
+ using Vec = std::vector< FunctionValue >;
+
+ // the other stores ( 0 , 1 ) in m0 under name 0
+ x[ 0 ].set_value( -1 );
+ x[ 1 ].set_value( 1 );
+ m0->compute();
+ assert( m0->has_linearization( true ) );
+ m0->store_linearization( 0 );
+ assert( coeffs( *m0 , 0 ) == Vec( { 0 , 1 } ) );
+
+ auto sum = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ Recorder after;
+ sum->register_Observer( & after );
+
+ // the sum stores ( 3 , 0 ) under name 0, the entry of m0 elsewhere
+ x[ 0 ].set_value( 1 );
+ x[ 1 ].set_value( -1 );
+ sum->compute();
+ assert( sum->has_linearization( true ) );
+ sum->store_linearization( 0 );
+ assert( coeffs( *sum , 0 ) == Vec( { 3 , 0 } ) );
+ assert( coeffs( *m0 , 0 ) == Vec( { 0 , 1 } ) );
+ assert( coeffs( *m0 , 1 ) == Vec( { 1 , 0 } ) );
+ assert( coeffs( *m1 , 0 ) == Vec( { 2 , 0 } ) );
+ assert( ! sum->is_linearization_there( 1 ) );
+
+ // the other deletes its own: nothing of the sum
+ before.clear();
+ after.clear();
+ m0->delete_linearization( 0 );
+ assert( before.size() == 1 );
+ assert( after.size() == 0 );
+ assert( sum->is_linearization_there( 0 ) );
+ assert( coeffs( *sum , 0 ) == Vec( { 3 , 0 } ) );
+
+ // the sum deletes its own, under eNoMod, the other keeping its entry
+ m0->compute();
+ assert( m0->has_linearization( true ) );
+ m0->store_linearization( 2 );
+ before.clear();
+ after.clear();
+ sum->delete_linearization( 0 , eNoMod );
+ assert( after.size() == 0 );
+ assert( before.size() == 2 );
+ assert( is_removal( before[ 0 ] , m0.get() ) &&
+         is_removal( before[ 1 ] , m1.get() ) );
+ assert( ! sum->is_linearization_there( 0 ) );
+ assert( ( ! m0->is_linearization_there( 1 ) ) &&
+         ( ! m1->is_linearization_there( 0 ) ) );
+ assert( m0->is_linearization_there( 2 ) );
+
+ // the other deletes an entry of the sum: the linearization of the sum goes
+ sum->compute();
+ assert( sum->has_linearization( true ) );
+ sum->store_linearization( 0 );
+ assert( m0->is_linearization_there( 0 ) && m1->is_linearization_there( 0 ) );
+ before.clear();
+ after.clear();
+ m1->delete_linearization( 0 );
+ assert( after.size() == 1 );
+ assert( is_of( after[ 0 ] , sum.get() , C05FunctionMod::GlobalPoolRemoved ,
+                Subset( { 0 } ) ) );
+ assert( ! sum->is_linearization_there( 0 ) );
+ assert( ! m0->is_linearization_there( 0 ) );
+ assert( m0->is_linearization_there( 2 ) );
+
+ // two sums on the same members, the earlier one destroyed first
+ auto later = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ assert( m0->get_Observer() == later.get() );
+ sum.reset();
+ before.clear();
+ m0->delete_linearization( 2 );
+ assert( ( before.size() == 1 ) && is_removal( before[ 0 ] , m0.get() ) );
+ later.reset();
+ assert( ( m0->get_Observer() == & before ) &&
+         ( m1->get_Observer() == & before ) );
+
+ // and the later one first
+ sum = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ later = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ later.reset();
+ assert( m0->get_Observer() == sum.get() );
+ sum.reset();
+ assert( ( m0->get_Observer() == & before ) &&
+         ( m1->get_Observer() == & before ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -430,6 +573,17 @@ int main( void )
 
  Recorder after;             // the Observer of the sum
  sum.register_Observer( & after );
+
+ // the sum holds the names 0, 1 and 2, which are those of its entries in
+ // the members, the global pools of the members being its alone
+ sum.set_par( C05Function::intGPMaxSz , 3 );
+ sum.compute();
+ assert( sum.has_linearization( true ) );
+ for( Index n = 0 ; n < 3 ; ++n ) {
+  sum.store_linearization( n );
+  for( auto m : members )
+   assert( m->is_linearization_there( n ) );
+  }
 
  // one Modification of one member is one Modification of the sum - - - - - -
 
@@ -675,6 +829,7 @@ int main( void )
  test_sum_of_linear();
  test_accuracy_shares();
  test_what_is_not_allowed();
+ test_shared_pools();
 
  std::cout << "All tests passed!!" << std::endl;
 
