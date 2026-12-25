@@ -2575,13 +2575,23 @@ class MasterProblemBlock : public Block {
   * easy inner Block and the host had when they were registered, since
   * their Modification are passed there too [see add_Modification()]: an
   * inner Block that asks its father whether to issue a Modification must
-  * also hear about the Solver of its original branch. */
+  * also hear about the Solver of its original branch. The fathers are
+  * asked only until all the kinds are read, since what the other ones read
+  * then changes nothing of which Modification are issued [see
+  * Modification::is_of_concern()], while each of them walks up its tree and
+  * this is called for each Modification of the master problem. Hence, the
+  * bits that are not kinds [see Modification::eVariableOp] are those of the
+  * fathers that have been asked only: they are not to be read here [see
+  * variable_ops_taken_whole()]. */
 
  [[nodiscard]] Modification::ModConcern concerned( void ) const override {
   auto c = Block::concerned();
-  for( auto * owner : EasyCmps_Father )
+  for( auto * owner : EasyCmps_Father ) {
+   if( ( c & Modification::eModAnything ) == Modification::eModAnything )
+    return( c );
    if( owner )
     c |= owner->concerned();
+   }
   if( f_host_father )
    c |= f_host_father->concerned();
   return( c );

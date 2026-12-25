@@ -575,6 +575,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `MasterProblemBlock::concerned()` asks the fathers of the easy inner
+  `Block` only until all the kinds of `Modification` are read, since what
+  the other ones read then changes nothing of which `Modification` are
+  issued [see `Modification::is_of_concern()`]: each father walks up its
+  tree, taking the mutex of the `Solver` of each `Block` on the way, and
+  `concerned()` is called for each `Modification` of the master problem
+
 - the parameters of `BendersBFunction` for the `Solver` of its inner `Block`
   are kept in a differential `ComputeConfig` that `compute()` gives to the
   `Solver`, whole to a new one and only what has changed to the same one,
