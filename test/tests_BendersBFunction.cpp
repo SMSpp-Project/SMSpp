@@ -21,7 +21,11 @@
  * Solver of the inner Block, which a linearization asks for once; over the
  * sides of the RowConstraint, which are only written by compute(); and over
  * the serialization of a BendersBlock, with the matrix A in both the dense
- * and the sparse format.
+ * and the sparse format; and over compute( false ), which solves the
+ * sub-Block again when a parameter of its Solver or the sub-Block has
+ * changed, and only then. The estimate of the value given by
+ * set_value_estimate() is checked to reach the Solver of the inner Block in
+ * its units, for the next compute() only.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -41,6 +45,7 @@
 #include "BendersBFunction.h"
 #include "BendersBlock.h"
 #include "BoxSolver.h"
+#include "ConeConstraint.h"
 #include "DQuadFunction.h"
 #include "FakeSolver.h"
 #include "FRealObjective.h"
@@ -49,11 +54,15 @@
 #include "OneVarConstraint.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -467,12 +476,13 @@ static void test_sides_of_other_rows( void )
  f.attach_BoxSolver();
  f.fake->get_Modification_list().clear();
 
- // the RHS of the third row of the inner Block, which is not a row of A
+ // the RHS of the third row of the inner Block, which is not a row of A,
+ // from 1 to 3: the region grows, and the value of a min can only decrease
  f.c[ 2 ]->set_rhs( 3 , eModBlck );
  {
   auto mod = the_mod< C05FunctionMod >( f.fake );
   assert( mod->type() == C05FunctionMod::AlphaChanged );
-  assert( std::isnan( mod->shift() ) );
+  assert( mod->shift() == -Inf< double >() );
   }
 
  // a physical Modification of the inner Block saying that it only changes
@@ -840,22 +850,25 @@ static void test_dual_solution_fetched_once( void )
 	  " , " + std::to_string( g[ 1 ] ) + " ) , " +
 	  std::to_string( alpha ) );
 
-  // another Solution of the global pool written in the inner Block: the
-  // linearization of compute() is still the same, and storing it again
-  // asks the Solver for its dual solution again
+  // a linearization of the global pool read by name: it is the one kept
+  // in the pool, the inner Block is not touched, the linearization of
+  // compute() is still the same and storing it again asks nothing
   f.bbf->store_linearization( name + 1 );
   double gp[ 2 ];
   f.bbf->get_linearization_coefficients( gp , Range( 0 , 2 ) , name );
+  expect( ( gp[ 0 ] == g[ 0 ] ) && ( gp[ 1 ] == g[ 1 ] ) &&
+	  ( f.bbf->get_linearization_constant( name ) == alpha ) ,
+	  where + "the linearization read by name is not the one stored" );
   double g2[ 2 ];
   f.bbf->get_linearization_coefficients( g2 );
   expect( ( g2[ 0 ] == g[ 0 ] ) && ( g2[ 1 ] == g[ 1 ] ) &&
 	  ( f.bbf->get_linearization_constant() == alpha ) ,
-	  where + "the linearization changed after a Solution of the "
-	  "global pool was written in the inner Block" );
+	  where + "the linearization changed after one of the global pool "
+	  "was read" );
   const int stored = cs->f_calls;
   f.bbf->store_linearization( name + 2 );
-  expect( cs->f_calls - stored == 1 , where + "the dual solution not asked "
-	  "again after a Solution of the global pool was written" );
+  expect( cs->f_calls == stored , where + "the dual solution asked again "
+	  "after a linearization of the global pool was read" );
 
   // a changed constant of the mapping: the dual solution is asked again
   f.bbf->modify_constant( 1 , 0.7 );
@@ -870,6 +883,156 @@ static void test_dual_solution_fetched_once( void )
   }
 
  std::cout << "dual solution fetched once: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that keeps the estimate, and records what compute() consumes
+
+class EstimateBoxSolver : public BoxSolver
+{
+ public:
+
+ void set_value_estimate( double lo , double up ) override {
+  f_pending = { lo , up };
+  }
+
+ int compute( bool changedvars = true ) override {
+  f_last = std::exchange( f_pending , std::make_pair( - Inf< double >() ,
+						      Inf< double >() ) );
+  return( BoxSolver::compute( changedvars ) );
+  }
+
+ std::pair< OFValue , OFValue > f_pending{ - Inf< double >() ,
+					   Inf< double >() };
+ std::pair< OFValue , OFValue > f_last{
+  std::numeric_limits< double >::quiet_NaN() ,
+  std::numeric_limits< double >::quiet_NaN() };
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The estimate [ lo , up ] given to the BendersBFunction goes at once to
+ * the Solver of the inner Block divided by the weight w of its Objective,
+ * as the cutoffs do, i.e., as [ lo / w , up / w ], for the next compute()
+ * only; a compute() that does not solve the sub-Block again takes it back
+ * from the Solver [see BendersBFunction::set_value_estimate()]. */
+
+static void test_value_estimate_forwarded( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ auto es = new EstimateBoxSolver();
+ es->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( es );
+ f.set_x( { 1 , 1 } );
+ const double inf = Inf< double >();
+
+ for( const double w : { 2.0 , 0.5 } ) {
+  f.inner->set_objective_weight( w );
+  const double lo = -3 , up = 6;
+  f.bbf->set_value_estimate( lo , up );
+  f.bbf->compute();
+  const double elo = lo / w;
+  const double eup = up / w;
+  expect( equal( es->f_last.first , elo ) &&
+	  equal( es->f_last.second , eup ) ,
+	  "w = " + std::to_string( w ) + ": the Solver has the estimate [ " +
+	  std::to_string( es->f_last.first ) + " , " +
+	  std::to_string( es->f_last.second ) + " ], expected [ " +
+	  std::to_string( elo ) + " , " + std::to_string( eup ) + " ]" );
+
+  f.bbf->compute();
+  expect( ( es->f_last.first == - inf ) && ( es->f_last.second == inf ) ,
+	  "w = " + std::to_string( w ) + ": the estimate serves two "
+	  "compute()" );
+
+  // a compute() with nothing changed does not solve the sub-Block, and
+  // leaves its Solver with no estimate
+  f.bbf->set_value_estimate( lo , up );
+  f.bbf->compute( false );
+  expect( ( es->f_pending.first == - inf ) &&
+	  ( es->f_pending.second == inf ) ,
+	  "w = " + std::to_string( w ) + ": a compute() that does not solve "
+	  "leaves the estimate to the Solver" );
+  }
+
+ std::cout << "value estimate forwarded: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The inner Block keeps no dual values in its Solution (an AbstractBlock
+ * without a Solution Configuration gives a ColVariableSolution): a
+ * linearization of the global pool read by name after compute() has been
+ * called at another point is still the one that was stored, coefficients
+ * and constant, densely, sparsely and on a Subset, and so is a convex
+ * combination of two of them; a change of A drops what was kept. */
+
+static void test_pool_row_after_evaluation( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } , 2 , eBoxQuad );
+ f.attach_BoxSolver();
+ f.bbf->set_par( BBF::intGPMaxSz , 4 );
+
+ const std::vector< std::vector< double > > xs = { { 1 , 1 } , { 2 , -1 } };
+ std::vector< std::array< double , 2 > > gs;
+ std::vector< double > alphas;
+ for( Index name = 0 ; name < xs.size() ; ++name ) {
+  f.set_x( xs[ name ] );
+  assert( f.bbf->compute() == Solver::kOK );
+  assert( f.bbf->has_linearization( true ) );
+  std::array< double , 2 > g;
+  f.bbf->get_linearization_coefficients( g.data() );
+  gs.push_back( g );
+  alphas.push_back( f.bbf->get_linearization_constant() );
+  f.bbf->store_linearization( name );
+  }
+ expect( ( gs[ 0 ][ 0 ] != gs[ 1 ][ 0 ] ) || ( gs[ 0 ][ 1 ] != gs[ 1 ][ 1 ] ) ,
+	 "pool after evaluation: the two linearizations are the same" );
+
+ for( Index name = 0 ; name < xs.size() ; ++name ) {
+  const std::string where = "pool after evaluation, name " +
+                            std::to_string( name ) + ": ";
+  double g[ 2 ];
+  f.bbf->get_linearization_coefficients( g , Range( 0 , 2 ) , name );
+  expect( equal( g[ 0 ] , gs[ name ][ 0 ] ) &&
+	  equal( g[ 1 ] , gs[ name ][ 1 ] ) ,
+	  where + "wrong coefficients ( " + std::to_string( g[ 0 ] ) + " , " +
+	  std::to_string( g[ 1 ] ) + " )" );
+  expect( equal( f.bbf->get_linearization_constant( name ) ,
+		 alphas[ name ] ) , where + "wrong constant" );
+  BBF::SparseVector sg;
+  f.bbf->get_linearization_coefficients( sg , Range( 0 , 2 ) , name );
+  expect( equal( sg.coeff( 0 ) , gs[ name ][ 0 ] ) &&
+	  equal( sg.coeff( 1 ) , gs[ name ][ 1 ] ) ,
+	  where + "wrong sparse coefficients" );
+  double h;
+  f.bbf->get_linearization_coefficients( & h , Subset( { 1 } ) , true ,
+					 name );
+  expect( equal( h , gs[ name ][ 1 ] ) , where + "wrong coefficient on a "
+	  "Subset" );
+  }
+
+ // a convex combination of the two, stored in place of the first
+ f.bbf->store_combination_of_linearizations( { { 0 , 0.25 } , { 1 , 0.75 } } ,
+					     2 );
+ double gc[ 2 ];
+ f.bbf->get_linearization_coefficients( gc , Range( 0 , 2 ) , 2 );
+ expect( equal( gc[ 0 ] , 0.25 * gs[ 0 ][ 0 ] + 0.75 * gs[ 1 ][ 0 ] ) &&
+	 equal( gc[ 1 ] , 0.25 * gs[ 0 ][ 1 ] + 0.75 * gs[ 1 ][ 1 ] ) &&
+	 equal( f.bbf->get_linearization_constant( 2 ) ,
+		0.25 * alphas[ 0 ] + 0.75 * alphas[ 1 ] ) ,
+	 "pool after evaluation: wrong combination" );
+
+ // a changed row of A: the coefficients are those of the new A, computed
+ // out of the Solution, i.e., not those kept any longer
+ f.bbf->modify_row( 0 , { 3 , 2 } , 1 );
+ double gm[ 2 ];
+ f.bbf->get_linearization_coefficients( gm , Range( 0 , 2 ) , 0 );
+ expect( ! ( equal( gm[ 0 ] , gs[ 0 ][ 0 ] ) &&
+	     equal( gm[ 1 ] , gs[ 0 ][ 1 ] ) ) ,
+	 "pool after evaluation: the coefficients kept after a change of A" );
+
+ std::cout << "pool after evaluation: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1023,6 +1186,182 @@ static void test_sparse_round_trip( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a cone of a class that is none of the cones of the core, derived from
+/// VectorConeConstraint directly: the Solvers that refuse a cone must
+/// refuse it as well
+
+class TestCone : public VectorConeConstraint {
+ public:
+ using VectorConeConstraint::VectorConeConstraint;
+ [[nodiscard]] cone_kind get_cone_kind( void ) const override {
+  return( eConeKindLast );
+  }
+ [[nodiscard]] std::string cone_name( void ) const override {
+  return( "test cone" );
+  }
+ [[nodiscard]] bool valid_dimension( Index k ) const override {
+  return( k >= 1 );
+  }
+ protected:
+ [[nodiscard]] ConeValue violation( const ConeValue * ) const override {
+  return( 0 );
+  }
+ bool cut( const ConeValue * , ConeValue * ) const override {
+  return( false );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/* A ConeConstraint in the inner Block: how its dual enters the constant of
+ * the cut is not decided, hence the constant is refused with a message
+ * naming the cone, unless the cone is relaxed; a cone of a class that is
+ * none of the core is refused as well. */
+
+static void test_cone_refused( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ f.attach_BoxSolver();
+ auto z = f.inner->get_static_variable_groups()[ 0 ]->get_as<
+							  ColVariable >( 0 );
+ auto cones = kept( new std::vector< SOConeConstraint >( 1 ) );
+ ( *cones )[ 0 ].set_affine_map( { z } , { { 0 , 0 , 1 } } , 1 , { 100 } ,
+				 eNoMod );
+ f.inner->add_static_constraint( *cones , "cone" );
+ f.set_x( { 1 , 1 } );
+
+ bool named = false;
+ try {
+  f.bbf->compute();
+  f.bbf->get_linearization_constant();
+  }
+ catch( const std::invalid_argument & e ) {
+  named = std::string( e.what() ).find( "second-order cone" ) !=
+          std::string::npos;
+  }
+ assert( named );
+
+ ( *cones )[ 0 ].relax( true , eNoMod );
+ assert( f.bbf->compute() == Solver::kOK );
+ f.bbf->get_linearization_constant();
+
+ // a cone of a class that is none of the core is refused all the same
+ auto mine = kept( new std::vector< TestCone >( 1 ) );
+ ( *mine )[ 0 ].set_affine_map( { z } , { { 0 , 0 , 1 } } , 1 , { 100 } ,
+				eNoMod );
+ f.inner->add_static_constraint( *mine , "mine" );
+ named = false;
+ try {
+  f.bbf->compute();
+  f.bbf->get_linearization_constant();
+  }
+ catch( const std::invalid_argument & e ) {
+  named = std::string( e.what() ).find( "test cone" ) != std::string::npos;
+  }
+ assert( named );
+
+ std::cout << "cone refused: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that counts the calls to compute()
+
+class CountingComputeBoxSolver : public BoxSolver
+{
+ public:
+
+ int compute( bool changedvars = true ) override {
+  ++f_calls;
+  return( BoxSolver::compute( changedvars ) );
+  }
+
+ int f_calls = 0;
+ };
+
+/*--------------------------------------------------------------------------*/
+/* compute( false ) at the same point solves the sub-Block again when a
+ * parameter has been given to its Solver (an accuracy, a cutoff or a time,
+ * as a BundleSolver gives before evaluating again the same point) or the
+ * sub-Block has changed, and only when nothing has it returns the status
+ * of the last solve without asking the Solver. */
+
+static void test_compute_false_resolves( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ auto cs = new CountingComputeBoxSolver();
+ cs->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( cs );
+ f.set_x( { 1 , 1 } );
+
+ assert( f.bbf->compute() == Solver::kOK );
+ expect( cs->f_calls == 1 , "compute() did not solve the sub-Block" );
+
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( cs->f_calls == 1 , "compute( false ) solved again with nothing "
+	 "changed" );
+
+ using idx = BBF::idx_type;
+ for( idx par : { idx( BBF::dblRelAcc ) , idx( BBF::dblAbsAcc ) ,
+		  idx( BBF::dblUpCutOff ) , idx( BBF::dblMaxTime ) } ) {
+  const int before = cs->f_calls;
+  f.bbf->set_par( par , 1e-3 );
+  assert( f.bbf->compute( false ) == Solver::kOK );
+  expect( cs->f_calls == before + 1 , "compute( false ) did not solve "
+	  "again after parameter " + f.bbf->dbl_par_idx2str( par ) );
+  }
+ f.bbf->set_par( BBF::dblUpCutOff , Inf< double >() );
+ f.bbf->set_par( BBF::dblMaxTime , Inf< double >() );
+
+ // a Modification of the sub-Block that is not one of those that the
+ // BendersBFunction writes itself
+ const int before = cs->f_calls;
+ auto obj = static_cast< FRealObjective * >( f.inner->get_objective() );
+ static_cast< LinearFunction * >( obj->get_function() )->
+                                               set_constant_term( 1 );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( cs->f_calls == before + 1 , "compute( false ) did not solve "
+	 "again after a Modification of the sub-Block" );
+ assert( f.bbf->compute( false ) == Solver::kOK );
+ expect( cs->f_calls == before + 1 , "compute( false ) solved again with "
+	 "nothing changed after a Modification" );
+
+ std::cout << "compute( false ) solves again: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* intLPMaxSz has to be positive and intGPMaxSz not negative, and the
+ * message of a refused value says so [see BendersBFunction::set_par()]. */
+
+static void test_pool_sizes_refused( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ f.attach_BoxSolver();
+
+ const auto message = [ & f ]( BBF::idx_type par , int value ) {
+  try { f.bbf->set_par( par , value ); }
+  catch( const std::invalid_argument & e ) {
+   return( std::string( e.what() ) );
+   }
+  return( std::string() );
+  };
+
+ for( int v : { 0 , -1 } ) {
+  const auto what = message( BBF::intLPMaxSz , v );
+  expect( what.find( "must be positive" ) != std::string::npos ,
+	  "intLPMaxSz " + std::to_string( v ) + " refused with \"" + what +
+	  "\"" );
+  }
+ const auto what = message( BBF::intGPMaxSz , -1 );
+ expect( what.find( "must be non-negative" ) != std::string::npos ,
+	 "intGPMaxSz -1 refused with \"" + what + "\"" );
+ expect( message( BBF::intGPMaxSz , 0 ).empty() , "intGPMaxSz 0 refused" );
+
+ std::cout << "pool sizes refused: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1034,8 +1373,13 @@ int main( int argc , char ** argv )
  test_sides_and_value( eBoxLinear );
  test_sides_and_value( eBoxQuad );
  test_dual_solution_fetched_once();
+ test_value_estimate_forwarded();
+ test_pool_row_after_evaluation();
  test_BendersBlock_round_trip();
  test_sparse_round_trip();
+ test_cone_refused();
+ test_pool_sizes_refused();
+ test_compute_false_resolves();
 
  while( ! given.empty() )
   given.pop_back();

@@ -163,11 +163,12 @@ class Solution
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically the .cpp file of the :Block that
-  *   the :Solution refers to. If the name of the class contains any
-  *   parentheses, then one must enclose the name of the class in parentheses
-  *   and instead add the line
+  *   the :Solution refers to. If the class is an instantiation of a template,
+  *   then one must instead add the line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MySolution< int > one
@@ -354,7 +355,7 @@ class Solution
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Solution will be added to the factory. Actually, since
   * Solution::private_name() is pure virtual, this ensures that it is not
@@ -415,7 +416,10 @@ class Solution
   *
   * @param dropped the values that have been dropped, one per position and in
   *        the order of \p positions, zero for a position beyond what this
-  *        Solution holds */
+  *        Solution holds; for a group of cones [see RowConstraintSolution]
+  *        the k values of each removed position that this Solution holds,
+  *        and none for a position beyond them (the cones are gone, and
+  *        their k is not known) */
 
  virtual bool drop_dynamic_values( const Block * const block ,
 				  const void * cell ,
@@ -449,6 +453,50 @@ class Solution
 				    const Modification * const mod ,
 				    std::vector< double > & dropped ) {
   return( false );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// moves this Solution to the new sides of the Constraint of its Block
+ /** Tells this Solution that the Modification \p mod has changed only the
+  * sides of some Constraint of the given Block, which is the Block of this
+  * Solution [see Modification::changes_only_sides()], and that the Block
+  * already holds the new ones. A Solution that knows how its point depends
+  * on the sides through a structure that does not change with them returns
+  * a new Solution, owned by the caller, holding the point that the same
+  * structure gives for the new sides, this Solution being left as it is:
+  * for a basic solution of a Linear Program, with basis matrix B and the
+  * nonbasic columns N at their bounds \f$ x_N \f$, this is
+  * \f$ x_B = B^{-1} ( b' - N x_N ) \f$, which for the flow of a MCFBlock is
+  * the flow of the same spanning forest for the new deficits. Whether that
+  * point is feasible, i.e., within the bounds, is for is_sol_feasible() of
+  * the Block to say, not for this method. Any point of the new feasible
+  * region gives a valid linearization of a Lagrangian function of the
+  * Block, which is why the global pool of LagBFunction uses it [see
+  * LagBFunction::intPoolSides].
+  *
+  * The sides are read from \p block, not from \p mod, so that the method
+  * can be called once for each of the Modification that say the same
+  * change (the abstract and the physical one of a MCFBlock): the point is
+  * always recomputed, and a new Solution is returned only if some value
+  * changes, so that the second call finds the same point and returns
+  * nullptr. A direction is never moved, the recession cone not depending
+  * on the sides. Unlike adapt(), which keeps the values and only drops
+  * those of elements that are gone, this method gives another point, and
+  * it copies nothing when it returns nullptr.
+  *
+  * The method in the base class returns nullptr: the Solution does not
+  * know how its point depends on the sides.
+  *
+  * @param block the Block of this Solution, whose sides have changed
+  *
+  * @param mod the Modification that has changed them, which a Solution
+  *        may use to limit the work to the rows it says have changed; the
+  *        sides are read from \p block all the same */
+
+ [[nodiscard]] virtual Solution * follow_sides( const Block * const block ,
+						const Modification & mod )
+  const {
+  return( nullptr );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -818,7 +866,7 @@ class Solution
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Solution class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of

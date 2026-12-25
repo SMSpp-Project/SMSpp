@@ -40,6 +40,7 @@
 #include <shared_mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // boost libraries
 #include "boost/function.hpp"
@@ -150,13 +151,12 @@ namespace SMSpp_di_unipi_it
 
 namespace SMSpp_type_traits
 {
-/* The name of template classes may have commas, which prevent them to be
- * directly passed as arguments to the SMSpp_insert_in_factory_cpp_*_t
- * macros, as the comma is then interpreted by the tokenizer as separating
- * different arguments of the macro. To allow passing such names as
- * arguments to these macros, some extra template shenanigans are needed.
+/* The name of template classes may have commas, which the preprocessor
+ * takes as separating different arguments of a macro; this is why the
+ * SMSpp_insert_in_factory_cpp_* macros take the name as a variable number
+ * of arguments, which __VA_ARGS__ puts back together, commas included.
  *
- * The get_type struct is used within those macros to obtain the type U of a
+ * The struct t is used within those macros to obtain the type U of a
  * (template) class whose name may have been enclosed in parentheses. The
  * type T is not relevant, as it is used only to obtain a well-formed type
  * name which contains parentheses. To obtain the right type of any class
@@ -170,15 +170,10 @@ namespace SMSpp_type_traits
  *
  * can be inserted in the factory as:
  *
- *     SMSpp_insert_in_factory_cpp_0_t( ( SimpleConfiguration<
- *                                        std::pair< int , int > > ) );
+ *     SMSpp_insert_in_factory_cpp_0_t( SimpleConfiguration<
+ *                                      std::pair< int , int > > );
  *
- * There, ClassName would be
- *
- *     ( SimpleConfiguration< std::pair< int , int > > )
- *
- * Note that *not* using the "(" and ")" would result in the macro
- * invocation to fail. */
+ * as src/Configuration.cpp does [see IMPORTANT NOTE 2 below]. */
 
 template< typename T >
 struct t;
@@ -266,7 +261,20 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * the library of SMS++ and in that of the libraries of its installation
  * (which differ where the library is a DLL, installed with the programs),
  * where the plugins are installed; a name is taken
- * from the first directory whose tables have it.
+ * from the first directory whose tables have it. The directory of the
+ * plugins of the build tree is read only if the library of SMS++ that runs
+ * (or the program that a static one is linked into) is in the build tree,
+ * or in the prefix of an installation that holds the tree (as the one of
+ * INSTALL.sh, whose tree is the build directory of the prefix), and if no
+ * directory from it up to that tree or prefix is writable by anyone; the
+ * real paths of the file at run time are compared with those that the
+ * tree and the prefix have when the tree is configured, which are never
+ * looked up again. Thus, a copy installed elsewhere (e.g., by a package
+ * recipe) never reads it, whether the tree is gone, stale, or made again
+ * at the same path by someone else (e.g., in the directory of the
+ * temporary files, where a recipe builds). A directory of the search path
+ * that anyone may write in is skipped, where the permissions are those of
+ * POSIX.
  *
  * Returns true if a plugin has been loaded, false if no table has the name
  * or its plugin is already loaded (and then the class is not there);
@@ -274,6 +282,104 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * an external library it needs is not found. */
 
 bool SMSpp_load_plugin( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
+/// says how to get the class with the given name, which no plugin has
+/** Block::new_Block() and Solver::new_Solver() call this function with the
+ * (normalised) name of a class that neither the factory nor a plugin has
+ * [see SMSpp_load_plugin()], before throwing. The map of the classes of the
+ * modules, the file smspp-classes.tsv, written by the umbrella out of the
+ * sources of the modules, installed with the core and looked for in the
+ * subdirectory smspp of the directories of the tables, gives the module
+ * that has the class, the target of its library and the external libraries
+ * that it needs; if the class is there, one line on std::cerr says so, and
+ * how to get it where this core runs:
+ *
+ * - from the build tree of the umbrella, the commands of CMake that build
+ *   it there, with -DBUILD_<module>=ON and the --config of the build of the
+ *   core (which a generator of several configurations needs);
+ * - from the SMS++ of an umbrella built by the makefiles, the command of
+ *   git that gets the sources of the module, with --recursive for its own
+ *   submodules (e.g., MCFClass in MCFClassSolver), and its makefile-c to
+ *   include in the makefile of the program;
+ * - from the installation of INSTALL.sh (INSTALL.ps1 on Windows), which
+ *   holds the tree, the same commands followed by cmake --install, or the
+ *   option of the script that installs the external libraries it needs;
+ * - from the package of conda (a record of a package smspp in the
+ *   conda-meta above the directory of the library that lists the library,
+ *   not just any core in an environment of conda), or from the package of
+ *   a channel, named at build time by the
+ *   option SMSpp_CHANNEL of the core (e.g., apt or vcpkg) or at run time by
+ *   the environment variable of the same name, which comes first, the
+ *   package of the module, or the umbrella if the channel has none;
+ * - in a program that a static core is linked into, the library to link;
+ * - otherwise, the umbrella, with -DBUILD_<module>=ON.
+ *
+ * The line is written once per name, and nothing is written for a name
+ * that the map has not (e.g., one of a class of the program), or whose
+ * record has a module, a target, an acronym or a list with characters
+ * other than letters, digits and "_+-", since they go into commands and
+ * the map may come from any directory of SMSpp_PLUGIN_PATH. Returns
+ * whether the class has been made available, which the caller then looks
+ * for again: it is not, hence false, and the caller throws. */
+
+bool SMSpp_resolve_class( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
+/// loads an external shared library, which then stays loaded until the end
+/** A class may wrap an external library (e.g., a solver) that it does not
+ * link, and open it when it is used, so that it can be built and run where
+ * the library is not there. names are the names of the library, in the
+ * order in which they are tried, without the decorations that the system
+ * adds ("gurobi140" for libgurobi140.so, libgurobi140.dylib and
+ * gurobi140.dll); dirs are the directories in which each name is looked
+ * for, in their order (those that do not exist are skipped), and then each
+ * name is given to the system, which looks for it where it looks for the
+ * libraries of a program. A name with a directory is a file, tried as it
+ * is before all the others.
+ *
+ * Returns a handle of the library, to be given to SMSpp_library_symbol(),
+ * or nullptr if no name could be loaded; if tried is not nullptr, it gets
+ * the files tried, separated by ", ", for the message of the caller. The
+ * same file is loaded once. */
+
+const void * SMSpp_load_library( const std::vector< std::string > & names ,
+				 const std::vector< std::string > & dirs ,
+				 std::string * tried = nullptr );
+
+/*--------------------------------------------------------------------------*/
+/// the type of a function of an external library, before its cast
+
+using SMSpp_library_function = void ( * )( void );
+
+/*--------------------------------------------------------------------------*/
+/// the function with the given name of a library of SMSpp_load_library()
+/** Returns nullptr if the library has no symbol with that name; the
+ * caller casts it to its type with reinterpret_cast. */
+
+SMSpp_library_function SMSpp_library_symbol( const void * library ,
+					     const std::string & name );
+
+/*--------------------------------------------------------------------------*/
+/// tells the factories how to know whether a class can be used
+/** A class in a factory may wrap an external library that it opens only
+ * when it is used [see SMSpp_load_library()], and that may not be there,
+ * in which case constructing the class throws, or one whose license may
+ * not be there, in which case the class may be constructed but cannot
+ * solve: its static_initialization() gives here the function that tells
+ * whether the library, and its license, are there, which
+ * Solver::has_Solver() calls, so that whoever looks for a class that it
+ * can use (e.g., the first one of a configuration that is there) passes
+ * over this one. A class that gives none is usable when it is in the
+ * factory. */
+
+void SMSpp_set_usable( const std::string & classname ,
+		       bool ( * usable )( void ) );
+
+/*--------------------------------------------------------------------------*/
+/// whether a class of a factory can be used [see SMSpp_set_usable()]
+
+bool SMSpp_is_usable( const std::string & classname );
 
 /*--------------------------------------------------------------------------*/
 /// the lock of the factories
@@ -338,20 +444,10 @@ std::shared_mutex & SMSpp_factory_mutex( void );
  *   in the derived one)
  *
  * The \p ClassName parameter of the macros must be the type of a class
- * satisfying the above constraints, possibly enclosed in any number of
- * parentheses "( ... )"; that is, for ClassName == MyBlock, the following
- *
- *     SMSpp_insert_in_factory_cpp_0( MyBlock )
- *
- *     SMSpp_insert_in_factory_cpp_0( ( MyBlock ) )
- *
- *     SMSpp_insert_in_factory_cpp_0( ( ( MyBlock ) ) )
- *
- * are equivalent, save that
- *
- *     IN SOME CASES ONE PAIR OF PARENTHESES IS STRICTLY REQUIRED
- *
- * as detailed in the following.
+ * satisfying the above constraints. In the non-template macros it cannot be
+ * enclosed in parentheses, since it is pasted into the name of the function
+ * SMSpp_force_load_< ClassName >, of which a parenthesis cannot be a part;
+ * in the "_t" ones it can (see IMPORTANT NOTE 2).
  *
  *     IMPORTANT NOTE 1: THE STRING RETURNED BY [_]private_name(), WHICH IS
  *     THE ONE THAT IS USED TO INDEX THE FACTORY, IS STRIPPED OF ANY
@@ -374,33 +470,28 @@ std::shared_mutex & SMSpp_factory_mutex( void );
  *     my_Block() preprocessing its input, the string in the factory is
  *     the first one.
  *
- *     IMPORTANT NOTE 2: IF THE CLASS NAME CONTAINS ANY COMMAS, THE CLASS
- *     CLASS PASSED TO THE MACRO *MUST* BE ENCLOSED IN PARENTHESES. That
- *     is, class names whose "natural" form contain a comma (typically,
- *     some but not all of the template ones) will necessarily have to be
- *     enclosed in parentheses. For instance, the template class
+ *     IMPORTANT NOTE 2: the "_t" macros take the class name as a variable
+ *     number of arguments, hence a name containing commas (typically, some
+ *     but not all of the template ones) is passed as it is, the commas
+ *     being put back by __VA_ARGS__; for instance, the template class
  *
  *     MyBlock< std::pair< int , int > >
  *
- * must be registered in the factory by
+ * is registered in the factory by
  *
- *   SMSpp_insert_in_factory_cpp_1_t( ( MyBlock< std::pair< int , int > > ) );
+ *   SMSpp_insert_in_factory_cpp_1_t( MyBlock< std::pair< int , int > > );
  *
- * i.e., with at least one (possibly more, but there is no use in that) pair
- * of extra parentheses around the name of the class. For classes that do not
- * have commas in their names, the use of parentheses is optional. For
- * instance, the classes MyBlock and MyTBlock< int > could be registered in the
- * factory by
+ * as src/Configuration.cpp does for SimpleConfiguration< std::pair< int ,
+ * int > >. One or more pairs of extra parentheses around the name are also
+ * accepted, and stripped from the name in the factory, hence
  *
- *    SMSpp_insert_in_factory_cpp_1_t( MyBlock );
+ *    SMSpp_insert_in_factory_cpp_1_t( ( MyBlock< std::pair< int , int > > ) );
  *
- *    SMSpp_insert_in_factory_cpp_1_t( MyTBlock< int > );
+ *    SMSpp_insert_in_factory_cpp_1_t( ( MyTBlock< int > ) );
  *
- * or, equivalently,
- *
- *     SMSpp_insert_in_factory_cpp_1_t( ( MyBlock ) );
- *
- *     SMSpp_insert_in_factory_cpp_1_t( ( MyTBlock< int > ) );
+ * are equivalent to the forms without them. The non-template macros, which
+ * also define the force-load function of the class [see
+ * SMSpp_define_force_load], take a name without commas.
  *
  * Note the use of the "stringification" operator "#" when converting the
  * macro parameter ClassName to its string representation.

@@ -152,7 +152,7 @@ class QuadFunction : public DQuadFunction {
 			const FunctionValue ct = 0 ,
 			Observer * const observer = nullptr )
   : DQuadFunction( std::move( v_var ) , ct , observer ) ,
-  my_convexity( Unknown )
+  my_convexity( NotConvex )
  { 
   /** Copy the all the off diagonal terms in an Eigen::SparseMatrix.
    *  For this we must copy the information to appropriate Eigen triplets. */
@@ -265,6 +265,9 @@ class QuadFunction : public DQuadFunction {
           std::to_string( j ) ) );
       }
     #endif
+    // a Variable added by the methods of DQuadFunction has no row yet
+    if( ( i != j ) && ( std::max( i , j ) >= Index( mat_nd.rows() ) ) )
+      return( 0 );
     if( i < j ) {
       return( mat_nd.coeff( j , i) );
     }
@@ -282,18 +285,28 @@ class QuadFunction : public DQuadFunction {
 /** @name Methods describing the behavior of the QuadFunction
  *  @{ */
 
+ /// computes the value of the QuadFunction
+ /** Computes the value of the QuadFunction, the diagonal part and the
+  * off-diagonal one, if changedvars is true or if the QuadFunction has
+  * changed since the last call; otherwise the value of the last call is
+  * kept. The value is the f_value of DQuadFunction, which get_value(),
+  * get_lower_estimate() and get_upper_estimate() return. */
+
  int compute( bool changedvars ) override;
 
 /*--------------------------------------------------------------------------*/
- /// returns the value of the QuadFunction
-
- FunctionValue get_value( void ) override { return( f_value ); }
-
-/*--------------------------------------------------------------------------*/
+ /// tells if the QuadFunction is convex, i.e., its Hessian is PSD
+ /** The answer comes from an LDL^T factorization of the dense Hessian, done
+  * only the first time after the quadratic part has changed, by a method of
+  * QuadFunction or of DQuadFunction alike (the modify_term() and
+  * modify_terms() of DQuadFunction change the diagonal); the other calls
+  * cost nothing. A zero Hessian is convex and concave at the same time. */
 
  bool is_convex( void ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// tells if the QuadFunction is concave, i.e., its Hessian is NSD
+ /** Like is_convex(), whose factorization it shares. */
 
  bool is_concave( void ) override;
 
@@ -480,9 +493,10 @@ class QuadFunction : public DQuadFunction {
   * which is why a C05FunctionModVarsRngd is issued as opposed to a
   * FunctionModVarsRngd one. 
   * 
-  * In our case this will delete all non-diagonal terms involving this index i;
-  * 
-  */
+  * All the non-diagonal terms involving the Variable go with it: before the
+  * C05FunctionModVarsRngd of the diagonal part, one QuadFunctionModSbst is
+  * issued for each of them, with delta() equal to minus its coefficient [see
+  * issue_nd_removal()]. */
 
  void remove_variable( Index i , ModParam issueMod = eModBlck )
   override final;
@@ -499,10 +513,9 @@ class QuadFunction : public DQuadFunction {
   * C05FunctionModVarsRngd is issued as opposed to a FunctionModVarsRngd
   * one. 
   * 
-  * In our case this will delete all non-diagonal terms involving this index
-  * Range;
-  *
-  */
+  * All the non-diagonal terms involving the removed Variable go with them,
+  * each announced by a QuadFunctionModSbst as in remove_variable(), and the
+  * ones that stay are re-indexed. */
 
  void remove_variables( Range range , ModParam issueMod = eModBlck )
   override final;
@@ -521,7 +534,8 @@ class QuadFunction : public DQuadFunction {
   * one.
   *
   * As in remove_variable(), all the non-diagonal terms involving any of the
-  * removed indices go with them, and the ones that stay are re-indexed. */
+  * removed indices go with them, each announced by a QuadFunctionModSbst,
+  * and the ones that stay are re-indexed. */
 
  void remove_variables( Subset && nms , bool ordered = false ,
                         ModParam issueMod = eModBlck ) override;
@@ -537,6 +551,22 @@ class QuadFunction : public DQuadFunction {
 /*--------------------------- PROTECTED METHODS ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// issues the Modification of the non-diagonal terms of removed Variable
+ /** Issues, for each non-diagonal term q_ij x_i x_j such that \p gone[ i ] or
+  * \p gone[ j ] is true, a QuadFunctionModSbst with delta() == - q_ij, the
+  * same that modify_term() would issue for setting q_ij to 0: an Observer
+  * that keeps the quadratic coefficients learns this way that the term goes
+  * with the Variable, which the C05FunctionModVars* of DQuadFunction, only
+  * describing the diagonal terms, does not say. It is called before the
+  * terms are taken out of mat_nd and before the Modification of the
+  * removal, while the indices are still the current ones. The shift is 0,
+  * as that of the removal: the value does not change at the points where
+  * the removed Variable are 0, the only ones that remain. */
+
+ void issue_nd_removal( const std::vector< bool > & gone ,
+                        ModParam issueMod );
+
+/*--------------------------------------------------------------------------*/
  /// rebuilds the non-diagonal terms after some Variable have been removed
  /** Rebuilds the sparse matrix of the non-diagonal terms out of \p where,
   * which gives the new index of each of the current Variable, Inf< Index >()
@@ -583,10 +613,12 @@ class QuadFunction : public DQuadFunction {
 /*--------------------------- PROTECTED FIELDS  ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
- // It makes sense to store the Child version of the function value too
- FunctionValue f_value;  ///< the value of the function
-
- Qmat mat_nd; ///< Matrix with the off diagonal terms
+ Qmat mat_nd;
+ ///< the off-diagonal terms, in the strictly lower triangle
+ /**< It may have fewer rows and columns than the active Variable, if some
+  * were added by the add_variable[s]() of DQuadFunction, which do not know
+  * of it: the missing ones are zero, and the methods that write a term
+  * enlarge it first. */
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
@@ -601,23 +633,22 @@ class QuadFunction : public DQuadFunction {
 
  std::vector< FunctionValue > offdiagonal_gradient( void );
 
-  /**
-  * The following are internal flags to remember what kind of function we are
-  * dealing with ; The flag NotConvex means that the function is neither convex
-  * nor concave and that this is known with certainty ; This evidently means
-  * that the Hessian is indefinite ; Unkown is we do not know yet or some
-  * modification has ruined our former knowledge 
-  *
-  */
-  enum fctType { Convex, Concave, NotConvex, Unknown};
-  fctType my_convexity;
+ /// the convexity of the QuadFunction, as identify_convexity() found it
+ /** Convex if the Hessian is positive semidefinite, Concave if it is
+  * negative semidefinite, Affine if it is both (i.e., it is zero), and
+  * NotConvex if it is indefinite. It is valid only while f_quad_changed is
+  * false: every method that changes the quadratic part, of QuadFunction or
+  * of DQuadFunction, sets f_quad_changed, and is_convex() and is_concave()
+  * have it computed anew. */
 
-  /**
-   * 
-   * Identify the convexity type of this function ;
-   * 
-  */
-  void identify_convexity();
+ enum fctType { Convex , Concave , Affine , NotConvex };
+ fctType my_convexity;
+
+ /// computes my_convexity, if f_quad_changed says it may have changed
+ /** It factorizes the dense Hessian with an LDL^T, which costs
+  * O( n^3 ) for n active Variable, and clears f_quad_changed. */
+
+ void identify_convexity( void );
 
 /*--------------------------------------------------------------------------*/
 

@@ -1,6 +1,6 @@
 /** @file
  * Unit tests for PolyhedralFunctionBlock: the size variable of its dual
- * representation.
+ * representation, and the deleted columns of the dual representation.
  *
  * The size variable of a PolyhedralFunctionBlock is the multiplier, owned by
  * the father, that set_size_variable() writes into the normalization
@@ -10,7 +10,16 @@
  * a change of the global scale keeps its coefficient in step while leaving
  * the constraint and its LinearFunction the objects they were. They also
  * check that get_row_multiplier() reads the multiplier of the right row, in
- * either linearized representation, after rows are added and deleted.
+ * either linearized representation, after rows are added and deleted, and
+ * that a copy of the abstract representation [see AbstractBlock::mirror()]
+ * keeps the size variable as the one it has been given.
+ *
+ * The rows of the function are the columns of the dual representation, and
+ * the deletion of rows is issued as a VariableGroupMod. The tests check that
+ * the removal of the coefficients row by row is left out of it only when all
+ * the Solver listening take it whole (Modification::eVariableOp),
+ * that a Solver which does not declare it keeps getting it, and that the
+ * model is the same either way.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -24,6 +33,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include "AbstractBlock.h"
+#include "FakeSolver.h"
 #include "FRowConstraint.h"
 #include "LinearFunction.h"
 #include "PolyhedralFunctionBlock.h"
@@ -42,6 +52,10 @@
 /*--------------------------------------------------------------------------*/
 
 using namespace SMSpp_di_unipi_it;
+
+using Index = Block::Index;
+using Range = Block::Range;
+using Subset = Block::Subset;
 
 /*--------------------------------------------------------------------------*/
 /*------------------------------ FUNCTIONS ---------------------------------*/
@@ -205,6 +219,34 @@ static void test_rescale( void )
 
 /*--------------------------------------------------------------------------*/
 
+static void test_mirror( void )
+{
+ // a copy of the dual representation, whose rows lambda sizes already,
+ // keeps lambda as the size variable it has been given: it takes it again
+ // changing nothing, and refuses another one, which would size the rows
+ // twice
+ Father f;
+ SimpleConfiguration< int > cfg( dual_global );
+ f.pfb->generate_abstract_variables( & cfg );
+ f.pfb->generate_abstract_constraints();
+ f.pfb->generate_objective();
+ assert( f.pfb->set_size_variable( & f.lambda[ 0 ] ) );
+ assert( f.pfb->get_given_size_variable() == & f.lambda[ 0 ] );
+
+ AbstractBlock copy;
+ copy.mirror( f.pfb );
+ assert( copy.get_given_size_variable() == & f.lambda[ 0 ] );
+
+ ColVariable other;
+ assert( ! copy.set_size_variable( & other ) );
+ assert( copy.set_size_variable( & f.lambda[ 0 ] ) );
+ assert( copy.get_given_size_variable() == & f.lambda[ 0 ] );
+
+ std::cout << "mirror: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 static void test_primal( void )
 {
  // the primal representation takes no size variable
@@ -274,6 +316,111 @@ static void check_multipliers( PolyhedralFunctionBlock * pfb , bool dual )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a FakeSolver that reads only some kinds of Modification
+
+class ReadsSolver : public FakeSolver
+{
+ public:
+
+ explicit ReadsSolver( Modification::ModConcern reads ) : f_reads( reads ) {}
+
+ [[nodiscard]] Modification::ModConcern concerned_by( void ) const override {
+  return( f_reads );
+  }
+
+ Modification::ModConcern f_reads;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// the Modification inside the VariableGroupMod under mod, one by one
+
+static std::size_t leaves( const Modification * mod , bool in = false )
+{
+ auto grp = dynamic_cast< const GroupModification * >( mod );
+ if( ! grp )
+  return( in ? 1 : 0 );
+ in = in || dynamic_cast< const VariableGroupMod * >( mod );
+ std::size_t n = 0;
+ for( const auto & sub : grp->sub_Modifications() )
+  n += leaves( sub.get() , in );
+ return( n );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the content of the VariableGroupMod a Solver got, the list emptied
+
+static std::size_t got( ReadsSolver * slvr )
+{
+ std::size_t n = 0;
+ for( const auto & mod : slvr->get_Modification_list() )
+  n += leaves( mod.get() );
+ slvr->get_Modification_list().clear();
+ return( n );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the dual representation with its coupling constraints, and three more
+/// rows; the constraints are declared first, so that they outlive the
+/// father, whose destructor clears them
+
+struct Coupled {
+ std::list< FRowConstraint > coupling;
+ Father f;
+ PolyhedralFunctionBlock * pfb;
+
+ Coupled( void ) : coupling( 2 ) , pfb( f.pfb ) {
+  for( auto & c : coupling ) {
+   c.set_function( new LinearFunction() , eNoMod );
+   c.set_both( 0 , eNoMod );
+   }
+  f.block.add_dynamic_constraint( coupling , "z" );
+  // the dual representation without scaling, which would add changes of
+  // the coefficients to those of the deletion
+  SimpleConfiguration< int > cfg( 1 + 2 );
+  pfb->generate_abstract_variables( & cfg );
+  pfb->generate_abstract_constraints();
+  pfb->generate_objective();
+  pfb->set_conjugate_constraint( coupling );
+  pfb->get_PolyhedralFunction().add_row( { 2 , 1 } , 2 );
+  pfb->get_PolyhedralFunction().add_row( { 1 , 3 } , 3 );
+  pfb->get_PolyhedralFunction().add_row( { 4 , 1 } , 1 );
+  }
+
+ /// how many Variable are active in each row and in the Objective
+ [[nodiscard]] std::vector< Index > sizes( void ) {
+  std::vector< Index > n;
+  for( auto & c : coupling )
+   n.push_back( c.get_num_active_var() );
+  n.push_back( normalization( pfb )->get_num_active_var() );
+  auto obj = static_cast< FRealObjective * >( pfb->get_objective() );
+  n.push_back( obj->get_function()->get_num_active_var() );
+  return( n );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// deletes a range of rows and then a subset of them, counts what s1 gets
+/** What is counted is the content of the VariableGroupMod [see got()],
+ * and the sizes of the rows after each deletion are appended to after. */
+
+static std::size_t delete_rows( Coupled & f , ReadsSolver * s1 ,
+				ReadsSolver * s2 ,
+				std::vector< std::vector< Index > > & after )
+{
+ std::size_t n = 0;
+ got( s1 );
+ if( s2 )
+  got( s2 );
+ f.pfb->get_PolyhedralFunction().delete_rows( Range( 1 , 3 ) );
+ after.push_back( f.sizes() );
+ n += got( s1 );
+ f.pfb->get_PolyhedralFunction().delete_rows( Subset( { 0 , 2 } ) , true );
+ after.push_back( f.sizes() );
+ n += got( s1 );
+ return( n );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 static void test_row_multiplier( void )
 {
@@ -306,6 +453,67 @@ static void test_row_multiplier( void )
  }
 
 /*--------------------------------------------------------------------------*/
+
+static void test_columns_whole( void )
+{
+ using M = Modification;
+ std::vector< std::vector< Index > > whole , rows , both;
+
+ // a Solver that takes the columns whole gets the VariableGroupMod with
+ // only the Variable going: one BlockModRmv for each deletion
+ Coupled f;
+ auto col = new ReadsSolver( M::eModAbst | M::eVariableOp );
+ f.f.block.register_Solver( col );
+ assert( f.pfb->variable_ops_taken_whole() );
+ const auto nwhole = delete_rows( f , col , nullptr , whole );
+ assert( nwhole == 2 );
+ f.f.block.unregister_Solver( col , true );
+
+ // one that does not declare it gets the removal of the coefficients from
+ // each row and from the Objective as well
+ Coupled g;
+ auto row = new ReadsSolver( M::eModAbst );
+ g.f.block.register_Solver( row );
+ assert( ! g.pfb->variable_ops_taken_whole() );
+ const auto nrows = delete_rows( g , row , nullptr , rows );
+ assert( nrows > nwhole );
+ g.f.block.unregister_Solver( row , true );
+
+ // with both of them listening, both get it all
+ Coupled h;
+ auto col2 = new ReadsSolver( M::eModAbst | M::eVariableOp );
+ auto row2 = new ReadsSolver( M::eModAbst );
+ h.f.block.register_Solver( col2 );
+ h.f.block.register_Solver( row2 );
+ assert( ! h.pfb->variable_ops_taken_whole() );
+ const auto nboth = delete_rows( h , col2 , row2 , both );
+ assert( nboth == nrows );
+ h.f.block.unregister_Solver( col2 , true );
+ h.f.block.unregister_Solver( row2 , true );
+
+ // a Solver that does not read the set of the Variable does not count
+ Coupled k;
+ auto col3 = new ReadsSolver( M::eModAbst | M::eVariableOp );
+ auto phys = new ReadsSolver( M::eModPhys );
+ k.f.block.register_Solver( col3 );
+ k.f.block.register_Solver( phys );
+ assert( k.pfb->variable_ops_taken_whole() );
+ k.f.block.unregister_Solver( col3 , true );
+ k.f.block.unregister_Solver( phys , true );
+
+ // and the model is the same whichever way the columns went
+ assert( whole == rows );
+ assert( whole == both );
+ assert( f.pfb->get_PolyhedralFunction().get_nrows() == 1 );
+ for( auto & c : f.coupling )
+  for( Index i = 0 ; i < c.get_num_active_var() ; ++i )
+   assert( registered( static_cast< ColVariable * >(
+				    c.get_active_var( i ) ) , & c ) );
+
+ std::cout << "columns whole: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -314,8 +522,10 @@ int main( void )
  test_before();
  test_after();
  test_rescale();
+ test_mirror();
  test_primal();
  test_row_multiplier();
+ test_columns_whole();
 
  std::cout << "All tests passed!!" << std::endl;
 

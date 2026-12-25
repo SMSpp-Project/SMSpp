@@ -643,8 +643,8 @@ class ColVariable : public Variable
  *
  * The rows are the RowConstraint among the active stuff of \p x that are
  * not relaxed, each counted once, and the coefficient of \p x in a row of
- * a Block other than that of \p x is multiplied by the weight of the
- * Variable [see Block::get_variable_weight( const Block * )]. The
+ * a Block other than that of \p x is multiplied by the constraints weight
+ * [see Block::get_constraints_weight( const Block * )]. The
  * OneVarConstraint on \p x (its explicit bounds) are among the rows only if
  * \p bounds is true, when their dual values are added to d, which is then
  * the part of the reduced cost left to the bounds implied by the type of
@@ -671,8 +671,10 @@ class ColVariable : public Variable
  * DQuadFunction]; a row with zero dual value adds nothing, whatever its
  * Function. Otherwise std::logic_error is thrown, as it is when the
  * Objective is not an FRealObjective or a row is neither an FRowConstraint
- * nor a OneVarConstraint. The cost is a scan of the active stuff of \p x
- * and of the Function of each of them. */
+ * nor a OneVarConstraint. It is also thrown if \p x is active in a
+ * non-relaxed ConeConstraint of a Block that counts, how the dual of a
+ * cone enters the reduced cost being an open point. The cost is a scan of
+ * the active stuff of \p x and of the Function of each of them. */
 
 double reduced_cost( const ColVariable & x , const Objective * obj = nullptr ,
 		     bool bounds = false , const Block * block = nullptr );

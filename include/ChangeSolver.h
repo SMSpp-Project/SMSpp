@@ -260,10 +260,15 @@ class RelaxationSolver : public virtual ChangeSolver
  /// produce the Changes generating the children of the current node
  /** Given the current state of the Block, return the vector of Changes
   * each of which, applied to it, generates one of the children of the
-  * current node of the enumeration tree; the returned vector is not
-  * supposed to be empty, and ownership of the Changes is transferred to
-  * the caller. The Changes are supposed to be "atomic", i.e., directly
-  * applicable via apply().
+  * current node of the enumeration tree, and ownership of the Changes is
+  * transferred to the caller. The Changes are supposed to be "atomic",
+  * i.e., directly applicable via apply(), and the children have to cover
+  * the part of the node that may contain solutions better than the
+  * incumbent (which holds in particular when they partition the node). The
+  * returned vector is not supposed to be empty, unless the last compute()
+  * has solved the node, i.e., has found there a solution of the original
+  * problem within its tolerance of the bound, in which case the empty
+  * vector makes the node a leaf of the enumeration.
   *
   * The order of the returned vector is significant: the caller may decide
   * to explore the children in that order, so a RelaxationSolver should

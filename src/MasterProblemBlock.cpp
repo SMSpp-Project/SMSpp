@@ -47,6 +47,7 @@
 #include "Solver.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -84,6 +85,58 @@ std::size_t row_hash( const std::vector< double > & row , bool is_vert )
   h ^= std::hash< double >()( x == 0 ? 0.0 : x ) + 0x9e3779b9 + ( h << 6 ) +
        ( h >> 2 );
  return( h );
+ }
+
+// a + b = s + e exactly, s the rounded sum [Knuth, TwoSum]
+
+void two_sum( double a , double b , double & s , double & e )
+{
+ s = a + b;
+ const double z = s - a;
+ e = ( a - ( s - z ) ) + ( b - z );
+ }
+
+// sum_j a_j b_j = hi + lo with the error of the result computed in twice
+// the working precision [Ogita, Rump and Oishi 2005, Dot2]: TwoProd by the
+// fused multiply-add, TwoSum on the partial sums
+
+void dot2( const std::vector< double > & a , const std::vector< double > & b ,
+           double & hi , double & lo )
+{
+ hi = lo = 0.0;
+ const std::size_t n = std::min( a.size() , b.size() );
+ for( std::size_t j = 0 ; j < n ; ++j ) {
+  const double h = a[ j ] * b[ j ];
+  const double r = std::fma( a[ j ] , b[ j ] , - h );
+  double e;
+  two_sum( hi , h , hi , e );
+  lo += e + r;
+  }
+ }
+
+// the value of the Objective of block and of those of its sub-Block, each
+// multiplied by its weight as the Solver of the master multiplies it: the
+// product of the weights from block down, that of block included, w being
+// the one of its father in the master [see Block::get_objective_weight()].
+// The weights are read going down rather than up, since the father of an
+// easy inner Block is the master that registered it last, which may not be
+// this one
+
+double weighted_objective_value( Block * block , double w = 1 )
+{
+ if( ! block )
+  return( 0 );
+
+ w *= block->get_objective_weight();
+ double value = 0;
+ if( auto * obj = memo_cast< RealObjective * >( block->get_objective() ) ) {
+  obj->compute();
+  value += w * obj->value();
+  }
+
+ for( auto * sub_block : block->get_nested_Blocks() )
+  value += weighted_objective_value( sub_block , w );
+ return( value );
  }
 
 }  // end( namespace )
@@ -330,6 +383,7 @@ void MasterProblemBlock::clear()
  Var_mu_minus.clear();
  slot_owner.clear();
  slot_local.clear();
+ f_raw_alpha.clear();
  local_to_slot.clear();
  cut_index_drop();
 
@@ -519,6 +573,7 @@ void MasterProblemBlock::SetDim( int MxBSz , int NVars ,
  // initially empty (encoded as -1), and no rows in any hard component
  slot_owner.assign( MaxBSize , -1 );
  slot_local.assign( MaxBSize , -1 );
+ f_raw_alpha.assign( MaxBSize , std::numeric_limits< double >::quiet_NaN() );
  local_to_slot.assign( NoHardCmps , std::vector< int >() );
  cut_index_drop();
 
@@ -1782,7 +1837,9 @@ void MasterProblemBlock::generate_dual_objective( void )
 
  z_obj_idx.clear();
  z_obj_idx.reserve( NumVars );
- const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+ const double quad_coeff = has_quad ? - sgn * ( ( ( true_level &&
+                                                    ! is_lambda_fixed() ) ||
+                                                  z_scaled() )
                                                 ? 0.5 : t_stab / 2.0 )
                                       : 0.0;
  for( int j = 0 ; j < NumVars ; ++j ) {
@@ -2596,6 +2653,7 @@ int MasterProblemBlock::add_cut( int k , int slot ,
                                         eModBlck , is_vert );
  slot_owner[ slot ] = k;
  slot_local[ slot ] = new_local;
+ f_raw_alpha[ slot ] = alpha;
  auto & lts = local_to_slot[ k ];
  if( int( lts.size() ) <= new_local )
   lts.resize( new_local + 1 , -1 );
@@ -2679,12 +2737,13 @@ bool MasterProblemBlock::has_pinned_empty_cmp( void ) const
 {
  // detect a hard component whose per-cmp simplex row
  //     sum_i theta^k_i + gamma^k = lambda
- // cannot be satisfied: gamma^k is fixed to 0 (no global LB installed
- // on this PFB) *and* the set of cuts B^k, hence of theta^k_i, is empty.
- // The row then collapses to lambda = 0, contradicting K * lambda = 1
- // (which holds whenever Var_r and Var_omega are pinned). A solve in this
- // state would be reported as kError / kInfeasible by the inner Solver;
- // a caller of the master can use this hook to avoid it instead
+ // forces lambda = 0: gamma^k is fixed to 0 (no individual lower bound
+ // LB^k installed on this PFB) *and* B^k has no diagonal row. With r and
+ // omega fixed to 0 this contradicts lambda + r - omega = 1 and a solve
+ // would be reported as kError / kInfeasible by the inner Solver; with a
+ // finite global lower bound, r being free, lambda = 0 is admissible, but
+ // the component is reported all the same. A caller of the master can use
+ // this hook to give cuts of the component before solving
  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
   if( ! pfb )
@@ -2824,6 +2883,7 @@ void MasterProblemBlock::modify_cut( int k , int slot ,
  poly.modify_row( PolyhedralFunction::Index( loc ),
                  std::move( g ), b_store,
                  eModBlck, is_vert );
+ f_raw_alpha[ slot ] = alpha;
  cut_index_add( k , slot , poly.get_A()[ loc ] , is_vert );
  }
 
@@ -2854,6 +2914,7 @@ void MasterProblemBlock::modify_alpha( int k , int slot , double alpha )
   get_stored_constant( k , physical_g , alpha , is_vert );
 
  poly.modify_constant( PolyhedralFunction::Index( loc ) , b_store );
+ f_raw_alpha[ slot ] = alpha;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2937,20 +2998,30 @@ double MasterProblemBlock::get_gamma( int k ) const
   return( 0.0 );
 
  if( IsPrimal ) {
-  auto & poly =
-   const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
+  auto * mpfb = const_cast< PolyhedralFunctionBlock * >( pfb );
+  auto & poly = mpfb->get_PolyhedralFunction();
+
+  // gamma is the multiplier of the bound of v^k, hence it is zero where the
+  // bound is not active: there the rest of the masses below is the error of
+  // the dual values, which times F_k( x_bar ) - LB^k would weaken the
+  // constant of the aggregate [see get_raw_aggregated_alpha_with_LB()]
+  if( ! poly.is_bound_set() )
+   return( 0.0 );
+  const double bound = poly.get_global_bound();
+  const double v = mpfb->get_v()->get_value();
+  const double slack = poly.is_convex() ? v - bound : bound - v;
+  if( slack > 1e-6 * std::max( { 1.0 , std::abs( bound ) , std::abs( v ) } ) )
+   return( 0.0 );
+
   double diagonal_mass = 0.0;
   for( PolyhedralFunction::Index i = 0 ; i < poly.get_nrows() ; ++i )
    if( ! poly.is_row_vertical( i ) )
     diagonal_mass += pfb->get_row_multiplier( i );
 
-  double rhs_mass = 1.0;
-  if( StblType == kLevel )
-   rhs_mass = has_initial_level_objective() ? 1.0 : 0.0;
-  if( StblType == kLevel || StblType == kDoublyStabilized )
-   rhs_mass += get_level_multiplier();
-
-  const double gamma = rhs_mass - diagonal_mass;
+  // the mass of the rows of each component is lambda, i.e., that of the
+  // proximal term and of the level row less the multiplier r of the global
+  // lower bound row, and in pure level that of the level row less r
+  const double gamma = get_lambda() - diagonal_mass;
   return( gamma > 0.0 ? gamma : 0.0 );
   }
 
@@ -2961,6 +3032,82 @@ double MasterProblemBlock::get_gamma( int k ) const
   return( 0.0 );
 
  return( pfb->get_v_scale() * gamma->get_value() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double MasterProblemBlock::get_component_mass( int k ) const
+{
+ if( k < 0 || k >= int( HardCmps.size() ) )
+  return( 0.0 );
+
+ const auto * pfb =
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ if( ! pfb )
+  return( 0.0 );
+
+ auto & poly =
+  const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
+ double mass = get_gamma( k );
+ for( PolyhedralFunction::Index i = 0 ; i < poly.get_nrows() ; ++i )
+  if( ! poly.is_row_vertical( i ) )
+   mass += pfb->get_row_multiplier( i );
+
+ return( mass > 0.0 ? mass : 0.0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MasterProblemBlock::get_aggregate_combination(
+                    int k , std::vector< std::pair< int , double > > & comb ,
+                    double eps , bool all_rows ) const
+{
+ comb.clear();
+ if( k < 0 || k >= int( HardCmps.size() ) )
+  return( false );
+
+ const auto * pfb =
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ if( ! pfb )
+  return( false );
+
+ auto & poly =
+  const_cast< PolyhedralFunctionBlock * >( pfb )->get_PolyhedralFunction();
+
+ // the rows with a positive multiplier, by slot, and the masses of the
+ // diagonal and of the vertical ones
+ std::vector< bool > vert;
+ double diag_mass = 0.0;
+ double vert_mass = 0.0;
+ for( int s = 0 ; s < int( slot_owner.size() ) ; ++s ) {
+  if( slot_owner[ s ] != k )
+   continue;
+  const auto loc = PolyhedralFunction::Index( slot_local[ s ] );
+  const double th = pfb->get_row_multiplier( loc );
+  if( ! ( th > 0.0 ) )
+   continue;
+  const bool v = poly.is_row_vertical( loc );
+  ( v ? vert_mass : diag_mass ) += th;
+  comb.emplace_back( s , th );
+  vert.push_back( v );
+  }
+
+ // a convex combination of the diagonal rows, with the vertical ones on the
+ // same scale if all_rows; else a convex one of the vertical rows
+ const bool vertical = ! ( diag_mass > eps );
+ const double mass = vertical ? vert_mass : diag_mass;
+ if( ! ( mass > eps ) ) {
+  comb.clear();
+  return( vertical );
+  }
+
+ std::size_t j = 0;
+ for( std::size_t i = 0 ; i < comb.size() ; ++i )
+  if( vertical ? vert[ i ] : ( all_rows || ! vert[ i ] ) )
+   comb[ j++ ] = { comb[ i ].first , comb[ i ].second / mass };
+ comb.resize( j );
+
+ return( vertical );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3163,6 +3310,60 @@ double MasterProblemBlock::get_stored_constant(
 
 /*--------------------------------------------------------------------------*/
 
+double MasterProblemBlock::refreshed_constant(
+                         int k , const std::vector< double > & Ai ,
+                         double raw , bool is_vert ) const
+{
+ // the same affine expression of get_stored_constant(), with g . x as
+ // hi + lo [see dot2()] and the terms summed by two_sum(); the dual MP
+ // stores - g
+ const double gsgn = IsPrimal ? 1.0 : -1.0;
+ const bool has_F = ( ! is_vert ) && ( k >= 0 ) &&
+                    ( k < int( f_F_at_x_bar.size() ) );
+ const bool has_dot = ( ! f_v2_form ) && ( is_vert || has_F );
+ double hi = 0.0 , lo = 0.0;
+ if( has_dot )
+  dot2( Ai , IsPrimal ? f_x_bar : cut_ref() , hi , lo );
+ hi *= gsgn;
+ lo *= gsgn;
+
+ // the stored constant is c_r raw + c_d ( g . x ) + c_F F_k
+ double c_r = 1.0 , c_d = 0.0 , c_F = 0.0;
+ if( is_vert )
+  c_d = has_dot ? 1.0 : 0.0;
+ else
+  if( IsPrimal ) {
+   if( has_F && ( ! f_v2_form ) ) {
+    c_d = 1.0;
+    c_F = -1.0;
+    }
+   }
+  else
+   if( has_F ) {
+    c_r = -1.0;
+    c_d = f_v2_form ? 0.0 : -1.0;
+    c_F = 1.0;
+    }
+
+ double sum = c_r * raw , err = 0.0 , e;
+ if( c_F != 0.0 ) {
+  two_sum( sum , c_F * f_F_at_x_bar[ k ] , sum , e );
+  err += e;
+  }
+ if( c_d != 0.0 ) {
+  two_sum( sum , c_d * hi , sum , e );
+  err += e + c_d * lo;
+  }
+ sum += err;
+
+ if( is_vert )
+  return( ( ( ! IsPrimal ) && IsConvex ) ? - sum : sum );
+
+ return( ( ( ! IsPrimal ) && ( ! IsConvex ) && has_F ) ? - sum : sum );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool MasterProblemBlock::is_stronger_constant(
                          int k , double old_constant , double new_constant ,
                          double tolerance ) const
@@ -3221,20 +3422,31 @@ bool MasterProblemBlock::is_subgradient( int k , int slot ) const
 
 /*--------------------------------------------------------------------------*/
 
+int MasterProblemBlock::get_vertical_count( int k ) const
+{
+ if( k < 0 || k >= int( HardCmps.size() ) )
+  return( 0 );
+ const auto pfb =
+  memo_cast< const PolyhedralFunctionBlock * >( HardCmps[ k ] );
+ if( ! pfb )
+  return( 0 );
+ auto & pf = const_cast< PolyhedralFunctionBlock * >( pfb )
+                 ->get_PolyhedralFunction();
+ const auto n = pf.get_nrows();
+ int total = 0;
+ for( PolyhedralFunction::Index i = 0 ; i < n ; ++i )
+  if( pf.is_row_vertical( i ) )
+   ++total;
+ return( total );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int MasterProblemBlock::get_vertical_count( void ) const
 {
  int total = 0;
- for( const auto * b : HardCmps ) {
-  const auto pfb = memo_cast< const PolyhedralFunctionBlock * >( b );
-  if( ! pfb )
-   continue;
-  auto & pf = const_cast< PolyhedralFunctionBlock * >( pfb )
-                  ->get_PolyhedralFunction();
-  const auto n = pf.get_nrows();
-  for( PolyhedralFunction::Index i = 0 ; i < n ; ++i )
-   if( pf.is_row_vertical( i ) )
-    ++total;
-  }
+ for( int k = 0 ; k < int( HardCmps.size() ) ; ++k )
+  total += get_vertical_count( k );
  return( total );
  }
 
@@ -3253,23 +3465,8 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
       easy_k >= int( EasyCmps_SB.size() ) )
    return( Inf< double >() );
 
-  double value = 0.0;
-  std::function< void( Block * ) > add_objectives =
-   [ & value , & add_objectives ]( Block * block ) {
-    if( ! block )
-     return;
-
-    if( auto * obj = memo_cast< RealObjective * >(
-                                              block->get_objective() ) ) {
-     obj->compute();
-     value += obj->value();
-     }
-
-    for( auto * sub_block : block->get_nested_Blocks() )
-     add_objectives( sub_block );
-    };
-
-  add_objectives( easy_block( easy_k ) );
+  // each Objective with its weight as seen from the master
+  double value = weighted_objective_value( easy_block( easy_k ) );
 
   const auto d = get_d_vector();
   auto * lbf = EasyCmps[ easy_k ];
@@ -3300,6 +3497,12 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
   // the easy value in those same internal units.
   return( IsConvex ? - value : value );
   }
+
+ // k is the index among all the components, that of the hard ones is the
+ // position among them [see configure()]
+ if( ( k >= 0 ) && ( k < int( IsEasyCmp.size() ) ) )
+  k = int( std::count( IsEasyCmp.cbegin() , IsEasyCmp.cbegin() + k ,
+                       false ) );
 
  if( IsPrimal ) {
   // primal linearized rep: every hard component k owns its own epigraph
@@ -3355,17 +3558,19 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
     sum += f_rho[ j ] * ( f_x_bar[ j ] * d[ j ] + d[ j ] * d[ j ] / 2.0 );
    }
 
+  // the model is max{ f_B , LB }: a Solver of the master that gives the
+  // v^k of the pieces alone, with the global lower bound row active above
+  // them, leaves the value of the model at that of the row
+  if( IsConvex && std::isfinite( f_global_LB_xbar ) )
+   sum = std::max( sum , global_LB_displacement() );
+
   return( sum );
   }
 
  // dual MP: v*[k] is the cutting-plane model's *predicted decrease*,
- // not the aggregated linearization error Sigma_k. In the proximal case
- // d* = -t z*, while in the pure-level case Var_z stores eta z* and hence
- // d* = -eta z*. The scalar below is therefore the displacement mass that
- // converts the normalized aggregate z* into the actual step [see
- // aggregate_mass()].
- const double step_scale = uses_pure_level_aggregation()
-                           ? aggregate_mass() : t_stab * aggregate_mass();
+ // not the aggregated linearization error Sigma_k; d* = - t~ z*, with z*
+ // the normalized aggregate [see get_step_scale()]
+ const double step_scale = get_step_scale();
  auto has_model_row = [ this ]( int kk ) -> bool {
   if( kk < 0 || kk >= int( HardCmps.size() ) )
    return( false );
@@ -3409,13 +3614,11 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
   if( ! has_model_row( kk ) )
    return( Inf< double >() );
 
- // total v* = -( Sigma + step_scale ||z*||^2 ), with step_scale equal to
- // t in proximal mode and eta in pure-level mode; with the trust region the
- // stabilization contributes t || z* ||_1 instead [see
- // get_conjugate_stabilization()]
+ // total v* = -( Sigma + t~ ||z*||^2 ); with the trust region d* is not a
+ // multiple of z*, and v* = < z* , d* > - Sigma, i.e., - ( Sigma +
+ // t || z* ||_1 ) at the optimum [see get_conjugate_stabilization()]
  if( has_trust_region() )
-  return( - ( get_aggregated_alpha( -1 ) +
-              get_lambda() * get_conjugate_stabilization( t_stab ) ) );
+  return( get_Gid_aggregate() - get_aggregated_alpha( -1 ) );
 
  return( - ( get_aggregated_alpha( -1 ) +
              step_scale * get_dual_norm_squared() ) );
@@ -3447,54 +3650,7 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
   // A quadratic 0-th component adds its gradient rho * ( x_bar + d* ) at
   // the solution [see set_zeroth_quadratic()], with the mass of b.
   out = get_d_vector();
-  std::vector< double > agg( NumVars , 0.0 );
-  if( int( f_linear_part.size() ) == NumVars ) {
-   // b has the mass lambda of the rows, less than one when the global
-   // lower bound row takes some of it
-   const double lambda = get_lambda();
-   for( int j = 0 ; j < NumVars ; ++j )
-    agg[ j ] = lambda * f_linear_part[ j ];
-   }
-  if( ( int( f_rho.size() ) == NumVars ) &&
-      ( int( f_x_bar.size() ) == NumVars ) ) {
-   const double lambda = get_lambda();
-   for( int j = 0 ; j < NumVars ; ++j )
-    agg[ j ] += lambda * f_rho[ j ] * ( f_x_bar[ j ] + out[ j ] );
-   }
-  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-   const auto zk = get_aggregated_subgradient( k );
-   for( int j = 0 ; j < std::min( NumVars , int( zk.size() ) ) ; ++j )
-    agg[ j ] += zk[ j ];
-   }
-  // the dual value is the coefficient of the row in the Lagrangian of a
-  // minimization, hence of the opposite sign in a maximization
-  const double sgn = IsConvex ? 1.0 : -1.0;
-  for( const auto & row : EasyBBFRows ) {
-   const double pi = sgn * row.cns->get_dual();
-   if( pi == 0.0 )
-    continue;
-   for( int j = 0 ; j < std::min( NumVars , int( row.A_row.size() ) ) ; ++j )
-    agg[ j ] += pi * row.A_row[ j ];
-   }
-  // the linear constraints are rows of the feasible set, not of the model:
-  // what is balanced against the box is the aggregate plus their part of
-  // the normal cone, i.e., A_i times their multiplier
-  if( LinCns.size() == f_lc_A.size() ) {
-   Index i = 0;
-   for( const auto & row : LinCns ) {
-    const double pi = sgn * row.get_dual();
-    if( pi != 0.0 )
-     for( const auto & [ j , a ] : f_lc_A[ i ] )
-      agg[ j ] += pi * a;
-    ++i;
-    }
-   }
-  // and so are the rows binding the hosted Block, where d_j has -1
-  if( HostCns.size() == Index( NumVars ) ) {
-   Index j = 0;
-   for( const auto & row : HostCns )
-    agg[ j++ ] -= sgn * row.get_dual();
-   }
+  const auto agg = primal_rows_aggregate();
 
   for( Index j = 0 ; j < Index( NumVars ) ; ++j ) {
    double lhs , rhs;
@@ -3518,8 +3674,9 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
 
  if( IsPrimal ) {
   // In primal form, stationarity of the stabilized master gives
-  // z* + d*/t = 0. This recovers the complete essential subgradient,
-  // including the linear part and active-domain/box multipliers.
+  // z* + d* / t~ = 0 [see get_step_scale()]. This recovers the complete
+  // essential subgradient, including the linear part and active-domain/box
+  // multipliers.
   out = get_d_vector();
 
   if( StblType == kLevel && ! has_initial_level_objective() ) {
@@ -3534,11 +3691,14 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
    return( out );
    }
 
-  if( t_stab > 0.0 &&
+  // with the level row too the rows have the mass 1 + eta, and z* is
+  // normalized as in the dual form [see get_step_scale()]
+  const double scale = get_step_scale();
+  if( ( scale > 0.0 ) &&
       ( StblType == kProximal || StblType == kDoublyStabilized ||
         StblType == kLevel ) )
    for( auto & zj : out )
-    zj = - zj / t_stab;
+    zj = - zj / scale;
   else
    std::fill( out.begin() , out.end() , 0.0 );
   return( out );
@@ -3580,6 +3740,140 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+std::vector< double > MasterProblemBlock::primal_rows_aggregate( void ) const
+{
+ // the raw combination of the rows of the primal MP, i.e., aggregate_mass()
+ // times z* = - d* / t~ [see get_step_scale()]: b and rho with the mass
+ // lambda of the rows of each component (less than one when the global
+ // lower bound row takes some of it), the aggregates of the B^k (which
+ // get_aggregated_subgradient() divides by the mass of the rows of the
+ // component [see get_component_mass()]), the absorbed rows of the
+ // BendersBFunction, the linear constraints and the rows binding the hosted
+ // Block
+ const auto d = get_d_vector();
+ std::vector< double > agg( NumVars , 0.0 );
+ const double lambda = get_lambda();
+ if( int( f_linear_part.size() ) == NumVars )
+  for( int j = 0 ; j < NumVars ; ++j )
+   agg[ j ] = lambda * f_linear_part[ j ];
+ if( ( int( f_rho.size() ) == NumVars ) &&
+     ( int( f_x_bar.size() ) == NumVars ) && ( int( d.size() ) == NumVars ) )
+  for( int j = 0 ; j < NumVars ; ++j )
+   agg[ j ] += lambda * f_rho[ j ] * ( f_x_bar[ j ] + d[ j ] );
+ for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
+  const double mk = get_component_mass( k );
+  const double zk_mass = ( ( mk != 1.0 ) && ( mk > 0.0 ) ) ? mk : 1.0;
+  const auto zk = get_aggregated_subgradient( k );
+  for( int j = 0 ; j < std::min( NumVars , int( zk.size() ) ) ; ++j )
+   agg[ j ] += zk_mass * zk[ j ];
+  }
+ // the dual value is the coefficient of the row in the Lagrangian of a
+ // minimization, hence of the opposite sign in a maximization
+ const double sgn = IsConvex ? 1.0 : -1.0;
+ for( const auto & row : EasyBBFRows ) {
+  const double pi = sgn * row.cns->get_dual();
+  if( pi == 0.0 )
+   continue;
+  for( int j = 0 ; j < std::min( NumVars , int( row.A_row.size() ) ) ; ++j )
+   agg[ j ] += pi * row.A_row[ j ];
+  }
+ // the linear constraints are rows of the feasible set, not of the model:
+ // what is balanced against the box is the aggregate plus their part of
+ // the normal cone, i.e., A_i times their multiplier
+ if( LinCns.size() == f_lc_A.size() ) {
+  Index i = 0;
+  for( const auto & row : LinCns ) {
+   const double pi = sgn * row.get_dual();
+   if( pi != 0.0 )
+    for( const auto & [ j , a ] : f_lc_A[ i ] )
+     agg[ j ] += pi * a;
+   ++i;
+   }
+  }
+ // and so are the rows binding the hosted Block, where d_j has -1
+ if( HostCns.size() == Index( NumVars ) ) {
+  Index j = 0;
+  for( const auto & row : HostCns )
+   agg[ j++ ] -= sgn * row.get_dual();
+  }
+ return( agg );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MasterProblemBlock::get_box_multipliers( std::vector< double > & lo ,
+                                              std::vector< double > & up )
+ const
+{
+ lo.assign( NumVars , 0.0 );
+ up.assign( NumVars , 0.0 );
+ // the sides of [ L , U ], not those of the trust region
+ const auto has_L = [ this ]( Index j ) {
+  return( ( j < f_L.size() ) && std::isfinite( f_L[ j ] ) &&
+          ( ! trust_region_side( j , true ) ) );
+  };
+ const auto has_U = [ this ]( Index j ) {
+  return( ( j < f_U.size() ) && std::isfinite( f_U[ j ] ) &&
+          ( ! trust_region_side( j , false ) ) );
+  };
+
+ if( ! IsPrimal ) {
+  // z* - lambda b + s^+ - s^- - ... = 0 [see CreateDualMP()]: the rows are
+  // z* + s^+ - s^-, divided by the mass as z* is [see get_z_vector()]
+  const double mass = aggregate_mass();
+  const double scale = ( mass != 1.0 ) ? mass : 1.0;
+  if( ! ( ( scale > 0.0 ) && std::isfinite( scale ) ) )
+   return( false );
+  const auto n = std::min( { Index( NumVars ) ,
+                             Index( Var_s_plus_idx.size() ) ,
+                             Index( Var_s_minus_idx.size() ) } );
+  for( Index j = 0 ; j < n ; ++j ) {
+   if( has_L( j ) )
+    lo[ j ] = std::max( 0.0 , Var_s_plus_idx[ j ]->get_value() ) / scale;
+   if( has_U( j ) )
+    up[ j ] = std::max( 0.0 , Var_s_minus_idx[ j ]->get_value() ) / scale;
+   }
+  return( true );
+  }
+
+ // primal form: the raw aggregate of the rows has the mass lambda + r = 1
+ // under the proximal stabilization and under the trust region, and they
+ // are the only cases done
+ if( ! ( ( StblType == kTrustRegion ) ||
+         ( ( StblType == kProximal ) && ( t_stab > 0.0 ) &&
+           std::isfinite( t_stab ) ) ) )
+  return( false );
+
+ const auto d = get_d_vector();
+ const auto z = get_z_vector();
+ if( ( int( d.size() ) != NumVars ) || ( int( z.size() ) != NumVars ) )
+  return( false );
+ const auto agg = primal_rows_aggregate();
+
+ for( Index j = 0 ; j < Index( NumVars ) ; ++j ) {
+  double lhs , rhs;
+  primal_box( j , lhs , rhs );
+  if( f_v2_form ) {  // the box is in the frame of x, d* is not
+   lhs -= f_x_bar[ j ];
+   rhs -= f_x_bar[ j ];
+   }
+  const double tol = 1e-9 * std::max( { 1.0 , std::abs( lhs ) ,
+                                        std::abs( rhs ) } );
+  // by stationarity the rows are z* plus minus the normal of the box
+  const double w = agg[ j ] - z[ j ];
+  if( std::isfinite( lhs ) && ( d[ j ] <= lhs + tol ) ) {
+   if( has_L( j ) )
+    lo[ j ] = std::max( 0.0 , w );
+   }
+  else
+   if( std::isfinite( rhs ) && ( d[ j ] >= rhs - tol ) && has_U( j ) )
+    up[ j ] = std::max( 0.0 , - w );
+  }
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 std::vector< double >
 MasterProblemBlock::get_aggregated_subgradient( int k ) const
 {
@@ -3610,8 +3904,10 @@ MasterProblemBlock::get_aggregated_subgradient( int k ) const
     ->get_PolyhedralFunction().get_A();
  const double row_sign = IsPrimal ? 1.0 : -1.0;
 
- const double level_eta = uses_pure_level_aggregation()
-                          ? get_level_multiplier() : get_lambda();
+ // the combination is convex once divided by the mass of the rows of the
+ // component, which is lambda, or the multiplier of the level row in pure
+ // level, up to the errors of the multipliers [see get_component_mass()]
+ const double level_eta = get_component_mass( k );
  const bool normalize_level_theta = ( level_eta != 1.0 );
  if( normalize_level_theta && level_eta <= 0.0 )
   return( out );
@@ -3620,11 +3916,8 @@ MasterProblemBlock::get_aggregated_subgradient( int k ) const
   double theta =
    pfb->get_row_multiplier( PolyhedralFunctionBlock::Index( i ) );
 
-  if( normalize_level_theta ) {
-   // Pure-level theta values are level-multiplier masses, so divide by eta
-   // before forming the aggregate cut in both primal and dual master forms.
+  if( normalize_level_theta )
    theta /= level_eta;
-   }
 
   if( theta == 0.0 )
    continue;
@@ -3657,9 +3950,12 @@ std::vector< double > MasterProblemBlock::get_d_vector( void ) const
 
  if( uses_pure_level_aggregation() ) {
   // In pure level Var_z already stores eta z*, so the physical step is
-  // d* = -eta z* = -Var_z rather than the proximal -t z* identity.
+  // d* = -eta z* = -Var_z rather than the proximal -t z* identity; with
+  // lambda fixed the master is the proximal one with the step scale t eta
+  // [see is_lambda_fixed()], whence d* = -t Var_z.
+  const double ts = is_lambda_fixed() ? t_stab : 1.0;
   for( const auto & zj : Var_z )
-   out.push_back( - zj.get_value() );
+   out.push_back( - ts * zj.get_value() );
   return( out );
   }
 
@@ -3880,18 +4176,16 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   throw( std::domain_error(
     "MasterProblemBlock: no normalized level aggregate" ) );
  if( IsPrimal ) {
-  // The primal master directly provides d* and the model decrease v*. For
-  // every component the aggregate-cut identity is
-  //     v*[k] = < z*[k] , d* > - Sigma*[k].
-  // Using it here automatically includes horizontal lower-bound mass and
-  // vertical/domain multipliers without exposing their abstract dual objects.
-  //
-  // With a level row next to the proximal term the multipliers of the rows
-  // of each component sum to mu = 1 + eta and z* = - d* / t is their raw
-  // combination, so the identity reads < z*[k] , d* > = mu v*[k] + Sigma*[k]
-  // with the same raw Sigma* the dual form sums row by row; reading it with
-  // mu = 1 would give Sigma* - ( mu - 1 ) v*, i.e., a smaller aggregate error
-  // than the true one. In pure level z* is already normalized, and mu = 1.
+  // The primal master directly provides d* and the model decrease v*. The
+  // multipliers of the rows of component k sum to the mass lambda (that of
+  // the lower bound gamma_k included), and by complementary slackness
+  //     sum_i theta_i ( g_i d* - e_i ) - gamma_k ( F_k( x_bar ) - LB_k )
+  //       = lambda v*[k] ,
+  // i.e., < z*[k] , d* > = v*[k] + Sigma*[k] with z*[k] and Sigma*[k] both
+  // divided by lambda, as get_aggregated_subgradient() is [see
+  // aggregate_mass()]; this includes the mass of the lower bound and of the
+  // vertical rows without reading their multipliers. In pure level the mass
+  // is that of the level row, by which get_aggregated_subgradient() divides.
   const auto d = get_d_vector();
   const double mu = get_lambda();
 
@@ -3901,14 +4195,21 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
    double zd = 0.0;
    for( std::size_t j = 0 ; j < n ; ++j )
     zd += zk[ j ] * d[ j ];
-   return( zd - mu * get_FiBLambda( k ) );
+   return( zd - get_FiBLambda( k ) );
    }
 
-  // the global lower bound row, LB <= b*d + sum_k v^k, is the horizontal
-  // linearization at LB: no subgradient, the linearization error
-  // F( x_bar ) - LB, i.e., minus LB in the frame of the stability centre
-  return( get_Gid_aggregate() - mu * get_FiBLambda() -
-          get_r() * global_LB_displacement() );
+  // the total is that of the combination of the rows with their
+  // multipliers, < mass z* , d* > = lambda v* + r ( LB - F( x_bar ) ) +
+  // mass Sigma*, divided by the mass of all of them as z* is [see
+  // get_z_vector()]; the global lower bound row, LB <= b*d + sum_k v^k, is
+  // the horizontal linearization at LB: no subgradient, the linearization
+  // error F( x_bar ) - LB, i.e., minus LB in the frame of the stability
+  // centre
+  const double mass = aggregate_mass();
+  if( ! ( mass > 0.0 ) )
+   return( 0.0 );
+  return( get_Gid_aggregate() - mu * get_FiBLambda() / mass -
+          get_r() * global_LB_displacement() / mass );
   }
 
  // b[i] is stored in the physical PolyhedralFunction units. The multiplier
@@ -3946,6 +4247,8 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   for( std::size_t i = 0 ; i < b.size() ; ++i ) {
    const double theta =
     pfb->get_row_multiplier( PolyhedralFunction::Index( i ) );
+   if( theta == 0.0 )
+    continue;
    s += theta * ( IsConvex ? b[ i ] : - b[ i ] );
    if( ( iterate || lazy ) && i < A.size() ) {
     const auto & Ai = A[ i ];
@@ -3968,9 +4271,7 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   if( ! normalize )
    return( s );
 
-  if( const double mass = uses_pure_level_aggregation()
-                          ? get_level_multiplier() : get_lambda() ;
-      mass != 1.0 )
+  if( const double mass = get_component_mass( kk ) ; mass != 1.0 )
    // the theta and gamma masses are scaled by the mass of the rows in the
    // dual form, so divide here to leave Sigma the normalized aggregated
    // linearization error
@@ -4036,28 +4337,14 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
         "MasterProblemBlock::get_aggregated_alpha: easy-component "
         "contribution requires positive aggregate mass" ) );
 
+  // each Objective with its weight as seen from the master
   double easy_value = 0.0;
-  std::function< void( Block * ) > add_objectives =
-   [ & easy_value , & add_objectives ]( Block * block ) {
-    if( ! block )
-     return;
-
-    if( auto * obj = memo_cast< RealObjective * >(
-                                              block->get_objective() ) ) {
-     obj->compute();
-     easy_value += obj->value();
-     }
-
-    for( auto * sub_block : block->get_nested_Blocks() )
-     add_objectives( sub_block );
-    };
-
   for( Index easy_k = 0 ; easy_k < EasyCmps.size() ; ++easy_k ) {
    if( easy_k >= EasyCmps_SB.size() )
     throw( std::logic_error(
          "MasterProblemBlock::get_aggregated_alpha: missing easy Block" ) );
 
-   add_objectives( easy_block( easy_k ) );
+   easy_value += weighted_objective_value( easy_block( easy_k ) );
    auto * lbf = EasyCmps[ easy_k ];
    for( Index i = 0 ; i < lbf->get_num_active_var() ; ++i ) {
     const Index j = easy_local_to_global( easy_k , i );
@@ -4472,6 +4759,64 @@ void MasterProblemBlock::refresh_box_coordinate( Index j ,
 
 /*--------------------------------------------------------------------------*/
 
+void MasterProblemBlock::refresh_box( Range rng , DQuadFunction * dqf ,
+                                      ModParam issueMod )
+{
+ rng.second = std::min( rng.second , Index( NumVars ) );
+ if( rng.second <= rng.first )
+  return;
+
+ if( IsPrimal ) {
+  for( Index j = rng.first ; j < rng.second ; ++j )
+   refresh_box_coordinate( j , nullptr , issueMod );
+  return;
+  }
+
+ if( ( ! dqf ) || ( s_plus_obj_idx.size() < rng.second ) ||
+     ( s_minus_obj_idx.size() < rng.second ) )
+  return;
+
+ const double sgn = IsConvex ? -1.0 : 1.0;
+ auto set_side = [ issueMod ]( ColVariable * s , bool finite ) {
+  if( s->is_fixed() != finite )
+   return;
+  if( ! finite )
+   s->set_value( 0.0 );
+  s->is_fixed( ! finite , issueMod );
+  };
+
+ // the terms that change, in one Modification of the same family as the
+ // one of refresh_box_coordinate(), the quadratic coefficient being 0
+ std::vector< DQuadFunction::Coefficient > lin , quad;
+ Subset nms;
+ auto set_coeff = [ & ]( int i , double c ) {
+  if( dqf->get_linear_coefficient( DQuadFunction::Index( i ) ) == c )
+   return;
+  lin.push_back( c );
+  quad.push_back( 0.0 );
+  nms.push_back( Index( i ) );
+  };
+
+ for( Index j = rng.first ; j < rng.second ; ++j ) {
+  double lower , upper;
+  primal_box( j , lower , upper );
+
+  const bool has_L = std::isfinite( lower );
+  set_side( Var_s_plus_idx[ j ] , has_L );
+  set_coeff( s_plus_obj_idx[ j ] , has_L ? sgn * lower : 0.0 );
+
+  const bool has_U = std::isfinite( upper );
+  set_side( Var_s_minus_idx[ j ] , has_U );
+  set_coeff( s_minus_obj_idx[ j ] , has_U ? - sgn * upper : 0.0 );
+  }
+
+ if( ! nms.empty() )
+  dqf->modify_terms( quad.cbegin() , lin.cbegin() , std::move( nms ) ,
+                     false , issueMod );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void MasterProblemBlock::set_box( const std::vector< double > & L ,
                                   const std::vector< double > & U )
 {
@@ -4528,8 +4873,8 @@ void MasterProblemBlock::set_box( const std::vector< double > & L ,
 
  if( IsPrimal ) {
   auto chnl = open_channel();
-  for( Index j = 0 ; j < Index( NumVars ) ; ++j )
-   refresh_box_coordinate( j , nullptr , make_par( eModBlck , chnl ) );
+  refresh_box( Range( 0 , Index( NumVars ) ) , nullptr ,
+               make_par( eModBlck , chnl ) );
   close_channel( chnl );
   issue_box_modifications();
   // which coordinates are binary may have changed
@@ -4541,8 +4886,8 @@ void MasterProblemBlock::set_box( const std::vector< double > & L ,
  auto dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
                 : nullptr;
  auto chnl = open_channel();
- for( Index j = 0 ; j < Index( NumVars ) ; ++j )
-  refresh_box_coordinate( j , dqf , make_par( eModBlck , chnl ) );
+ refresh_box( Range( 0 , Index( NumVars ) ) , dqf ,
+              make_par( eModBlck , chnl ) );
  close_channel( chnl );
 
  issue_box_modifications();
@@ -4600,8 +4945,7 @@ void MasterProblemBlock::set_box( std::vector< double > L ,
   }
  // see set_box() above for why the Modification travel in a channel
  auto chnl = open_channel();
- for( Index j = range.first ; j < range.second ; ++j )
-  refresh_box_coordinate( j , dqf , make_par( eModBlck , chnl ) );
+ refresh_box( range , dqf , make_par( eModBlck , chnl ) );
  close_channel( chnl );
 
  if( anyone_there_for( Modification::eModPhys ) ) {
@@ -4828,6 +5172,14 @@ void MasterProblemBlock::set_reference(
  const std::vector< double > old_x_bar = f_x_bar;
  const std::vector< double > old_F     = f_F_at_x_bar;
 
+ // a value that is not finite is no reference: the component keeps the
+ // old one, so that inf - inf never reaches a stored constant
+ std::vector< double > F = F_at_x_bar;
+ for( std::size_t k = 0 ; k < F.size() ; ++k )
+  if( ! std::isfinite( F[ k ] ) )
+   F[ k ] = ( k < old_F.size() ) && std::isfinite( old_F[ k ] )
+            ? old_F[ k ] : 0.0;
+
  auto issue_reference_mod = [ this ]( void ) {
   if( anyone_there_for( Modification::eModPhys ) )
    add_Modification( std::make_shared< MasterProblemMod >(
@@ -4883,7 +5235,7 @@ void MasterProblemBlock::set_reference(
   f_x_ref = f_x_bar;
 
  // commit the new per-component reference values
- f_F_at_x_bar = F_at_x_bar;
+ f_F_at_x_bar = F;
 
  // Shift every cut's stored constant to track the moving reference.
  //  displacement form ( f_v2_form == 0 ): the stored full lin-error
@@ -4899,103 +5251,106 @@ void MasterProblemBlock::set_reference(
  //    per-component delta dF = F_new - F_old with NO per-cut dot product.
  // Vertical rows in iterate form remain raw and receive no shift. Every B^k
  // is walked once, and the update is invisible to the caller.
- /* Every cut of every component has its constant shifted here, i.e., one
-  * Modification per cut at every move of the reference: they travel in one
-  * channel, so that a Solver with a batched form of the change executes the
-  * whole walk in one go rather than one cut at a time. */
- auto chnl = open_channel();
- const auto cpar = make_par( eModBlck , chnl );
-
+ /* The new constants of the rows of a component are written by one
+  * Modification [see PolyhedralFunction::modify_constants()], and the
+  * product with the move is skipped when the reference has not moved, as
+  * after a null step. Every f_alpha_refresh moves they are recomputed from
+  * the raw ones instead [see set_alpha_refresh()]. */
+ const bool had_ref = ( old_x_bar.size() == f_x_bar.size() );
  if( IsPrimal ) {
-  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
-   if( ! pfb )
-    continue;
-   auto & poly = pfb->get_PolyhedralFunction();
-
-   if( ! f_v2_form && old_x_bar.size() == f_x_bar.size() ) {
-    const double dF = ( k < int( old_F.size() ) )
-                      ? ( F_at_x_bar[ k ] - old_F[ k ] )
-                      : F_at_x_bar[ k ];
-    const auto & A = poly.get_A();
-    const auto b = poly.get_b();
-    for( PolyhedralFunction::Index i = 0 ; i < b.size() ; ++i ) {
-     double dot = 0.0;
-     if( i < A.size() ) {
-      const auto & Ai = A[ i ];
-      const std::size_t n = std::min( Ai.size() , f_x_bar.size() );
-      for( std::size_t j = 0 ; j < n ; ++j )
-       dot += Ai[ j ] * ( f_x_bar[ j ] - old_x_bar[ j ] );
-      }
-     const double delta = poly.is_row_vertical( i ) ? dot : dot - dF;
-     if( delta != 0.0 )
-      poly.modify_constant( i , b[ i ] + delta , cpar );
-     }
-    }
-
-   // Refresh finite native lower bounds from their cached physical value.
-   // Absent bounds may be temporary fictitious bounds the caller manages.
-   if( k < int( f_LB_raw.size() ) && std::isfinite( f_LB_raw[ k ] ) )
-    poly.modify_bound( get_stored_constant( k , {} , f_LB_raw[ k ] , false ) );
+  dxbar.clear();
+  if( had_ref && ( ! f_v2_form ) && ( old_x_bar != f_x_bar ) ) {
+   dxbar.resize( f_x_bar.size() );
+   for( std::size_t j = 0 ; j < f_x_bar.size() ; ++j )
+    dxbar[ j ] = f_x_bar[ j ] - old_x_bar[ j ];
    }
-  close_channel( chnl );
-  issue_reference_mod();
-  return;
+  }
+ else
+  if( std::all_of( dxbar.begin() , dxbar.end() ,
+                   []( double v ) { return( v == 0.0 ); } ) )
+   dxbar.clear();
+
+ bool exact = false;
+ if( had_ref && ( f_alpha_refresh > 0 ) &&
+     ( ++f_ref_moves >= f_alpha_refresh ) ) {
+  exact = true;
+  f_ref_moves = 0;
   }
 
- for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
-  if( old_x_bar.size() != f_x_bar.size() )
-   break;  // first ever set_reference; old_x_bar empty, nothing to shift
+ // the shift of the stored constant of row i of component k: in the
+ // displacement form A_i . dx plus, unless the row is vertical, - dF in
+ // the primal MP and dF in the dual one, all times the sense of the dual
+ // MP; in the iterate form only the dF of the dual MP
+ const double sense = IsPrimal ? 1.0 : ( IsConvex ? 1.0 : -1.0 );
+ auto new_constants = [ & ]( int k , PolyhedralFunction & poly ,
+                             std::vector< double > & nb ) -> bool {
+  const auto & A = poly.get_A();
+  const auto & b = poly.get_b();
+  nb.assign( b.begin() , b.end() );
+  if( ! had_ref )
+   return( false );
 
+  const double dF = ( k < int( old_F.size() ) )
+                    ? ( F[ k ] - old_F[ k ] ) : F[ k ];
+  const bool with_dF = ( ! IsPrimal ) || ( ! f_v2_form );
+  const auto & lts = local_to_slot[ k ];
+  bool changed = false;
+  for( std::size_t i = 0 ; i < nb.size() ; ++i ) {
+   const bool is_vert =
+    poly.is_row_vertical( PolyhedralFunction::Index( i ) );
+   if( exact ) {
+    const int slot = i < lts.size() ? lts[ i ] : -1;
+    if( ( slot >= 0 ) && ( slot < int( f_raw_alpha.size() ) ) &&
+        ( ! std::isnan( f_raw_alpha[ slot ] ) ) ) {
+     nb[ i ] = refreshed_constant( k , A[ i ] , f_raw_alpha[ slot ] ,
+                                   is_vert );
+     changed |= ( nb[ i ] != b[ i ] );
+     continue;
+     }
+    }
+   double dx_dot = 0.0;
+   if( ! dxbar.empty() ) {
+    const auto & Ai = A[ i ];
+    const std::size_t n = std::min( Ai.size() , dxbar.size() );
+    for( std::size_t j = 0 ; j < n ; ++j )
+     dx_dot += Ai[ j ] * dxbar[ j ];
+    }
+   double delta = dx_dot;
+   if( ! is_vert && with_dF )
+    delta += IsPrimal ? - dF : dF;
+   delta *= sense;
+   if( delta == 0.0 )
+    continue;
+   nb[ i ] += delta;
+   changed = true;
+   }
+  return( changed );
+  };
+
+ auto chnl = open_channel();
+ const auto cpar = make_par( eModBlck , chnl );
+ std::vector< double > nb;
+
+ for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
   auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
   if( ! pfb )
    continue;
   auto & poly = pfb->get_PolyhedralFunction();
-  const auto & A = poly.get_A();
-  const auto & b = poly.get_b();
 
-  const double dF = ( k < int( old_F.size() ) )
-                    ? ( F_at_x_bar[ k ] - old_F[ k ] )
-                    : F_at_x_bar[ k ];
+  if( new_constants( k , poly , nb ) )
+   poly.modify_constants( nb , Range( 0 , nb.size() ) , cpar );
 
-  // Walk every row. Diagonals receive dF plus the geometric shift; verticals
-  // receive only the geometric shift when their stored x_ref is re-aligned.
-  for( std::size_t i = 0 ; i < b.size() ; ++i ) {
-   const bool is_vert =
-    poly.is_row_vertical( PolyhedralFunction::Index( i ) );
-   double dx_dot = 0.0;
-   if( ! dxbar.empty() ) {  // displacement g-shift ( x_bar - old_x_bar, or
-    const auto & Ai = A[ i ];          // x_bar - x_ref under a lazy reference;
-    const std::size_t n = std::min( Ai.size() , dxbar.size() );  // empty when
-    for( std::size_t j = 0 ; j < n ; ++j )     // deferred or iterate form )
-     dx_dot += Ai[ j ] * dxbar[ j ];
-    }
-   /* The stored constant of a vertical row follows the sense of the master
-    * exactly as a diagonal one does [see get_stored_constant()], so its
-    * geometric shift carries the same sign factor: without it the constant
-    * of every vertical row moves the wrong way at each reference change,
-    * and after one move the row states the opposite half-space. */
-
-   const double delta = ( IsConvex ? 1.0 : -1.0 ) *
-                        ( is_vert
-                          ? ( ( ( ! f_v2_form ) && ( ! dxbar.empty() ) )
-                              ? dx_dot : 0.0 )
-                          : ( dF + dx_dot ) );
-   if( delta == 0.0 )
-    continue;
-   poly.modify_constant( PolyhedralFunction::Index( i ) , b[ i ] + delta ,
-                         cpar );
-   }
-
-  // also refresh the per-cmp gamma * ( F_k(x_bar) - LB ) coefficient: the
-  // raw LB^k is invariant under the reference move, only the ( F - LB )
-  // linearization-error form changes (same frame as set_LB and the diagonal
-  // cuts). Skip when the bound is genuinely absent (raw == -INF)
-  if( k < int( f_LB_raw.size() ) ) {
-   const double LB_raw = f_LB_raw[ k ];
-   if( std::isfinite( LB_raw ) )
-    poly.modify_bound( ( IsConvex ? 1.0 : -1.0 ) *
-                       ( F_at_x_bar[ k ] - LB_raw ) );
+  // the raw LB^k does not move with the reference, its stored form does
+  // (the frame of set_LB() and of the diagonal cuts); an absent bound
+  // (raw == -INF) may be a fictitious one the caller manages
+  if( ( k < int( f_LB_raw.size() ) ) && std::isfinite( f_LB_raw[ k ] ) ) {
+   if( IsPrimal )
+    poly.modify_bound( get_stored_constant( k , {} , f_LB_raw[ k ] ,
+                                            false ) );
+   else
+    if( had_ref )
+     poly.modify_bound( ( IsConvex ? 1.0 : -1.0 ) *
+                        ( F[ k ] - f_LB_raw[ k ] ) );
    }
   }
 
@@ -5029,14 +5384,7 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
 
  // record the new stability centre: every linearization-error translation
  // (add_cut / modify_cut / modify_alpha incoming_b, the set_reference cut
- // shift, get_aggregated_alpha's z . x_bar reconstruction) reads f_x_bar,
- // so it MUST track the actual centre. Without this assignment f_x_bar
- // stayed pinned at its zero-initialised value and every translation
- // silently assumed x_bar == 0: harmless while the centre never leaves the
- // origin (the unbounded instances), but as soon as a finite optimum makes
- // the centre move the cut shift dropped its geometric A . (x_bar_new -
- // x_bar_old) term, producing negative (invalid) stored linearization
- // errors and a corrupted master
+ // shift, get_aggregated_alpha's z . x_bar reconstruction) reads f_x_bar
  f_x_bar = x_bar;
 
  // refresh the absorbed BendersBFunction RowConstraints (primal MP):
@@ -5050,15 +5398,15 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
   if( f_v2_form || ( ! f_rho.empty() ) )
    f_primal_objective_dirty = true;
 
-  // the box moves with x_bar in translated form, and with the trust region
+  // the box moves with x_bar in translated form, and with the trust region:
+  // two sides per coordinate, in one channel
   if( ( ( ! f_v2_form ) || ( StblType == kTrustRegion ) ) &&
-      ( int( Bounds_d.size() ) == NumVars ) )
-   for( int j = 0 ; j < NumVars ; ++j ) {
-    double lhs , rhs;
-    primal_box( Index( j ) , lhs , rhs );
-    Bounds_d_idx[ j ]->set_lhs( lhs );
-    Bounds_d_idx[ j ]->set_rhs( rhs );
-    }
+      ( int( Bounds_d.size() ) == NumVars ) ) {
+   auto chnl = open_channel();
+   refresh_box( Range( 0 , Index( NumVars ) ) , nullptr ,
+                make_par( eModBlck , chnl ) );
+   close_channel( chnl );
+   }
 
   // and so do the local branching, the linear constraints and the
   // absorbed BendersBFunction rows
@@ -5111,20 +5459,35 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad_coeff = has_quad ? - sgn * ( ( true_level || z_scaled() )
+ const double quad_coeff = has_quad ? - sgn * ( ( ( true_level &&
+                                                    ! is_lambda_fixed() ) ||
+                                                  z_scaled() )
                                                 ? 0.5 : t_stab / 2.0 )
                                     : 0.0;
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ( ! iterate ) && ( f_xref_tol > 0.0 ) &&
                    ( int( f_x_ref.size() ) == NumVars );
- for( int j = 0 ; j < NumVars ; ++j ) {
-  double lin_coeff = 0.0;
-  if( iterate )
-   lin_coeff = sgn * f_x_bar[ j ];
-  else if( lazy )
-   lin_coeff = sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
-  dqf->modify_term( DQuadFunction::Index( z_obj_idx[ j ] ) ,
-                    lin_coeff / z_scale() , quad_coeff );
+ // the terms that change, in one Modification
+ {
+  std::vector< DQuadFunction::Coefficient > lin , quad;
+  Subset nms;
+  for( int j = 0 ; j < NumVars ; ++j ) {
+   double lin_coeff = 0.0;
+   if( iterate )
+    lin_coeff = sgn * f_x_bar[ j ];
+   else if( lazy )
+    lin_coeff = sgn * ( f_x_bar[ j ] - f_x_ref[ j ] );
+   lin_coeff /= z_scale();
+   const auto i = DQuadFunction::Index( z_obj_idx[ j ] );
+   if( ( dqf->get_linear_coefficient( i ) == lin_coeff ) &&
+       ( dqf->get_quadratic_coefficient( i ) == quad_coeff ) )
+    continue;
+   lin.push_back( lin_coeff );
+   quad.push_back( quad_coeff );
+   nms.push_back( i );
+   }
+  if( ! nms.empty() )
+   dqf->modify_terms( quad.cbegin() , lin.cbegin() , std::move( nms ) );
   }
 
  // refresh the Lambda-box slack coefficients: in the displacement form
@@ -5138,9 +5501,12 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  if( ( int( s_plus_obj_idx.size() ) == NumVars ) &&
      ( int( s_minus_obj_idx.size() ) == NumVars ) &&
      ( ( ! f_L.empty() ) || ( ! f_U.empty() ) ||
-       ( StblType == kTrustRegion ) ) )
-  for( int j = 0 ; j < NumVars ; ++j )
-   refresh_box_coordinate( Index( j ) , dqf , eModBlck );
+       ( StblType == kTrustRegion ) ) ) {
+  auto chnl = open_channel();
+  refresh_box( Range( 0 , Index( NumVars ) ) , dqf ,
+               make_par( eModBlck , chnl ) );
+  close_channel( chnl );
+  }
 
  // and so do the sides of the linear constraints
  refresh_linear_constraint_sides( eModBlck );
@@ -5678,7 +6044,9 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
  const bool has_quad = ( StblType == kProximal ) ||
                        ( StblType == kDoublyStabilized ) ||
                        ( StblType == kLevel );
- const double quad = has_quad ? - sgn * ( ( true_level || z_scaled() )
+ const double quad = has_quad ? - sgn * ( ( ( true_level &&
+                                              ! is_lambda_fixed() ) ||
+                                            z_scaled() )
                                           ? 0.5 : t_stab / 2.0 ) : 0.0;
  const bool iterate = ( f_v2_form != 0 );
  const bool lazy = ! iterate && ( f_xref_tol > 0.0 ) &&
@@ -6380,7 +6748,9 @@ void MasterProblemBlock::remove_initial_level_objective( void )
     const double lin_coeff = dqf->get_linear_coefficient(
                                       DQuadFunction::Index( z_obj_idx[ j ] ) );
     dqf->modify_term( DQuadFunction::Index( z_obj_idx[ j ] ) ,
-                      lin_coeff , - sgn * 0.5 , eNoBlck );
+                      lin_coeff , - sgn * ( is_lambda_fixed() ?
+                                            t_stab / 2.0 : 0.5 ) ,
+                      eNoBlck );
     }
 
    if( omega_obj_idx >= 0 ) {
@@ -6656,11 +7026,15 @@ int MasterProblemBlock::solve_master( void )
  // A solution returned with kLowPrecision may exist but be infeasible.
  // Neither a missing nor an infeasible solution can be used as a master
  // step; in both cases let the caller handle a failed master solve. The
- // point at which the cutoff of set_improvement_cutoff() has stopped the
- // Solver is a solution as well.
+ // point at which a cutoff has stopped the Solver, as that of
+ // set_improvement_cutoff() does, is a solution as well; a Solver stopped
+ // by its bound reaching dblUpCutOff has no point, and kCutOff is returned
+ // with no solution read.
  const bool has_point = ( rc == Solver::kOK ) ||
                         ( rc == Solver::kLowPrecision ) ||
-                        ( ( rc == Solver::kCutOff ) && f_impr_set );
+                        ( ( rc == Solver::kCutOff ) &&
+                          slv->has_var_solution() &&
+                          slv->is_var_feasible() );
  if( has_point &&
      ( ( ! slv->has_var_solution() ) || ( ! slv->is_var_feasible() ) ) )
   rc = Solver::kError;
@@ -7579,12 +7953,15 @@ void MasterProblemBlock::set_t( double t )
 
  // From here on only the dual MP is handled. Pure #kNone has no
  // stabilization; true pure #kLevel uses no t, but the one-shot level probe is
- // proximal and must keep the z quadratic synchronized with t_stab.
+ // proximal and must keep the z quadratic synchronized with t_stab, and so
+ // does the pure #kLevel with lambda fixed, a proximal master as well [see
+ // is_lambda_fixed()].
  if( StblType == kNone ) {
   issue_t_mod();
   return;
   }
- if( StblType == kLevel && ! has_initial_level_objective() ) {
+ if( StblType == kLevel && ! has_initial_level_objective() &&
+     ! is_lambda_fixed() ) {
   issue_t_mod();
   return;
   }
@@ -7611,8 +7988,7 @@ void MasterProblemBlock::set_t( double t )
   if( ( int( s_plus_obj_idx.size() ) == NumVars ) &&
       ( int( s_minus_obj_idx.size() ) == NumVars ) ) {
    auto tpar = open_if_needed( eNoBlck , 2 * NumVars );
-   for( int j = 0 ; j < NumVars ; ++j )
-    refresh_box_coordinate( Index( j ) , dqf , tpar );
+   refresh_box( Range( 0 , Index( NumVars ) ) , dqf , tpar );
    close_if_needed( tpar , 2 * NumVars );
    }
   issue_t_mod();

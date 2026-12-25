@@ -1456,9 +1456,9 @@ class OneVarConstraintMod : public RowConstraintMod {
  /// constructor: just calls that of RowConstraintMod
 
  explicit OneVarConstraintMod( OneVarConstraint * cnst ,
-                               int type = eVariableChanged ,
-                               bool cB = true )
-  : RowConstraintMod( cnst , type , cB ) {}
+			       int type = eVariableChanged , bool cB = true ,
+			       ModConcern regn = eRegnShrink | eRegnGrow )
+     : RowConstraintMod( cnst , type , cB , regn ) { }
 
 /*------------------------------ DESTRUCTOR --------------------------------*/
 

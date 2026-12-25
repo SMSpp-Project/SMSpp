@@ -35,6 +35,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include "Block.h"
+
 #include "CDASolver.h"
 
 #include "ColVariable.h"
@@ -131,6 +133,9 @@ public:
 
  enum int_par_type_BoxS {
   intPDSol = intLastParCDAS ,   ///< what is computed besides the bound
+  /**< Bit-wise: bit 0 writes the primal solution, bit 1 the dual values of
+   * the OneVarConstraint, bit 2 zero dual values for all the other
+   * Constraint, during compute(); default 0 [see set_sol()]. */
 
   intLastParBoxS    ///< first allowed parameter value for derived classes
                     /**< convenience value for easily allow derived classes
@@ -188,6 +193,9 @@ public:
   }
 
 /*--------------------------------------------------------------------------*/
+ using CDASolver::set_par;  // restore the hidden overloaded methods
+ using CDASolver::get_int_par;
+
  /// set the (unique) integer parameter of BoxSolver, see set_sol()
 
  void set_par( idx_type par , int value ) override {
@@ -218,7 +226,9 @@ public:
   *
   *        - bit 2: the dual solution of all the other FRowConstraint is
   *          "produced", in the sense that it is set to 0 (to reflect the
-  *          fact that the other constraint have been relaxed)
+  *          fact that the other constraint have been relaxed), and so is
+  *          that of every VectorConeConstraint, its k values set to zero
+  *          [see VectorConeConstraint::set_dual()]
   *
   * Note that there is the usual issue with dual solutions: if one of the
   * "inherent" bounds of a ColVariable has a nonzero dual value but there is
@@ -257,10 +267,10 @@ public:
 
 /*--------------------------------------------------------------------------*/
  /// BoxSolver sees no Constraint outside of a Block but its bounds, hence
- /// the weights of the Variable [see Block::set_variable_weight()] change
+ /// the constraints weights [see Block::set_constraints_weight()] change
  /// nothing of its problem
 
- [[nodiscard]] bool handles_variable_weight( void ) const override {
+ [[nodiscard]] bool handles_constraints_weight( void ) const override {
   return( true );
   }
 
@@ -313,7 +323,7 @@ public:
 
  void get_dual_solution( Configuration *solc = nullptr ) override;
 
- /*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
 
  [[nodiscard]] bool has_var_direction( void ) override {
   return( f_state == kUnbounded );
@@ -347,6 +357,25 @@ public:
 
   return( f_sense == 0 ? f_max_val : f_min_val );
   }
+
+/*--------------------------------------------------------------------------*/
+ /// the box of a ColVariable in a Block
+ /** Returns in l and u the tightest bounds on var that the Block blck, or
+  * any of its sub-Block (recursively), says: those of var itself [see
+  * ColVariable::get_lb() and ColVariable::get_ub()], or its value if var is
+  * fixed, intersected with those of every OneVarConstraint on var that
+  * belongs to blck and is not relaxed, the extremes made integer if var is.
+  * The set of the values that var takes in the feasible solutions of blck
+  * is contained in [ l , u ], which is empty (l > u) if the bounds
+  * contradict each other. With zero_duals, the dual value of every
+  * OneVarConstraint on var that belongs to blck is set to 0. This is what
+  * BoxSolver reads of each ColVariable, and anyone else can read the same,
+  * e.g., to bound how much a linear Objective of blck can change when its
+  * coefficients do. */
+
+ static void get_box( ColVariable & var , Block * blck ,
+		      ColVariable::VarValue & l ,
+		      ColVariable::VarValue & u , bool zero_duals = false );
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/

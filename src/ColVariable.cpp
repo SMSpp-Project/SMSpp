@@ -18,6 +18,7 @@
 
 #include "Block.h"
 #include "ColVariable.h"
+#include "ConeConstraint.h"
 #include "DQuadFunction.h"
 #include "FRealObjective.h"
 #include "FRowConstraint.h"
@@ -300,6 +301,12 @@ double SMSpp_di_unipi_it::reduced_cost( const ColVariable & x ,
   if( ci->is_relaxed() || ( ! seen( ci->get_Block() ) ) )
    continue;
 
+  // how the dual of a cone enters the reduced cost is an open point
+  if( auto ki = memo_cast< ConeConstraint * >( ci ) )
+   throw( std::logic_error( "reduced_cost: the Variable is active in a "
+			    "ConeConstraint (a " + ki->cone_name() + "), "
+			    "whose dual is not taken" ) );
+
   auto ri = memo_cast< RowConstraint * >( ci );
   if( ! ri )
    throw( std::logic_error(
@@ -321,7 +328,7 @@ double SMSpp_di_unipi_it::reduced_cost( const ColVariable & x ,
 
   double s = 1;
   if( x.get_Block() && fi->get_Block() )
-   s = x.get_Block()->get_variable_weight( fi->get_Block() );
+   s = x.get_Block()->get_constraints_weight( fi->get_Block() );
   d += s * pi * derivative( fi->get_function() , x );
   }
 

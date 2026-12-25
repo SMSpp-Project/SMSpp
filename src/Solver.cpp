@@ -77,10 +77,10 @@ void Solver::set_Block( Block * block )
        "Solver::set_Block: the Block being attached is in the "
        "excluded set; the Solver would have nothing to do" ) );
 
- // a weight of the Variable below the Block, which a Solver that does not
- // handle it would silently ignore [see handles_variable_weight()]; that
+ // a constraints weight below the Block, which a Solver that does not
+ // handle it would silently ignore [see handles_constraints_weight()]; that
  // of the Block itself concerns the Constraint outside of it
- if( block && ( ! handles_variable_weight() ) ) {
+ if( block && ( ! handles_constraints_weight() ) ) {
   std::vector< Block * > todo( block->get_nested_Blocks().begin() ,
                                block->get_nested_Blocks().end() );
   while( ! todo.empty() ) {
@@ -88,18 +88,22 @@ void Solver::set_Block( Block * block )
    todo.pop_back();
    if( f_excluded.count( b ) > 0 )
     continue;
-   if( b->get_variable_weight() != 1 )
+   if( b->get_constraints_weight() != 1 )
     throw( std::logic_error( "Solver::set_Block: " + classname() +
-                             " does not handle the weight of the Variable "
-                             "of a sub-Block" ) );
+                             " does not handle the constraints weight of "
+                             "a sub-Block" ) );
    todo.insert( todo.end() , b->get_nested_Blocks().begin() ,
                 b->get_nested_Blocks().end() );
    }
   }
 
- if( f_Block )           // was attached to some Block
-  v_mod.clear();         // any pending Modification was about the old
-                         // Block, so it is now irrelevant
+ if( f_Block ) {         // was attached to some Block
+  // any pending Modification was about the old Block, so it is now
+  // irrelevant; the queue is cleared under its active lock, since other
+  // threads may still push into it
+  FlagLock lck( f_mod_lock );
+  v_mod.clear();
+  }
 
  f_Block = block;        // this is the new Block now
  }
@@ -215,20 +219,23 @@ Solver::OFValue Solver::get_var_value( void ) {
 
 Solution * Solver::get_Solution( Configuration * solc )
 {
- if( this->has_var_solution() ) {
-  f_Block->lock( f_id );
+ const bool has_sol = this->has_var_solution();
+ if( ( ! has_sol ) && ( ! this->has_var_direction() ) )
+  return( nullptr );
+
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  throw( std::runtime_error( "Solver::get_Solution: unable to lock the "
+			     "Block" ) );
+
+ if( has_sol )
   this->get_var_solution( solc );
-  }
  else
-  if( this->has_var_direction() ) {
-   f_Block->lock( f_id );
-   this->get_var_direction( solc );
-   }
-  else
-   return( nullptr );
+  this->get_var_direction( solc );
 
  auto sol = f_Block->get_Solution( solc , false );
- f_Block->unlock( f_id );
+ lck.unlock();
  return( sol );
  }
 

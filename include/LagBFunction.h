@@ -35,6 +35,7 @@
 
 #include <limits>
 
+#include <unordered_map>
 #include <utility>
 
 #include "Block.h"
@@ -467,7 +468,7 @@ class LagBFunction : public C05Function , public Block
   * THE VALUE OF A CONVEXIFIED LINEARIZATION. Re-evaluating the objective at
   * the fractional point conv gives f( conv ) -- the DOMAIN value -- whereas
   * the dual sees the EPIGRAPHIC value agg = sum_k mult_k f( x*_k ). These
-  * coincide only when f is affine [ Lemarechal ]; in general
+  * coincide when f is affine; for a convex f, Jensen's inequality gives
   * agg >= f( conv ) (the non-affine "Jensen" gap). gpool_el::value carries
   * the constant so that this gap is handled, in one of two ways chosen by
   * the intPoolExtMem parameter (internally the flag f_lazy_eval; see its
@@ -709,22 +710,44 @@ class LagBFunction : public C05Function , public Block
  enum int_par_type_LagBF {
 
  intInnrSlvr = intLastParC05F ,  ///< index of the inner Solver
+                   /**< Position of the inner Solver in the list of Solver
+		    * registered in the inner Block; default 0, a negative
+		    * value means none [see set_par( int )]. */
 
  intNoSol ,        ///< whether Solution are required from the inner Block
+                   /**< If nonzero, Solution of the inner Block are neither
+		    * stored nor used, and almost every change of the inner
+ * Block issues a C05FunctionMod invalidating all the linearizations;
+ * default 0 [see set_par( int )]. */
 
  intChkState ,     ///< whether to check the Solution in the put_State
+                   /**< If nonzero, put_State() checks that the Solution in
+		    * the State are still feasible for the inner Block;
+		    * default 0, i.e., they are trusted [see set_par( int )].
+		    */
 
  intPushCostToOwner,  ///< whether sub-Block Objective are changed
+                   /**< If nonzero (the default), the Lagrangian cost of each
+		    * ColVariable goes into the Objective of the (sub-)Block
+ * that defines it, else all of them into that of the root inner Block
+ * [see set_par( int )]. */
 
  intPoolExtMem,    ///< how the global-pool linearizations are kept up to date
-                   /**< Selects how the global pool is maintained as the costs
-		    * / multipliers change: 0 = EXTERNAL (default) keeps the
- * epigraphic constant in gpool_el::value and the subgradient point in
- * gpool_el::conv_active, so neither the constant
- * (get_linearization_constant()) nor the subgradient
- * (get_linearization_coefficients()) needs to write the pooled Solution into
- * the inner Block; 1 = re-reads via g_pool[name].sol->write() (no extra
- * memory). Drives the internal flag f_lazy_eval (1 <-> lazy/write). */
+                   /**< Selects how the constant and the subgradient of each
+		    * entry of the global pool are recomputed when the costs
+ * or the multipliers change. An entry combining the points \f$ x^k \f$
+ * with multipliers \f$ \theta_k \f$ has constant
+ * \f$ \sum_k \theta_k c( x^k ) \f$, which for a convex objective c is
+ * \f$ \geq c( \bar{x} ) \f$, \f$ \bar{x} = \sum_k \theta_k x^k \f$, by
+ * Jensen's inequality, with equality if c is affine. 0 (the default)
+ * keeps the constant and \f$ \bar{x} \f$ (restricted to the Variables of
+ * the dual pairs) in the entry, updating the constant by
+ * \f$ \langle \Delta c , \bar{x} \rangle \f$ when the costs change, and
+ * never writes the stored Solution into the inner Block; 1 keeps only
+ * \f$ \delta = \sum_k \theta_k c( x^k ) - c( \bar{x} ) \f$ and
+ * recomputes the constant as \f$ c( \bar{x} ) + \delta \f$ by writing the
+ * Solution into the inner Block, which saves memory but is exact only if
+ * c is affine. Drives the internal flag f_lazy_eval. */
 
  intPoolQuadMem,   ///< what a change of quadratic costs does to the pool
                    /**< Selects what happens to the convexified entries of
@@ -733,6 +756,37 @@ class LagBFunction : public C05Function , public Block
  * deletes them, 1 updates them exactly from the convex combination of the
  * squares kept in each entry (gpool_el::quad_sq). The other entries are
  * updated exactly in both cases. Drives the internal flag f_quad_mem. */
+
+ intPoolSides ,    ///< whether the global pool follows a change of the sides
+ /**< What happens to the global pool when a Modification changes only the
+  * sides of some Constraint of the inner Block [see
+  * Modification::changes_only_sides()], e.g., the deficits of a MCFBlock.
+  * With 1, the Solution of each entry is asked for a copy moved to the
+  * point \f$ x^*( b' ) \f$ that the same structure gives for the new sides
+  * [see Solution::follow_sides()], which a Solution that does not know how
+  * does not make; if is_sol_feasible() of the inner Block (with the
+  * tolerance of strChkCfg) says the copy is feasible, it replaces the
+  * Solution of the entry, whose linearization
+  * \f$ ( g( x^*( b' ) ) , c x^*( b' ) ) \f$ is recomputed (valid since
+  * \f$ x^*( b' ) \f$ is in the new feasible region), and a LagBFunctionMod
+  * of type AllLinearizationChanged with shift() NaN names these entries,
+  * so that a bundle method keeps the other linearizations, all valid for
+  * the new function; the entries deleted, if any, are named by a
+  * LagBFunctionMod of type GlobalPoolRemoved with shift() NaN, which a
+  * bundle method takes as a reset of the component unless told otherwise
+  * (bit 2 of intFrcLstSS of BundleSolver), the two being sent in one
+  * GroupModification. Recomputing an entry writes it in the inner Block,
+  * so that the solution of the last compute() is no longer there and
+  * store_linearization() throws, as it should, that solution being one for
+  * the old sides. Any other entry is checked as it is, and deleted if it
+  * is infeasible, as it is with 0, the default. A LagBFunction gets 1
+  * from a file, e.g., through str_LagBF_CCfg of LagrangianDualSolver.
+  * Only the Solution of the inner Block itself is asked: with nested
+  * Blocks (e.g., the MCFBlock inside the inner Block) no entry follows.
+  * When the LagBFunction is a member of a C05SumFunction (e.g., with
+  * dblCmpAggr of BundleSolver), an entry deleted here deletes the entry
+  * with the same name of the whole sum. Drives the internal flag
+  * f_pool_sides. */
 
  intLastLagBFPar   ///< first allowed new int parameter for derived classes
                    /**< Convenience value for easily allow derived classes
@@ -743,18 +797,24 @@ class LagBFunction : public C05Function , public Block
 /*--------------------------------------------------------------------------*/
  /// public enum for the double algorithmic parameters
  /** Public enum describing the different algorithmic parameters of double
-  * type that LagBFunction has in addition to these of C05Function (currently,
-  * none). The value dblLastLagBFPar is provided so that the list can be
-  * easily further extended by derived classes. */
+  * type that LagBFunction has in addition to these of C05Function. The value
+  * dblLastLagBFPar is provided so that the list can be easily further
+  * extended by derived classes. */
 
  enum dbl_par_type_LagBF {
 
   dblCostTol = dblLastParC05F ,  ///< rel. tol. for a Lagrangian-cost change
-  /**< Relative tolerance below which a change in a Lagrangian cost c^y_j is
+  /**< Relative tolerance below which a change in a Lagrangian cost is
    * treated as numerical noise and not re-written into the inner Objective
-   * (see compute()). It is compared against the currently loaded value, so
-   * sub-tolerance changes accumulate and eventually cross it; keep it well
-   * below the oracle relative accuracy. Default 1e-12. */
+   * (see compute()): the new cost \f$ c^{new}_j \f$ of a Variable replaces
+   * the one currently loaded, \f$ c^{old}_j \f$, only if
+   *
+   *  \f[ | c^{new}_j - c^{old}_j | > \tau \max\{ 1 , | c^{new}_j | \} \f]
+   *
+   * where \f$ \tau \f$ is the value of dblCostTol. Since the comparison is
+   * against the loaded value, changes below the tolerance accumulate and
+   * eventually cross it; the value should be well below the relative
+   * accuracy of the oracle. Default 1e-12. */
 
   dblLastLagBFPar
   ///< first allowed new double parameter for derived classes
@@ -911,6 +971,14 @@ class LagBFunction : public C05Function , public Block
  void set_variables( std::vector< ColVariable * > && y );
 
 /*--------------------------------------------------------------------------*/
+ using C05Function::set_par;  // restore the hidden overloaded methods
+ using C05Function::get_int_par;
+ using C05Function::get_dbl_par;
+ using C05Function::get_str_par;
+ using C05Function::get_vint_par;
+ using C05Function::get_vdbl_par;
+ using C05Function::get_vstr_par;
+
  /// set a given int numerical parameter (see set_ComputeConfig())
  /** Set the int numerical parameters of the LagBFunction, which mostly (but
   * not exclusively) means setting those of the inner Solver used to
@@ -963,7 +1031,8 @@ class LagBFunction : public C05Function , public Block
   *
   * - intGPMaxSz: controls the maximum number of stored Solution from
   *               the Solver, each one of which (again) corresponds to a
-  *               linearization
+  *               linearization; std::invalid_argument is thrown if it is
+  *               negative
   *
   * - intPushCostToOwner [default 1]: if nonzero, it sets that the Lagrangian
   *                                   term corresponding to any ColVariable
@@ -971,7 +1040,12 @@ class LagBFunction : public C05Function , public Block
   *   with add_dual_pairs() is added (or the existing value changed) in the
   *   [Linear/DQuad]Function inside the FRealObjective of the Block where the
   *   ColVariable is defined. Otherwise all of them are added to the [...]
-  *   FRealObjective to the "root" inner Block.
+  *   FRealObjective to the "root" inner Block. It can be changed at any
+  *   time: the Objective of the inner Block is first given back its
+  *   original costs [see cleanup_inner_objective()], then the structure
+  *   giving the Lagrangian costs is rebuilt for the new choice, which gives
+  *   the same function and keeps the global pool; the Lagrangian costs are
+  *   written by the next compute().
   *
   * - intPoolExtMem [default 0]: selects how each global-pool linearization is
   *                             kept up to date as the costs / multipliers
@@ -995,12 +1069,21 @@ class LagBFunction : public C05Function , public Block
   *   reading it when the entry is stored. The entries with a single point
   *   are updated exactly in both cases.
   *
+  * - intPoolSides [default 0]: if nonzero, a Modification that changes
+  *                            only the sides of some Constraint of the
+  *   inner Block moves the Solution of each entry of the global pool to
+  *   the new sides, if it knows how [see Solution::follow_sides()], and
+  *   the entries so moved stay in the pool with their linearization
+  *   recomputed, instead of being deleted if infeasible [see the
+  *   intPoolSides value of int_par_type_LagBF].
+  *
   * The second group comprises:
   *
   * - intLPMaxSz: the value of intLPMaxSz is passed to the inner Solver as
   *               the Solver::intMaxSol parameter, since each different
   *   Variable Solution produced by the Solver immediately translates into
-  *   a linearization of the LagBFunction
+  *   a linearization of the LagBFunction; std::invalid_argument is thrown
+  *   if it is not positive
   *
   * Finally, each parameter with index >= intLastLagBFPar belongs to the last
   * group. */
@@ -1024,21 +1107,32 @@ class LagBFunction : public C05Function , public Block
   *   inner Solver (after an appropriate name shift, see set_ComputeConfig()
   *   for details).
   *
-  * The first group comprises: currently nothing.
+  * The first group comprises dblCostTol [see dbl_par_type_LagBF].
   *
   * The second group comprises:
   *
   * - dblRelAcc: the value of dblRelAcc is passed to the inner Solver as
   *              the Solver::dblRelAcc parameter
   *
-  * - dblAbsAcc: the value of dblAbsAcc is passed to the inner Solver as
-  *              the Solver::dblAbsAcc parameter
+  * - dblAbsAcc: the value of dblAbsAcc divided by the weight W of the
+  *              Objective of the inner Block [see v_ObjW] is passed to the
+  *   inner Solver as the Solver::dblAbsAcc parameter
   *
-  * - dblUpCutOff: the value of dblUpCutOff is passed to the inner Solver as
-  *                the Solver::dblUpCutOff parameter
+  * - dblUpCutOff: the value c of dblUpCutOff is passed to the inner Solver
+  *                as the Solver::dblUpCutOff parameter ( c - y b ) / W, the
+  *   value of the LagBFunction being W v + y b with v that of the inner
+  *   Solver; it is given anew by each compute(), y b changing with y
   *
-  * - dblLwCutOff: the value of dblLwCutOff is passed to the inner Solver as
-  *                the Solver::dblLwCutOff parameter
+  * - dblLwCutOff: as dblUpCutOff, for the Solver::dblLwCutOff parameter
+  *
+  * With W == 0 none of the three is passed [see inner_weight()]; should W
+  * be negative, which Block::set_objective_weight() does not allow today,
+  * an upper bound on W v + y b would be a lower bound on v, hence the two
+  * cutoffs are swapped and dblAbsAcc is divided by | W |, as in
+  * BendersBFunction. A NaN means "not given", so
+  * that the inner Solver keeps the value it has; given after a number, it
+  * gives back the default (+ INF for dblUpCutOff and dblAbsAcc, - INF for
+  * dblLwCutOff) to the inner Solver at the next compute().
   *
   * - dblRAccLin: the value of dblRAccLin is passed to the inner Solver as
   *               the Solver::dblRAccSol parameter, since the relative error
@@ -1055,6 +1149,24 @@ class LagBFunction : public C05Function , public Block
 
  void set_par( idx_type par , double value ) override;
 
+/*--------------------------------------------------------------------------*/
+ /// gives the estimate [ lo , up ] of the value to the inner Solver
+ /** Gives the estimate [ \p lo , \p up ] of the value of the LagBFunction
+  * at the current point [see ThinComputeInterface::set_value_estimate()]
+  * at once to the Solver of the inner Block, as [ ( lo - y b ) / W ,
+  * ( up - y b ) / W ] with y the current value of the Lagrangian
+  * multipliers, the value of the LagBFunction being W v + y b with v that
+  * of the Solver, as compute() does with dblUpCutOff and dblLwCutOff. The
+  * LagBFunction keeps nothing: the estimate is dropped if W is not
+  * positive [see inner_weight()], if there is no inner Solver, or if the
+  * BlockSolverConfig of set_lazy_inner_BlockSolverConfig() is still to be
+  * applied, which may change the inner Solver. A compute() that does not
+  * reach the one of the inner Solver takes the estimate back from it, so
+  * that it serves that compute() only. */
+
+ void set_value_estimate( double lo = - Inf< double >() ,
+			  double up = Inf< double >() ) override;
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// set a given string parameter (see set_ComputeConfig())
  /** Sets strChkCfg, reading the Configuration from the file it names, or
@@ -1065,8 +1177,10 @@ class LagBFunction : public C05Function , public Block
    set_chk_cfg( std::move( value ) );
    return;
    }
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    add_par( is->str_par_idx2str( str_par_lbf( par ) ) , std::move( value ) );
+  else  // kept until the inner Solver can give its name [see naming_Solver()]
+   set_idx_par( v_pnd_str , par , std::move( value ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1078,9 +1192,11 @@ class LagBFunction : public C05Function , public Block
 
  void set_par( idx_type par , std::vector< int > && value ) override {
   // note: assumes no vector-of-int params in C05Function & LagBFunction
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    add_par( is->vint_par_idx2str( vint_par_lbf( par ) ) ,
 	    std::move( value ) );
+  else
+   set_idx_par( v_pnd_vint , par , std::move( value ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1093,9 +1209,11 @@ class LagBFunction : public C05Function , public Block
 
  void set_par( idx_type par , std::vector< double > && value ) override {
   // note: assumes no vector-of-double params in C05Function & LagBFunction
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    add_par( is->vdbl_par_idx2str( vdbl_par_lbf( par ) ) ,
 	    std::move( value ) );
+  else
+   set_idx_par( v_pnd_vdbl , par , std::move( value ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -1108,9 +1226,11 @@ class LagBFunction : public C05Function , public Block
 
  void set_par( idx_type par , std::vector< std::string > && value ) override {
   // note: assumes no vector-of-string params in C05Function & LagBFunction
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    add_par( is->vstr_par_idx2str( vstr_par_lbf( par ) ) ,
 	    std::move( value ) );
+  else
+   set_idx_par( v_pnd_vstr , par , std::move( value ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1413,7 +1533,28 @@ class LagBFunction : public C05Function , public Block
   *
   * These are used to configure the inner Block of the LagBFunction. Note that
   * exception will be thrown if any of the non-null pointers turns out not to
-  * be of the right type. */
+  * be of the right type.
+  *
+  * The parameters meant for the inner Solver are not given to it at once:
+  * they are kept, and compute() gives them to it. The LagBFunction keeps all
+  * those that have been given, so that a new inner Solver (a different
+  * intInnrSlvr, a new BlockSolverConfig, the one of
+  * set_lazy_inner_BlockSolverConfig()) gets them all at its first compute(),
+  * with the ones that it does not know ignored, while the same inner Solver
+  * only gets those that have changed since the last compute(). A parameter
+  * given by index before there is an inner Solver to give its name is kept
+  * by index and translated into its name as soon as there is one, and one
+  * given by a name that neither the LagBFunction nor C05Function know while
+  * there is no inner Solver, or while that of a BlockSolverConfig given to
+  * set_lazy_inner_BlockSolverConfig() is still to come, is kept by name: if
+  * it does not know it, the inner Solver ignores it when scfg->relax() ==
+  * true, while an exception is thrown when there is one, as it would be had
+  * it been there [see name_idx_pars()]; until compute() has given it,
+  * get_*_par() return the value given and not that of the inner Solver. A
+  * "factory reset" (scfg == nullptr, or scfg->diff() == false) forgets what
+  * was given before, so that a new inner Solver keeps the values that its
+  * BlockSolverConfig has given it, while the current one is given back the
+  * defaults. */
 
  void set_ComputeConfig( const ComputeConfig * scfg = nullptr ) override;
 
@@ -1435,11 +1576,14 @@ class LagBFunction : public C05Function , public Block
   * called again. In particular, calling it with nullptr un-does the current
   * one, if it has been applied, and deletes it.
   *
-  * Note that parameters of the inner Solver that are set by index (i.e.,
-  * those with index >= intLastLagBFPar) before the BlockSolverConfig is
-  * applied are lost, because there is no inner Solver to translate the
-  * index yet; parameters set by name are kept and passed to the inner Solver
-  * by the first compute(). */
+  * Parameters of the inner Solver set by index (i.e., those with index >=
+  * intLastLagBFPar) before the BlockSolverConfig is applied are kept by
+  * index, and translated into their names by the inner Solver that it
+  * installs, even if the inner Block has a Solver already, which may give
+  * another name to the same index [see naming_Solver()]; those given by a
+  * name that the LagBFunction does not know are kept by name even if the
+  * inner Block has a Solver that does not know it either [see
+  * set_ComputeConfig()]. */
 
  void set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc );
 
@@ -1452,6 +1596,32 @@ class LagBFunction : public C05Function , public Block
 
  bool lazy_inner_BlockSolverConfig_pending( void ) const {
   return( f_lBSC && ( ! f_lBSC_on ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// set the ostream for the log of the inner Solver
+ /** Sets the ostream upon which the inner Solver logs [see
+  * Solver::set_log()]: it is given now to the inner Solver, if there is
+  * one and no BlockSolverConfig of set_lazy_inner_BlockSolverConfig() is
+  * still to be applied, and then to any new inner Solver by the first
+  * compute() that uses it, as the one that such a BlockSolverConfig
+  * registers, before the parameters, so that a strLogFileName among them
+  * prevails. Passing nullptr makes the inner Solver mum, the current one and
+  * the new ones; until this is called, the log of the inner Solver is left
+  * as it is. */
+
+ void set_inner_log( std::ostream * log_stream = nullptr ) {
+  f_inner_log = log_stream;
+  f_inner_log_set = true;
+  if( auto is = naming_Solver() )
+   is->set_log( f_inner_log );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns the ostream given to set_inner_log(), nullptr if none
+
+ [[nodiscard]] std::ostream * get_inner_log( void ) const {
+  return( f_inner_log );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -1648,28 +1818,65 @@ class LagBFunction : public C05Function , public Block
 			ModParam issueMod = eModBlck ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// tells if the last compute() was done at the current point
+ /** Returns true if compute() has been called, and each of the active
+  * Variable of the LagBFunction has now the value it had then, i.e., if what
+  * the inner Solver holds (say, its dual solution) belongs to the current
+  * point; false otherwise, and in particular if the active Variable have
+  * changed since. A Solver evaluating the LagBFunction at several points
+  * (e.g., a bundle method) need not have done it last at the point it
+  * returns, and whoever reads out of the inner Solver something that must
+  * be of that point [see LagrangianDualSolver::get_dual_solution()] uses
+  * this to know whether the inner Block must be solved again there. */
+
+ bool computed_at_current_point( void ) const {
+  if( v_y_computed.size() != LagPairs.size() )
+   return( false );
+  for( Index i = 0 ; i < LagPairs.size() ; ++i )
+   if( ( v_y_computed[ i ].first != LagPairs[ i ].first ) ||
+       ( v_y_computed[ i ].second != LagPairs[ i ].first->get_value() ) )
+    return( false );
+  return( true );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the entries of the global pool moved to new sides, since construction
+ /** Returns how many times an entry of the global pool has been moved to
+  * the new sides of the inner Block and kept, its linearization recomputed
+  * [see intPoolSides], since the LagBFunction was constructed. */
+
+ [[nodiscard]] unsigned long get_pool_moved( void ) const {
+  return( f_pool_moved );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the entries of the global pool deleted by a change of the sides
+ /** Returns how many entries of the global pool have been deleted, since the
+  * LagBFunction was constructed, by a Modification that changes only the
+  * sides of some Constraint of the inner Block [see
+  * Modification::changes_only_sides()], whatever the value of intPoolSides:
+  * those that could not be moved [see intPoolSides] or, with 0, all those
+  * that the new sides make infeasible. */
+
+ [[nodiscard]] unsigned long get_pool_purged( void ) const {
+  return( f_pool_purged );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// stores the Solution in position i of the global pool to the Block
  /** Given a position \p i into the global pool, writes back the corresponding
-  * Solution into the Block. */
+  * Solution into the Block. Only the value of the Variable is the entry's:
+  * the Solution of the pool is the one the inner Block hands out [see
+  * store_linearization()], which may also carry the dual values of its
+  * Constraint, but the inner Solver is only asked for its primal solution,
+  * and those were never computed for the entry. The dual values the Block
+  * holds, say those that a get_dual_solution() has just written there, are
+  * therefore kept [see Solver::get_var_solution()]: they are read before the
+  * write and written back after it, which is done for every Constraint that
+  * RowConstraintSolution can read, and skipped (the Solution of the pool
+  * then being written whole) for a Block having any other. */
 
- void global_pool_to_block( Index i ) {
-  if( NoSol )
-   throw( std::invalid_argument( "LagBFunction: Solution not stored" ) );
-  if( ( i >= f_max_glob ) || ( !  g_pool[ i ].sol ) )
-   throw( std::invalid_argument( "global_pool_to_block: invalid index" ) );
-
-  /* The entry is written even if LastSolution says it is the one the Block
-   * holds: what LastSolution records is the last entry this LagBFunction has
-   * written there, and the Variable of the inner Block can have been written
-   * by anyone else in the meantime (another Solver attached to an ancestor,
-   * a heuristic, whoever reads a solution), none of which the LagBFunction
-   * is told about. Skipping the write on that ground leaves in the Block a
-   * point that is not the one asked for, and a caller reconstructing a
-   * solution out of the components gets a mixture of two. */
-
-  g_pool[ i ].sol->write( v_Block.front() );
-  LastSolution = i;  // and recall what's there
-  }
+ void global_pool_to_block( Index i );
 
 /*--------------------------------------------------------------------------*/
  /// checks a Solution of the global pool against the inner Block
@@ -1772,6 +1979,15 @@ class LagBFunction : public C05Function , public Block
   *
   *   in order to reduce the number of produced LagBFunctionMod.
   *
+  * - Each Solution of the global pool is adapted [see Solution::adapt()] to
+  *   every Modification that adds or removes Variable or Constraint of the
+  *   inner Block [see Modification::changes_structure()], abstract or
+  *   physical, issued alone or nested at any depth in a GroupModification,
+  *   in the order they have been issued, and before it is checked for
+  *   feasibility; one that cannot be adapted is deleted, since what it
+  *   holds only fits the inner Block as it was. Its values are then never
+  *   written on the Variable that have taken the place of the removed ones.
+  *
   * - If the intNoSol parameter is set to nonzero (true), then basically all
   *   changes made to the inner Block will result in a C05FunctionMod
   *   (actually, LagBFunctionMod) with type() == GlobalPoolRemoved and
@@ -1844,6 +2060,8 @@ class LagBFunction : public C05Function , public Block
 /** @name Saving the data of the LagBFunction
  *  @{ */
 
+ using Block::print;  // restore the hidden overloaded methods
+
  /// printing very basic information about the LagBFunction
 
  void print( std::ostream & output , char vlvl = 0 ) const override;
@@ -1903,6 +2121,17 @@ class LagBFunction : public C05Function , public Block
 /*--------------------------------------------------------------------------*/
 /** @name Methods describing the behavior of the LagBFunction
  *  @{ */
+
+ /// tells whether a linearization is available
+ /** A diagonal linearization is c x^* + y ( A x^* + b ), with x^* the
+  * solution of the inner Solver: it bounds the Lagrangian function from
+  * above (for a minimization inner Block) only if x^* is feasible, hence it
+  * is available only if the inner Solver has a solution and says that it is
+  * feasible [see Solver::is_var_feasible()]. An inner Solver that stops
+  * before optimality may have neither: say, a LagrangianDualSolver stopped
+  * at a target has a convexified solution that violates the relaxed
+  * Constraint, and then there is no linearization. A vertical one is
+  * available if the inner Solver has an unbounded direction. */
 
  bool has_linearization( bool diagonal = true ) override;
 
@@ -2023,6 +2252,10 @@ class LagBFunction : public C05Function , public Block
   }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns a lower estimate of the value of the Function
+ /** The lower bound of the inner Solver times the weight W of the Objective
+  * of the inner Block [see v_ObjW], plus y b; - INF with no inner Solver,
+  * nothing being known of the value. */
 
  FunctionValue get_lower_estimate( void ) override {
   if( auto is = inner_Solver() ) {
@@ -2041,6 +2274,9 @@ class LagBFunction : public C05Function , public Block
   }
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns an upper estimate of the value of the Function
+ /** As get_lower_estimate(), with the upper bound of the inner Solver; + INF
+  * with no inner Solver. */
 
  FunctionValue get_upper_estimate( void ) override {
   if( auto is = inner_Solver() ) {
@@ -2054,8 +2290,8 @@ class LagBFunction : public C05Function , public Block
     return( f_yb > - Inf< FunctionValue >() ? ub + f_yb : ub );
     }
    }
-  else
-   return( - Inf< FunctionValue >() );
+  else  // with no inner Solver nothing is known of the value
+   return( Inf< FunctionValue >() );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2206,14 +2442,21 @@ class LagBFunction : public C05Function , public Block
  * indices of these parameters are automatically translated (see *_par_is()
  * and the comments to set_ComputeConfig() for details) so that they can be
  * automatically set and queried as if they were "natural" parameters of
- * LagBFunction itself.
+ * LagBFunction itself. While a BlockSolverConfig given to
+ * set_lazy_inner_BlockSolverConfig() is still to be applied, the inner
+ * Solver that it installs is not there to translate them, and any Solver
+ * that the inner Block already has is not asked [see naming_Solver()]:
+ * the names and the indices of the parameters of the inner Solver are then
+ * unknown, those given by name or by index are kept as such, and
+ * get_*_par() read what has been given, or else the default of
+ * C05Function.
  * @{ */
 
 /*--------------------------------------------------------------------------*/
 
  [[nodiscard]] idx_type get_num_int_par( void ) const override {
   idx_type rv = intLastLagBFPar;
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( std::max( rv , int_par_is( is->get_num_int_par() ) ) );
   return( rv );
   }
@@ -2222,7 +2465,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
   idx_type rv = dblLastLagBFPar;
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( std::max( rv , dbl_par_is( is->get_num_dbl_par() ) ) );
   return( rv );
   }
@@ -2231,7 +2474,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type get_num_str_par( void ) const override {
   idx_type rv = strLastLagBFPar;
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( std::max( rv , str_par_is( is->get_num_str_par() ) ) );
   return( rv );
   }
@@ -2240,7 +2483,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type get_num_vint_par( void ) const override {
   idx_type rv = vintLastLagBFPar;
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( std::max( rv , vint_par_is( is->get_num_vint_par() ) ) );
   return( rv );
   }
@@ -2249,7 +2492,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type get_num_vdbl_par( void ) const override {
   idx_type rv = vdblLastLagBFPar;
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( std::max( rv , vdbl_par_is( is->get_num_vdbl_par() ) ) );
   return( rv );
   }
@@ -2258,7 +2501,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type get_num_vstr_par( void ) const override {
   idx_type rv = vstrLastLagBFPar;
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( std::max( rv , vstr_par_is( is->get_num_vstr_par() ) ) );
   return( rv );
   }
@@ -2278,10 +2521,13 @@ class LagBFunction : public C05Function , public Block
   if( par == intPoolQuadMem )   // default: delete the convexified entries
    return( 0 );
 
+  if( par == intPoolSides )     // default: the pool does not follow sides
+   return( 0 );
+
   if( par < intLastLagBFPar )
    return( C05Function::get_dflt_int_par( par ) );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->get_dflt_int_par( int_par_lbf( par ) ) );
   else
    return( Inf< int >() );
@@ -2296,7 +2542,7 @@ class LagBFunction : public C05Function , public Block
   if( par < dblLastLagBFPar )
    return( C05Function::get_dflt_dbl_par( par ) );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->get_dflt_dbl_par( dbl_par_lbf( par ) ) );
   else
    return( Inf< double >() );
@@ -2314,7 +2560,7 @@ class LagBFunction : public C05Function , public Block
   if( par < strLastLagBFPar )
    return( C05Function::get_dflt_str_par( par ) );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->get_dflt_str_par( str_par_lbf( par ) ) );
   else
    return( _empty );
@@ -2329,7 +2575,7 @@ class LagBFunction : public C05Function , public Block
   if( par < vintLastLagBFPar )
    return( C05Function::get_dflt_vint_par( par ) );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->get_dflt_vint_par( vint_par_lbf( par ) ) );
   else
    return( _empty );
@@ -2344,7 +2590,7 @@ class LagBFunction : public C05Function , public Block
   if( par < vdblLastLagBFPar )
    return( C05Function::get_dflt_vdbl_par( par ) );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->get_dflt_vdbl_par( vdbl_par_lbf( par ) ) );
   else
    return( _empty );
@@ -2360,7 +2606,7 @@ class LagBFunction : public C05Function , public Block
   if( par < vstrLastLagBFPar )
    return( C05Function::get_dflt_vstr_par( par ) );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->get_dflt_vstr_par( vstr_par_lbf( par ) ) );
   else
    return( _empty );
@@ -2370,7 +2616,16 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] int get_int_par( idx_type par ) const override {
   if( ( par < intLastAlgParTCI ) || ( par >= intLastLagBFPar ) ) {
-   if( auto is = inner_Solver() )
+   // the value given and not yet passed to the inner Solver, if any
+   // [see set_ComputeConfig()]
+   if( auto v = find_par( v_pnd_int , par ) )
+    return( *v );
+   auto is = naming_Solver();
+   if( is || ( par < intLastAlgParTCI ) )
+    if( auto v = find_pending( & ComputeConfig::int_pars ,
+			       int_par_idx2str( par ) ) )
+     return( *v );
+   if( is )
     return( is->get_int_par( int_par_lbf( par ) ) );
    else
     return( C05Function::get_dflt_int_par( par ) );
@@ -2386,6 +2641,7 @@ class LagBFunction : public C05Function , public Block
    case( intPushCostToOwner ): return( PushCostToOwner ? 1 : 0 );
    case( intPoolExtMem ):      return( f_lazy_eval ? 1 : 0 );
    case( intPoolQuadMem ):     return( f_quad_mem ? 1 : 0 );
+   case( intPoolSides ):       return( f_pool_sides ? 1 : 0 );
    }
 
   return( C05Function::get_dflt_int_par( par ) );
@@ -2398,7 +2654,16 @@ class LagBFunction : public C05Function , public Block
    return( f_cost_tol );
 
   if( ( par < dblLastAlgParTCI ) || ( par >= dblLastLagBFPar ) ) {
-   if( auto is = inner_Solver() )
+   // the value given and not yet passed to the inner Solver, if any
+   // [see set_ComputeConfig()]
+   if( auto v = find_par( v_pnd_dbl , par ) )
+    return( *v );
+   auto is = naming_Solver();
+   if( is || ( par < dblLastAlgParTCI ) )
+    if( auto v = find_pending( & ComputeConfig::dbl_pars ,
+			       dbl_par_idx2str( par ) ) )
+     return( *v );
+   if( is )
     return( is->get_dbl_par( dbl_par_lbf( par ) ) );
    else
     return( C05Function::get_dflt_dbl_par( par ) );
@@ -2412,7 +2677,22 @@ class LagBFunction : public C05Function , public Block
   if( ( par == dblAbsAcc ) && ( ! std::isnan( f_abs_acc ) ) )
    return( f_abs_acc );
 
-  if( auto is = inner_Solver() )
+  // those passed to the inner Solver under another name, the value given
+  // and not yet passed first
+  {
+   const char * name = nullptr;
+   switch( par ) {
+    case( dblRelAcc ):  name = "dblRelAcc";  break;
+    case( dblRAccLin ): name = "dblRAccSol"; break;
+    case( dblAAccLin ): name = "dblAAccSol"; break;
+    }
+   if( name )
+    if( auto v = find_pending( & ComputeConfig::dbl_pars ,
+			       std::string( name ) ) )
+     return( *v );
+   }
+
+  if( auto is = naming_Solver() )
    switch( par ) {
     case( dblRelAcc ):   return( is->get_dbl_par( Solver::dblRelAcc ) );
     case( dblAbsAcc ):   return( is->get_dbl_par( Solver::dblAbsAcc ) );
@@ -2432,8 +2712,14 @@ class LagBFunction : public C05Function , public Block
   if( par == strChkCfg )
    return( f_chk_cfg_name );
 
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_str , par ) )
+   return( *v );
+  if( auto is = naming_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::str_pars ,
+			  is->str_par_idx2str( str_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_str_par( str_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_str_par( par ) );
   }
@@ -2442,8 +2728,14 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::vector< int > & get_vint_par( idx_type par )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_vint , par ) )
+   return( *v );
+  if( auto is = naming_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::vint_pars ,
+			  is->vint_par_idx2str( vint_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_vint_par( vint_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_vint_par( par ) );
   }
@@ -2452,8 +2744,14 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::vector< double > & get_vdbl_par( idx_type par )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_vdbl , par ) )
+   return( *v );
+  if( auto is = naming_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::vdbl_pars ,
+			  is->vdbl_par_idx2str( vdbl_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_vdbl_par( vdbl_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_vdbl_par( par ) );
   }
@@ -2462,8 +2760,14 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::vector< std::string > & get_vstr_par( idx_type par )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto v = find_par( v_pnd_vstr , par ) )
+   return( *v );
+  if( auto is = naming_Solver() ) {
+   if( auto v = find_pending( & ComputeConfig::vstr_pars ,
+			  is->vstr_par_idx2str( vstr_par_lbf( par ) ) ) )
+    return( *v );
    return( is->get_vstr_par( vstr_par_lbf( par ) ) );
+   }
   else
    return( C05Function::get_dflt_vstr_par( par ) );
   }
@@ -2484,8 +2788,10 @@ class LagBFunction : public C05Function , public Block
    return( intPoolExtMem );
   if( name == "intPoolQuadMem" )
    return( intPoolQuadMem );
+  if( name == "intPoolSides" )
+   return( intPoolSides );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( int_par_is( is->int_par_str2idx( name ) ) );
   else
    return( C05Function::int_par_str2idx( name ) );
@@ -2497,7 +2803,7 @@ class LagBFunction : public C05Function , public Block
   const override {
   if( name == "dblCostTol" )
    return( dblCostTol );
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( dbl_par_is( is->dbl_par_str2idx( name ) ) );
   else
    return( C05Function::dbl_par_str2idx( name ) );
@@ -2510,7 +2816,7 @@ class LagBFunction : public C05Function , public Block
   if( name == "strChkCfg" )
    return( strChkCfg );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( str_par_is( is->str_par_str2idx( name ) ) );
   else
    return( C05Function::str_par_str2idx( name ) );
@@ -2520,7 +2826,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type vint_par_str2idx( const std::string & name )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( vint_par_is( is->vint_par_str2idx( name ) ) );
   else
    return( C05Function::vint_par_str2idx( name ) );
@@ -2530,7 +2836,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type vdbl_par_str2idx( const std::string & name )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( vdbl_par_is( is->vdbl_par_str2idx( name ) ) );
   else
    return( C05Function::vdbl_par_str2idx( name ) );
@@ -2540,7 +2846,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] idx_type vstr_par_str2idx( const std::string & name )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( vstr_par_is( is->vstr_par_str2idx( name ) ) );
   else
    return( C05Function::vstr_par_str2idx( name ) );
@@ -2550,14 +2856,14 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
   const override {
-  static const std::array< std::string , 6 > pars =
+  static const std::array< std::string , 7 > pars =
    { "intInnrSlvr", "intNoSol" , "intChkState" , "intPushCostToOwner" ,
-     "intPoolExtMem" , "intPoolQuadMem" };
+     "intPoolExtMem" , "intPoolQuadMem" , "intPoolSides" };
 
-  if( ( idx >= intInnrSlvr ) && ( idx <= intPoolQuadMem ) )
+  if( ( idx >= intInnrSlvr ) && ( idx <= intPoolSides ) )
    return( pars[ idx - intInnrSlvr ] );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->int_par_idx2str( int_par_lbf( idx ) ) );
   else
    return( C05Function::int_par_idx2str( idx ) );
@@ -2572,7 +2878,7 @@ class LagBFunction : public C05Function , public Block
   if( idx == dblCostTol )
    return( pars[ idx - dblCostTol ] );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->dbl_par_idx2str( dbl_par_lbf( idx ) ) );
   else
    return( C05Function::dbl_par_idx2str( idx ) );
@@ -2586,7 +2892,7 @@ class LagBFunction : public C05Function , public Block
   if( idx == strChkCfg )
    return( _chk );
 
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->str_par_idx2str( str_par_lbf( idx ) ) );
   else
    return( C05Function::str_par_idx2str( idx ) );
@@ -2596,7 +2902,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::string & vint_par_idx2str( idx_type idx )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->vint_par_idx2str( vint_par_lbf( idx ) ) );
   else
    return( C05Function::vint_par_idx2str( idx ) );
@@ -2606,7 +2912,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::string & vdbl_par_idx2str( idx_type idx )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->vdbl_par_idx2str( vdbl_par_lbf( idx ) ) );
   else
    return( C05Function::vdbl_par_idx2str( idx ) );
@@ -2616,7 +2922,7 @@ class LagBFunction : public C05Function , public Block
 
  [[nodiscard]] const std::string & vstr_par_idx2str( idx_type idx )
   const override {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    return( is->vstr_par_idx2str( vstr_par_lbf( idx ) ) );
   else
    return( C05Function::vstr_par_idx2str( idx ) );
@@ -2662,10 +2968,18 @@ class LagBFunction : public C05Function , public Block
  State * get_State( void ) const override;
 
 /*--------------------------------------------------------------------------*/
+ /// puts back the global pool of the State in place of the current one
+ /** The global pool of the given LagBFunctionState replaces the current
+  * one. If there is an Observer, a C05FunctionMod of type GlobalPoolRemoved
+  * and an empty which() (all the linearizations) is issued if the current
+  * global pool had any linearization, followed by one of type
+  * GlobalPoolAdded with the names of those that the State brings in, if
+  * any. */
 
  void put_State( const State & state ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// as put_State( const State & ), moving what the State owns
 
  void put_State( State && state ) override;
 
@@ -2688,6 +3002,14 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the position of var among the Lagrangian pairs, Inf< Index >() if none
+ /** Returns the position of var among the Lagrangian pairs, Inf< Index >()
+  * if var is not one of their Variable. With more than LP_IDX_MIN pairs the
+  * position is read in a hash index that the methods changing the pairs
+  * keep, hence a batch of k queries costs O( k ) rather than O( k m ) on m
+  * pairs; since this only reads, any number of threads can call it at once
+  * on the same LagBFunction, as long as none changes the pairs meanwhile
+  * (since SMS++ 0.9.0). */
 
  Index is_active( const Variable * const var ) const override;
 
@@ -2866,6 +3188,9 @@ class LagBFunction : public C05Function , public Block
 /** @name Protected methods for inserting and extracting
  *  @{ */
 
+ // the print() of C05Function, which the one of Block above hides
+ using C05Function::print;
+
 // delete all the Lagrangian terms (and the ColVariable with them)
 // the columns of CostMatrix stay, aligned with the Objective, but they no
 // longer refer to any multiplier
@@ -2874,6 +3199,7 @@ class LagBFunction : public C05Function , public Block
   for( const auto & dp : LagPairs )
    delete dp.second;
   LagPairs.clear();
+  f_lp_idx.clear();
   for( auto & CMh : CostMatrix )
    for( auto & col : CMh )
     col.second.clear();
@@ -2885,6 +3211,14 @@ class LagBFunction : public C05Function , public Block
 
  bool flush_v_tmpCP( void );
 
+/*--------------------------------------------------------------------------*/
+
+// writes in f_lp_idx the position of LagPairs[ i ].first for each i >= from,
+// all the positions before from being right; the entries of the removed
+// Variable must have been erased before
+
+ void update_lp_idx( Index from = 0 );
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  void add_to_CostMatrix( v_c_dual_pair & newdp );
@@ -2892,6 +3226,16 @@ class LagBFunction : public C05Function , public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  void mod_CostMatrix( Index i , Index first );
+
+/*--------------------------------------------------------------------------*/
+ /// changes intPushCostToOwner of a LagBFunction that has its inner Block
+ /** Gives the Objective of the inner Block back its original costs, then
+  * rebuilds CostMatrix for \p push out of them and of LagPairs, as
+  * set_inner_block() and set_dual_pairs() would do; if this throws (say, an
+  * Objective of a sub-Block that is not linear), the previous choice is
+  * restored before the exception is passed on. */
+
+ void switch_PushCostToOwner( bool push );
 
 /*--------------------------------------------------------------------------*/
 
@@ -2958,10 +3302,64 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*--------------------------------------------------------------------------*/
+ /// an interval [ lo , hi ] containing the change of the value
+ /** The first is lo, the second hi, either possibly infinite [see
+  * FunctionMod::set_shift_interval()]. */
+
+ using shift_interval = std::pair< FunctionValue , FunctionValue >;
 
  /// the change of the quadratic coefficient of a Variable, as the pairs
  /// ( x_j , \f$ \Delta q_j \f$ ) that a DQuadFunctionModRngd/Sbst gives
  using v_quad_delta = std::vector< std::pair< const Variable * , double > >;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the original costs of v_Obj[ h ] that change, one by one
+ /** Each change( j , k ) writes in CostMatrix[ h ][ j ] the new original
+  * cost rc[ k ].second, the coefficient of the Variable rc[ k ].first in the
+  * Objective, with d its difference with the old one. Since the
+  * Lagrangian costs do not change, at every value of the multipliers the
+  * LagBFunction changes by \f$ w \sum d_j x_j \f$ at the optimal x of the
+  * inner Block, w the weight of the Objective [see obj_w()], whence for
+  * every multiplier
+  * \f[
+  *   \min_{x \in X} w \sum_j d_j x_j \leq f( y ) - f_{old}( y ) \leq
+  *   \max_{x \in X} w \sum_j d_j x_j
+  * \f]
+  * (the optimal x of the new function is feasible for the old one, and
+  * vice-versa, whether the inner Block is a min or a max), with X the
+  * feasible region of the inner Block, which is contained in the box of
+  * BoxSolver::get_box(); each term ranges over d_j [ l_j , u_j ], and their
+  * sum is what interval() returns, multiplied by w; since it only bounds
+  * the linear terms, it is [ -INF , INF ] if the quadratic coefficients
+  * change as well (qd not empty). finish() updates the eager constants of
+  * the global pool, for these changes and for those qd of the quadratic
+  * coefficients [see eager_pool_cost_delta()]. */
+
+ class cost_change {
+  public:
+   cost_change( LagBFunction & lbf , Index h , const v_coeff_pair & rc );
+
+   /// the index in rc of vi, looked for around j; Inf< Index >() if none
+   Index find( Variable * vi , Index j ) const;
+
+   /// CostMatrix[ h ][ j ] takes the coefficient rc[ k ]
+   void change( Index j , Index k );
+
+   /// the interval of the change of the LagBFunction
+   shift_interval interval( const v_quad_delta & qd = {} ) const;
+
+   /// update the global pool; returns the entries that cannot be updated
+   Subset finish( const v_quad_delta & qd = {} );
+
+  private:
+   LagBFunction & f_lbf;
+   Index f_h;
+   const v_coeff_pair & f_rc;
+   m_column & f_CM;
+   FunctionValue f_lo;
+   FunctionValue f_hi;
+   std::vector< std::pair< Index , double > > f_jdeltas;
+  };
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// update CostMatrix and the global pool for a change of the costs
@@ -2970,10 +3368,12 @@ class LagBFunction : public C05Function , public Block
   * and updates the constants of the global pool for them and for the
   * changes qd of the quadratic coefficients [see eager_pool_cost_delta()].
   * Returns the names of the entries of the global pool that cannot be
-  * updated, which the caller deletes. */
+  * updated, which the caller deletes, and gives in dv the interval of the
+  * change of the LagBFunction [see cost_change]. */
 
  Subset update_CostMatrix_ModLinRngd( Index h , const v_coeff_pair & rc ,
 				      c_Vec_p_Var & vars , c_Range & rng ,
+				      shift_interval & dv ,
 				      const v_quad_delta & qd = {} );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -2981,7 +3381,16 @@ class LagBFunction : public C05Function , public Block
 
  Subset update_CostMatrix_ModLinSbst( Index h , const v_coeff_pair & rc ,
 				      c_Vec_p_Var & vars , c_Subset & sbst ,
+				      shift_interval & dv ,
 				      const v_quad_delta & qd = {} );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// issue a LagBFunctionMod AlphaChanged with the interval dv of the change
+ /** The Modification has what() == 1 and shift() == NaN, the interval dv
+  * being set [see FunctionMod::set_shift_interval()] if either of its ends
+  * is finite. */
+
+ void issue_alpha_changed( shift_interval dv , ChnlName chnl );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// EAGER: propagate an original-cost change to the stored pool constants
@@ -3036,6 +3445,46 @@ class LagBFunction : public C05Function , public Block
  void eager_pool_shift( double s );
 
  /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the constants of the global pool after a change of the weights
+ /** Called once v_ObjW holds the weights of the Objective after a change of
+  * the weight of the Objective of a Block of the inner Block [see
+  * BlockWeightMod], \p old_w holding those before it, and \p known telling
+  * if that Block is one of v_BlockBFS. The constant of an entry is
+  * \f$ \sum_h w_h a_h \f$, \f$ a_h \f$ the value of v_Obj[ h ] at the
+  * point of the entry, or the combination of the values at the points it
+  * combines; if all the \f$ w_h \f$ change by the same ratio r, as when
+  * the weight of the inner Block changes, every value is multiplied by r,
+  * under eager and lazy alike. Otherwise, the constant of a point is
+  * computed again there, and that of a combination changes by
+  * \f$ \sum_h \Delta w_h a_h \f$ at the combined point, with the
+  * combined squares of the quadratic terms [see gpool_el::quad_sq]. Returns
+  * the names of the entries for which this cannot be done, i.e., the
+  * combinations without the squares that a changed quadratic Objective
+  * needs, and all the combinations if \p known is false. Does nothing
+  * under NoSol. */
+
+ Subset pool_weight_change( const std::vector< double > & old_w ,
+			    bool known );
+
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the value of v_Obj[ h ] with the original costs, at the current point
+ /** Computes in \p ah the value of v_Obj[ h ] at the point the inner Block
+  * holds, with the original costs of CostMatrix[ h ], the Objective holding
+  * the Lagrangian ones. If \p sq is not nullptr, the square of the
+  * Variable of each quadratic term is the one in \p sq [see
+  * gpool_el::quad_sq], and false is returned if one is not there. */
+
+ bool own_objective_value( Index h , OFValue & ah ,
+			   const v_quad_delta * sq = nullptr ) const;
+
+ /// the value of v_Obj[ h ] with the original costs, at the current point
+ OFValue own_objective_value( Index h ) const {
+  OFValue ah;
+  own_objective_value( h , ah );
+  return( ah );
+  }
+
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// writes entry k of the global pool in the inner Block, if it can
  /** Writes the Solution of entry k of the global pool in the inner Block,
   * returning false if there is none or if it gives a fixed Variable another
@@ -3048,6 +3497,31 @@ class LagBFunction : public C05Function , public Block
   * add_Modification()]. */
 
  bool write_pool_entry( Index k );
+
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// writes entry i of the global pool in the inner Block, keeping the duals
+ /** Writes the Solution of entry i of the global pool in the inner Block,
+  * as global_pool_to_block() does: the dual values the Block holds are read
+  * in a RowConstraintSolution before the write and written back after it,
+  * and they are not kept if a Constraint of the Block cannot be read so.
+  * LastSolution is set to i. The exceptions of Solution::write() are let
+  * through. */
+
+ void write_keeping_duals( Index i );
+
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// recomputes the linearization of entry i after its Solution has changed
+ /** Called by add_Modification() after the Solution of entry i of the
+  * global pool has been replaced by the one that Solution::follow_sides()
+  * gives [see intPoolSides]: the entry becomes a genuine point (not
+  * convexified), is written in the inner Block with write_keeping_duals(),
+  * and its constant (under eager) and its subgradient cache are recomputed
+  * from there, as store_linearization() does for a fresh solution. Returns
+  * false if the write fails because of a fixed Variable (the
+  * std::domain_error of Solution::write()), the entry being left as moved
+  * and not recomputed. */
+
+ bool refresh_pool_entry( Index i );
 
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -3199,6 +3673,102 @@ class LagBFunction : public C05Function , public Block
   add_par( std::string( name ) , std::move( value ) );
   }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// adds to f_CC only a parameter that compute() gives anew each time
+
+ void add_scaled_par( std::string && name , double value ) {
+  if( f_CC->set_par( std::move( name ) , value ) )
+   f_CC_changed = true;
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the type of a parameter, i.e., which of the *_par_str2idx() knows it
+
+ enum class par_kind { eInt , eDbl , eStr , eVInt , eVDbl , eVStr };
+
+ static const char * par_kind_name( par_kind kind ) {
+  static constexpr const char * names[] = { "int" , "double" , "string" ,
+					    "vector-of-int" ,
+					    "vector-of-double" ,
+					    "vector-of-string" };
+  return( names[ int( kind ) ] );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// a parameter of the inner Solver given by index, waiting for its name
+
+ template< typename T >
+ using v_idx_par = std::vector< std::pair< idx_type , T > >;
+
+ template< typename T >
+ static void set_idx_par( v_idx_par< T > & v , idx_type idx , T && value ) {
+  for( auto & el : v )
+   if( el.first == idx ) {
+    el.second = std::move( value );
+    return;
+    }
+  v.emplace_back( idx , std::move( value ) );
+  }
+
+ /// the value with the given index in v, nullptr if none
+ template< typename T >
+ static const T * find_par( const v_idx_par< T > & v , idx_type idx ) {
+  for( const auto & el : v )
+   if( el.first == idx )
+    return( & el.second );
+  return( nullptr );
+  }
+
+ /// the value with the given name in v, nullptr if none
+ template< typename T >
+ static const T * find_par(
+		    const std::vector< std::pair< std::string , T > > & v ,
+		    const std::string & name ) {
+  for( const auto & el : v )
+   if( el.first == name )
+    return( & el.second );
+  return( nullptr );
+  }
+
+ /// true if some parameter given by index waits for its name
+ bool has_idx_pars( void ) const {
+  return( ! ( v_pnd_int.empty() && v_pnd_dbl.empty() && v_pnd_str.empty() &&
+	      v_pnd_vint.empty() && v_pnd_vdbl.empty() &&
+	      v_pnd_vstr.empty() && v_pnd_chk.empty() ) );
+  }
+
+ /// gives their name to the parameters given by index [see v_pnd_int],
+ /// and checks that \p is knows the names in v_pnd_chk
+ void name_idx_pars( Solver * is );
+
+ /// forgets the parameters given by index [see v_pnd_int]
+ void clear_idx_pars( void ) {
+  v_pnd_int.clear();
+  v_pnd_dbl.clear();
+  v_pnd_str.clear();
+  v_pnd_vint.clear();
+  v_pnd_vdbl.clear();
+  v_pnd_vstr.clear();
+  v_pnd_chk.clear();
+  }
+
+ /// the value of a parameter not yet passed to the inner Solver, if any
+ /** That in f_CC, or else that in f_allCC if the inner Solver is not the
+  * one compute() has last given the parameters to, since a new one gets
+  * them all; nullptr if neither has it. */
+
+ template< typename T >
+ const T * find_pending( std::vector< std::pair< std::string , T > >
+			 ComputeConfig::* pars , const std::string & name )
+  const {
+  if( auto v = find_par( f_CC->*pars , name ) )
+   return( v );
+  const auto is = inner_Solver();
+  if( ( ! is ) || ( is != f_last_slv ) )
+   return( find_par( f_allCC->*pars , name ) );
+  return( nullptr );
+  }
+
 /*--------------------------------------------------------------------------*/
 
  Solver * inner_Solver( void ) const {
@@ -3227,6 +3797,18 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the inner Solver that gives their name to the parameters given by index
+ /** The inner Solver, if any, save while a BlockSolverConfig given to
+  * set_lazy_inner_BlockSolverConfig() is still to be applied, since that
+  * may install a different one, which may give another name to the same
+  * index [see v_pnd_int]. */
+
+ Solver * naming_Solver( void ) const {
+  return( lazy_inner_BlockSolverConfig_pending() ? nullptr :
+	                                           inner_Solver() );
+  }
+
+/*--------------------------------------------------------------------------*/
 
  void compute_Lipschitz_constant( void );
 
@@ -3247,9 +3829,10 @@ class LagBFunction : public C05Function , public Block
  double f_cost_tol;     ///< rel. cost-change tolerance (dblCostTol)
 
  /// the dblUpCutOff, dblLwCutOff and dblAbsAcc of the LagBFunction, NaN if
- /// not set: the Solver of the inner Block, which does not see the weight W
- /// of its Objective, has them divided by W, which is what compute() gives
- /// it [see v_ObjW]
+ /// not set: the Solver of the inner Block, which sees neither the weight W
+ /// of its Objective [see v_ObjW] nor y b, has the cutoffs c as
+ /// ( c - y b ) / W, the two swapped if W < 0, and the accuracy divided by
+ /// | W |, which is what compute() gives it
  double f_up_cut = std::numeric_limits< double >::quiet_NaN();
  double f_lw_cut = std::numeric_limits< double >::quiet_NaN();
  double f_abs_acc = std::numeric_limits< double >::quiet_NaN();
@@ -3306,6 +3889,18 @@ class LagBFunction : public C05Function , public Block
   * keeps the convex combination of the squares of the values of the
   * Variable of the DQuadFunction in the Objective [see gpool_el::quad_sq]. */
 
+ bool f_pool_sides = false;
+                        ///< true if the pool follows a change of the sides
+                        /**< The internal form of the intPoolSides parameter:
+			 * true if the entries of the global pool are moved to
+  * the new sides of the inner Block [see Solution::follow_sides()]. */
+
+ unsigned long f_pool_moved = 0;
+                        ///< entries moved to new sides, since construction
+
+ unsigned long f_pool_purged = 0;
+                        ///< entries deleted by a change of the sides
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  std::vector< LinearFunction::v_coeff_pair > v_readA;
@@ -3321,12 +3916,24 @@ class LagBFunction : public C05Function , public Block
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  v_dual_pair LagPairs;  ///< vector of Lagrangian dual pairs
+
                         /**< LagPairs has an element j for each active
 			 * ColVariable y[ j ] of the LagBFunction:
   * LagPairs[ j ].first contains (a pointer to) y[ j ], while
   * LagPairs[ j ].second contains (a pointer to) a LinearFunction that
   * contains the Lagrangian term g_i(x) = A_i x + b_i. Note that the
   * LagBFunction is the Observer of all these LinearFunction. */
+
+ std::unordered_map< const Variable * , Index > f_lp_idx;
+                        ///< the position in LagPairs of each Lagrangian
+                        /// Variable, kept by every method that changes
+                        /// LagPairs when it has more than LP_IDX_MIN
+                        /// elements and empty otherwise, so that
+                        /// is_active() only reads it
+
+ static constexpr Index LP_IDX_MIN = 16;
+                        ///< up to this many Lagrangian pairs, is_active()
+                        /// looks through LagPairs and f_lp_idx is empty
 
  std::vector< EventHandler > v_purged_handlers;
  ///< the handlers of eColumnPurged, empty where a handler has been reset
@@ -3399,6 +4006,10 @@ class LagBFunction : public C05Function , public Block
  *
  * It of course only makes sense if NoSol == false. */
 
+ /// the active Variable, with their value, at the last compute()
+ /** Empty until compute() is called [see computed_at_current_point()]. */
+ std::vector< std::pair< const ColVariable * , double > > v_y_computed;
+
  bool VarSol;         ///< true if Variable in the inner Block are a solution
                       /**< true if the values of the Variable in the inner
 		       * Block describe a feasible solution, i.e., they
@@ -3442,7 +4053,9 @@ class LagBFunction : public C05Function , public Block
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
- int LPMaxSz;         ///< maximum size of the "local pool"
+ /// maximum size of the "local pool" (intLPMaxSz), 1 as the default of
+ /// C05Function until set_par() changes it
+ int LPMaxSz;
 
  BlockSolverConfig * f_BSC;  ///< a BlockSolverConfig for the inner Block
 
@@ -3450,9 +4063,53 @@ class LagBFunction : public C05Function , public Block
 
  bool f_lBSC_on;             ///< true if f_lBSC has been applied
 
- ComputeConfig * f_CC;       ///< a ComputeConfig for the inner Solver
+ ComputeConfig * f_CC;       ///< the parameters of the inner Solver that
+                             ///< have changed since the last compute()
 
  bool f_CC_changed;          ///< true if the ComputeConfig has changed
+
+ /// all the parameters of the inner Solver that have been given
+ /** All the parameters for the inner Solver, by name, that have been given
+  * since the last "factory reset" [see set_ComputeConfig()], save the
+  * cutoffs and the accuracy that compute() gives anew each time: a new inner
+  * Solver [see f_last_slv] gets them all, with relax() == true since it may
+  * not know some of them. */
+ ComputeConfig * f_allCC;
+
+ /// the inner Solver that compute() has last given the parameters to
+ Solver * f_last_slv = nullptr;
+
+ /// the log of the inner Solver [see set_inner_log()]
+ std::ostream * f_inner_log = nullptr;
+
+ /// true if set_inner_log() has been called [see set_inner_log()]
+ bool f_inner_log_set = false;
+
+ /// the parameters of the inner Solver given by index when there was none
+ /** The name of a parameter of the inner Solver given by index (>=
+  * *LastLagBFPar) can only be had from the inner Solver: until there is one,
+  * or while that of a lazy BlockSolverConfig is still to come [see
+  * naming_Solver()], it is kept by index, and the first set_par() or
+  * compute() with one adds it by name [see name_idx_pars()]. */
+ v_idx_par< int > v_pnd_int;
+ v_idx_par< double > v_pnd_dbl;               ///< as v_pnd_int
+ v_idx_par< std::string > v_pnd_str;          ///< as v_pnd_int
+ v_idx_par< std::vector< int > > v_pnd_vint;  ///< as v_pnd_int
+ v_idx_par< std::vector< double > > v_pnd_vdbl;            ///< as v_pnd_int
+ v_idx_par< std::vector< std::string > > v_pnd_vstr;       ///< as v_pnd_int
+
+ /// the names given without an inner Solver by a ComputeConfig not relaxed
+ /** A name that neither the LagBFunction nor C05Function know, given by a
+  * ComputeConfig with relax() == false when there is no inner Solver, or
+  * while a lazy BlockSolverConfig is still to be applied, is kept as all the
+  * others [see f_allCC], and also here with its type:
+  * name_idx_pars() throws if the inner Solver does not know it, as
+  * set_ComputeConfig() does with an inner Solver. */
+ std::vector< std::pair< std::string , par_kind > > v_pnd_chk;
+
+ /// false while the defaults of a "factory reset" are given, which are not
+ /// kept in f_allCC [see set_ComputeConfig()]
+ bool f_keep_pars = true;
 
  BoxSolver * f_BS;    ///< the BoxSolver to compute the Lipschitz constant
 
@@ -3517,10 +4174,10 @@ class LagBFunction : public C05Function , public Block
 /*------------------------- CLASS LagBFunctionMod --------------------------*/
 /*--------------------------------------------------------------------------*/
 /// class to describe modifications specific to a LagBFunction
-/** Derived class from C0FunctionMod to describe modifications to a
- * LagBFunction. This obviously "keeps the same interface" as C0FunctionMod,
+/** Derived class from C05FunctionMod to describe modifications to a
+ * LagBFunction. This obviously "keeps the same interface" as C05FunctionMod,
  * so that it can be used by Solver and/or Block just relying on the
- * C0Function interface, but it also add LagBFunction-specific information,
+ * C05Function interface, but it also add LagBFunction-specific information,
  * so that Solver and/or Block can actually react in LagBFunction-specific
  * if they want to.
  *

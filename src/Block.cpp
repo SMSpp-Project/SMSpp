@@ -520,8 +520,9 @@ void Block::change_weights( double w , int which , c_ModParam issueMod ,
 
  if( ( which & BlockWeightMod::eObjective ) && ( f_objective_weight == w ) )
   which &= ~int( BlockWeightMod::eObjective );
- if( ( which & BlockWeightMod::eVariable ) && ( f_variable_weight == w ) )
-  which &= ~int( BlockWeightMod::eVariable );
+ if( ( which & BlockWeightMod::eConstraints ) &&
+     ( f_constraints_weight == w ) )
+  which &= ~int( BlockWeightMod::eConstraints );
  if( ! which )  // nothing changes
   return;
 
@@ -536,8 +537,8 @@ void Block::change_weights( double w , int which , c_ModParam issueMod ,
 
  if( which & BlockWeightMod::eObjective )
   f_objective_weight = w;
- if( which & BlockWeightMod::eVariable )
-  f_variable_weight = w;
+ if( which & BlockWeightMod::eConstraints )
+  f_constraints_weight = w;
 
  if( issue )
   add_Modification( std::make_shared< BlockWeightMod >(
@@ -555,10 +556,10 @@ void Block::set_objective_weight( double w , c_ModParam issueMod )
 
 /*--------------------------------------------------------------------------*/
 
-void Block::set_variable_weight( double s , c_ModParam issueMod )
+void Block::set_constraints_weight( double s , c_ModParam issueMod )
 {
- change_weights( s , BlockWeightMod::eVariable , issueMod ,
-                 "set_variable_weight" );
+ change_weights( s , BlockWeightMod::eConstraints , issueMod ,
+                 "set_constraints_weight" );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -570,7 +571,7 @@ void Block::set_weight( double k , c_ModParam issueMod )
 
 /*--------------------------------------------------------------------------*/
 
-double Block::get_variable_weight( const Block * cblock ) const
+double Block::get_constraints_weight( const Block * cblock ) const
 {
  // the ancestors of cblock, itself comprised, where the path from this
  // Block stops: the first of them met going up is the closest Block that
@@ -583,11 +584,11 @@ double Block::get_variable_weight( const Block * cblock ) const
  for( auto b = this ; b ; b = b->get_f_Block() ) {
   if( std::find( up.begin() , up.end() , b ) != up.end() )
    return( s );
-  s *= b->get_variable_weight();
+  s *= b->get_constraints_weight();
   }
 
  if( cblock )
-  throw( std::invalid_argument( "Block::get_variable_weight: the Block "
+  throw( std::invalid_argument( "Block::get_constraints_weight: the Block "
                                 "are not in the same tree" ) );
  return( s );
  }
@@ -614,7 +615,11 @@ void Block::set_objective( Objective * newOF , c_ModParam issueMod )
 
 // a Solution can only be checked against the Constraint through the Variable
 // they are written on: the values have to be put there, and what was there
-// has to be put back, so that the state of the Block is left as it was
+// has to be put back, so that the state of the Block is left as it was; what
+// is saved is the part of the state that sol writes, read by a copy of sol,
+// which has its configuration: the Solution of the BlockConfig [see
+// get_Solution()] may hold less than sol, which would then leave in the
+// Block what it does not hold, and an empty clone may hold nothing at all
 
 template< typename Check >
 static bool check_Solution( Block * blck , Solution * sol , Check && check )
@@ -629,11 +634,18 @@ static bool check_Solution( Block * blck , Solution * sol , Check && check )
  if( sol->is_direction() && ( ! blck->has_directions() ) )
   return( false );
 
- auto current = blck->get_Solution( nullptr , false );
+ auto current = sol->clone( false );
  if( ! current )
   throw( std::logic_error( "Block::check_Solution: the state of the Block "
                            "cannot be saved, and writing the Solution in it "
                            "to check it would lose what it holds" ) );
+ try {
+  current->read( blck );
+  }
+ catch( ... ) {
+  delete current;
+  throw;
+  }
 
  // a Solution that holds a direction has to be checked as one; the Block
  // may have been told so already by whoever has the two apart, which is why
@@ -697,19 +709,21 @@ bool Block::is_sol_optimal( Solution * sol , Configuration * optc )
 
 void Block::anyone_there( bool isthere )
 {
+ // the flag and the sons change under the lock of the registered Solver,
+ // so that a Solver registered meanwhile sees them [see register_Solver()]
+ std::scoped_lock lck( f_Solver_mutex );
+
  if( isthere ) {              // somebody is listening to father now
-  if( f_at )                  // it was already so
+  if( f_at.exchange( true ) ) // it was already so (now I know it anyway)
    return;                    // nothing changes
-  f_at = true;                // now I know it
   if( ! v_Solver.empty() )    // but my sons don't care because there
    return;                    // was already someone listening to me
   for( auto el : v_Block )    // now someone is listening to all my sons
    el->anyone_there( true );
   }
  else {                       // nobody is listening to father now
-  if( ! f_at )                // it was already so
+  if( ! f_at.exchange( false ) )  // it was already so (now I know it)
    return;                    // nothing changes
-  f_at = false;               // now I know it
   if( ! v_Solver.empty() )    // but my sons don't care because there
    return;                    // is still someone listening to me
   for( auto el : v_Block )    // now no one is listening to all my sons
@@ -722,13 +736,39 @@ void Block::anyone_there( bool isthere )
 Modification::ModConcern Block::concerned( void ) const
 {
  Modification::ModConcern c = concerned_by();
- for( auto slvr : v_Solver )
-  c |= slvr->concerned_by();
+ if( f_any_Solver.load( std::memory_order_acquire ) ) {
+  std::scoped_lock lck( f_Solver_mutex );
+  for( auto slvr : v_Solver )
+   c |= slvr->concerned_by();
+  }
  if( f_Block )
   c |= f_Block->concerned();
  return( c );
 
  }  // end( Block::concerned )
+
+/*--------------------------------------------------------------------------*/
+
+bool Block::variable_ops_taken_whole( void ) const
+{
+ // who does not read the deletion of Variable does not get the
+ // VariableGroupMod, hence it has no use for what is inside either
+ const auto whole = []( Modification::ModConcern c ) {
+  return( ( ! ( c & Modification::eModVarSet ) ) ||
+          ( c & Modification::eVariableOp ) );
+  };
+
+ if( ! whole( concerned_by() ) )
+  return( false );
+ if( f_any_Solver.load( std::memory_order_acquire ) ) {
+  std::scoped_lock lck( f_Solver_mutex );
+  for( auto slvr : v_Solver )
+   if( ! whole( slvr->concerned_by() ) )
+    return( false );
+  }
+ return( f_Block ? f_Block->variable_ops_taken_whole() : true );
+
+ }  // end( Block::variable_ops_taken_whole )
 
 /*--------------------------------------------------------------------------*/
 
@@ -813,8 +853,11 @@ void Block::add_Modification( sp_Mod mod , ChnlName chnl )
   f_Block->add_Modification( mod , chnl );    // pass it above (on chnl)
 
  // the Solver, if any, that read the kind of the Modification are passed
- // it as well [see Solver::concerned_by()]
- if( ! v_Solver.empty() ) {
+ // it as well [see Solver::concerned_by()], under the lock of the list, so
+ // that a Solver unregistered meanwhile by another thread is not passed it
+ // once out of the list [see register_Solver()]
+ if( f_any_Solver.load( std::memory_order_acquire ) ) {
+  std::scoped_lock lck( f_Solver_mutex );
   for( Solver * slv : v_Solver )
    if( mod->is_of_concern_to( slv->concerned_by() ) )
     slv->add_Modification( mod );
@@ -1211,20 +1254,22 @@ Block::MF_qry_dbl2_map & Block::queries_dbl2_factory( void )
 
 /*--------------------------------------------------------------------------*/
 
-std::string & block_filename_prefix( void )
+// the prefix, set and read from any thread [see FilenamePrefix]
+
+static FilenamePrefix & block_filename_prefix( void )
 {
- static std::string prefix;
+ static FilenamePrefix prefix;
  return( prefix );
  }
 
 void Block::set_filename_prefix( std::string && prefix )
 {
- block_filename_prefix() = std::move( prefix );
+ block_filename_prefix().set( std::move( prefix ) );
  }
 
 const std::string & Block::get_filename_prefix( void )
 {
- return( block_filename_prefix() );
+ return( block_filename_prefix().get() );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1466,6 +1511,67 @@ void BlockConfig::load( std::istream & input )
  f_extra_Configuration = Configuration::deserialize( input );
 
  }  // end( BlockConfig::load )
+
+/*--------------------------------------------------------------------------*/
+
+void BlockConfig::merge_overrides( std::istream & input )
+{
+ static const std::string sre(
+                    "BlockConfig::merge_overrides: stream read error" );
+
+ // an empty body at the end of the stream changes nothing, as for the
+ // meta-configuration
+ input >> eatcomments;
+ if( input.eof() )
+  return;
+
+ long k = 0;
+ input >> k;
+ if( input.fail() || ( k < 0 ) )
+  throw( std::invalid_argument( sre ) );
+
+ while( k-- ) {
+  std::string name;
+  input >> eatcomments >> name;
+  if( input.fail() )
+   throw( std::invalid_argument( sre ) );
+
+  Configuration * BlockConfig::* slot;
+  if( name == "structure" )
+   slot = & BlockConfig::f_structure_Configuration;
+  else if( name == "static_constraints" )
+   slot = & BlockConfig::f_static_constraints_Configuration;
+  else if( name == "dynamic_constraints" )
+   slot = & BlockConfig::f_dynamic_constraints_Configuration;
+  else if( name == "static_variables" )
+   slot = & BlockConfig::f_static_variables_Configuration;
+  else if( name == "dynamic_variables" )
+   slot = & BlockConfig::f_dynamic_variables_Configuration;
+  else if( name == "objective" )
+   slot = & BlockConfig::f_objective_Configuration;
+  else if( name == "is_feasible" )
+   slot = & BlockConfig::f_is_feasible_Configuration;
+  else if( name == "is_optimal" )
+   slot = & BlockConfig::f_is_optimal_Configuration;
+  else if( name == "solution" )
+   slot = & BlockConfig::f_solution_Configuration;
+  else if( name == "extra" )
+   slot = & BlockConfig::f_extra_Configuration;
+  else
+   throw( std::invalid_argument( "BlockConfig::merge_overrides: unknown "
+                                 "slot " + name ) );
+
+  // a slot without its Configuration is a truncated body, not a nullptr
+  input >> eatcomments;
+  if( input.eof() )
+   throw( std::invalid_argument( "BlockConfig::merge_overrides: slot " +
+                                 name + " without its Configuration" ) );
+
+  auto cfg = Configuration::deserialize( input );
+  delete ( this->*slot );
+  this->*slot = cfg;
+  }
+ }  // end( BlockConfig::merge_overrides )
 
 /*--------------------------------------------------------------------------*/
 

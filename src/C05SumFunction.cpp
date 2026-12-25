@@ -29,6 +29,8 @@
 
 #include <cmath>
 
+#include <exception>
+
 #include <future>
 
 #include <limits>
@@ -152,6 +154,8 @@ C05SumFunction::C05SumFunction( std::vector< C05Function * > && members ,
  v_last.assign( v_members.size() ,
                 std::numeric_limits< FunctionValue >::quiet_NaN() );
  v_flat.resize( v_members.size() );
+ v_own.resize( v_members.size() );
+ v_back.resize( v_members.size() );
 
  if( observe )
   steal_the_Observers();
@@ -169,9 +173,33 @@ C05SumFunction::C05SumFunction( std::vector< C05Function * > && members ,
 
 C05SumFunction::~C05SumFunction()
 {
- // the members are given back the Observer they had, if it was taken
- for( Index h = 0 ; h < v_prev_obs.size() ; ++h )
-  v_members[ h ]->register_Observer( v_prev_obs[ h ] );
+ /* The members are given back the Observer they had, if it was taken. A sum
+  * built later on the same member has taken it from this one, and holds this
+  * one as the Observer the member had: the chain of the sums is walked from
+  * the member, and the one that holds this one is given what this one held,
+  * whatever the order in which the sums go. */
+
+ for( Index h = 0 ; h < v_prev_obs.size() ; ++h ) {
+  const auto m = v_members[ h ];
+  if( m->get_Observer() == this ) {
+   m->register_Observer( v_prev_obs[ h ] );
+   continue;
+   }
+
+  auto obs = m->get_Observer();
+  while( auto s = dynamic_cast< C05SumFunction * >( obs ) ) {
+   const auto it = std::find( s->v_members.begin() , s->v_members.end() ,
+                              m );
+   const auto k = Index( std::distance( s->v_members.begin() , it ) );
+   if( k >= s->v_prev_obs.size() )
+    break;
+   if( s->v_prev_obs[ k ] == this ) {
+    s->v_prev_obs[ k ] = v_prev_obs[ h ];
+    break;
+    }
+   obs = s->v_prev_obs[ k ];
+   }
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -351,7 +379,8 @@ void C05SumFunction::flush_pending( ChnlName chnl )
   * a shift of the sum, and which concerns the Block if either does. Two
   * finite shifts give their sum, a monotone change (+-INFshift) stays so
   * only with changes of the same sign (monotone or finite), anything else is
-  * unpredictable (NaN). */
+  * unpredictable (NaN); the intervals [see FunctionMod::shift_lower()] add
+  * up end by end. */
 
  auto same = []( const sp_Mod & a , const sp_Mod & b ) -> bool {
   const auto ca = memo_pointer_cast< C05FunctionMod >( a );
@@ -374,17 +403,29 @@ void C05SumFunction::flush_pending( ChnlName chnl )
   return( a + b );
   };
 
+ // the ends of two intervals add up, an infinite end staying infinite
+ auto add_end = []( FunctionValue a , FunctionValue b , FunctionValue inf )
+  -> FunctionValue {
+  if( ( a == inf ) || ( b == inf ) )
+   return( inf );
+  return( a + b );
+  };
+
  while( ! v_pending.empty() ) {
   auto out = v_pending.front();
   v_pending.pop_front();
   auto fout = std::static_pointer_cast< FunctionMod >( out );
   FunctionValue shift = fout->shift();
+  FunctionValue lo = fout->shift_lower();
+  FunctionValue hi = fout->shift_upper();
   bool cB = fout->concerns_Block();
   bool merged = false;
 
   while( ( ! v_pending.empty() ) && same( out , v_pending.front() ) ) {
    auto nxt = std::static_pointer_cast< FunctionMod >( v_pending.front() );
    shift = add_shift( shift , nxt->shift() );
+   lo = add_end( lo , nxt->shift_lower() , - FunctionMod::INFshift );
+   hi = add_end( hi , nxt->shift_upper() , FunctionMod::INFshift );
    cB = cB || nxt->concerns_Block();
    v_pending.pop_front();
    merged = true;
@@ -397,6 +438,8 @@ void C05SumFunction::flush_pending( ChnlName chnl )
                                               shift , cB );
    else
     out = std::make_shared< FunctionMod >( this , shift , cB );
+   std::static_pointer_cast< FunctionMod >( out )->set_shift_interval( lo ,
+                                                                        hi );
    }
 
   f_Observer->add_Modification( std::move( out ) , chnl );
@@ -585,45 +628,93 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
 
  const auto fmod = std::static_pointer_cast< FunctionMod >( mod );
  const auto member = static_cast< C05Function * >( fmod->function() );
+ const Index h = member_of( mod );
 
  /* The global pool of the sum is kept to what the Modification of the
-  * members say it is: a linearization that a member no longer has is no
-  * longer a linearization of the sum, and a member that has changed may have
+  * members say it is: a linearization one of whose entries a member no
+  * longer has, or has replaced with one that is not of the sum, is no longer
+  * a linearization of the sum, and a member that has changed may have
   * changed its global bound, which makes stale the horizontal linearizations
   * the sum records for it. Both are dealt with as removed from the global
-  * pool of the sum, and reported as such. */
+  * pool of the sum, and reported as such. An entry that is not of the sum
+  * is somebody else's, and what happens to it says nothing of the global
+  * pool of the sum. */
 
+ const auto cmod = memo_pointer_cast< C05FunctionMod >( fmod );
  Subset gone;
- if( const auto cmod = memo_pointer_cast< C05FunctionMod >( fmod ) )
-  if( cmod->type() == C05FunctionMod::GlobalPoolRemoved ) {
-   gone = cmod->which();
-   delete_linearizations( Subset( gone ) , true , eNoMod );
+ bool all = false;
+ if( cmod && ( ( cmod->type() == C05FunctionMod::GlobalPoolRemoved ) ||
+               ( cmod->type() == C05FunctionMod::GlobalPoolAdded ) ) ) {
+  if( cmod->which().empty() ) {
+   if( cmod->type() == C05FunctionMod::GlobalPoolRemoved ) {
+    all = true;  // the member has none left: the global pool is emptied
+    v_own[ h ].clear();
+    v_back[ h ].clear();
+    delete_linearizations( Subset() , true , eNoMod );
+    }
    }
+  else {
+   gone = forget( h , cmod->which() );
+   if( ! gone.empty() )  // an empty Subset would be all of them
+    delete_linearizations( Subset( gone ) , true , eNoMod );
+   }
+  }
 
  auto stale = remove_stale_flat_linearizations( member );
 
  /* What the sum tells its own Observer. A Modification of a member is a
-  * Modification of the sum with the same names, the linearization called i
-  * in the sum being the sum of those called i in the members, and with the
-  * same shift, a shift of one addend being a shift of the sum. The types
-  * that carry the changed coefficients with them are reported as
+  * Modification of the sum with the names of the linearizations of the sum
+  * that hold the entries it names, and with the same shift, a shift of one
+  * addend being a shift of the sum; one that names no entry of the sum only
+  * shares the shift, and is not told when the shift is 0. The types that
+  * carry the changed coefficients with them are reported as
   * AllLinearizationChanged with no names, i.e. "check them all", which is
   * coarser but true. */
 
  if( f_Observer && f_Observer->anyone_there_for( Function::eModFValues ) ) {
   sp_Mod out;
-  if( const auto cmod = memo_pointer_cast< C05FunctionMod >( fmod ) ) {
+  if( cmod ) {
    if( memo_pointer_cast< C05FunctionModRngd >( fmod ) ||
        memo_pointer_cast< C05FunctionModSbst >( fmod ) )
     out = std::make_shared< C05FunctionMod >( this ,
                                  C05FunctionMod::AllLinearizationChanged ,
                                  Subset() , cmod->shift() ,
                                  cmod->concerns_Block() );
-   else
-    out = std::make_shared< C05FunctionMod >( this , cmod->type() ,
-                                              Subset( cmod->which() ) ,
+   else {
+    // the names of the member are those of its entries, which are told as
+    // those of the linearizations of the sum they are in; when none of
+    // them is of the sum, the sum only shares the change of value
+    int type = cmod->type();
+    Subset which;
+    if( ( type == C05FunctionMod::GlobalPoolRemoved ) ||
+        ( type == C05FunctionMod::GlobalPoolAdded ) ) {
+     type = C05FunctionMod::GlobalPoolRemoved;
+     which = std::move( gone );
+     if( ( ! all ) && which.empty() )
+      type = C05FunctionMod::NothingChanged;
+     }
+    else
+     if( ! cmod->which().empty() ) {
+      which = names_of( h , cmod->which() );
+      if( which.empty() )
+       type = C05FunctionMod::NothingChanged;
+      }
+
+    if( ( type == C05FunctionMod::NothingChanged ) &&
+        ( cmod->type() != C05FunctionMod::NothingChanged ) &&
+        ( fmod->shift() == 0 ) ) {
+     if( ! stale.empty() )
+      emit( std::make_shared< C05FunctionMod >( this ,
+                                    C05FunctionMod::GlobalPoolRemoved ,
+                                    std::move( stale ) , 0 ) , chnl );
+     return;  // nothing of the sum has changed
+     }
+
+    out = std::make_shared< C05FunctionMod >( this , type ,
+                                              std::move( which ) ,
                                               cmod->shift() ,
                                               cmod->concerns_Block() );
+    }
    }
   else
    if( memo_pointer_cast< C05FunctionModLin >( fmod ) )
@@ -634,6 +725,10 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
    else
     out = std::make_shared< FunctionMod >( this , fmod->shift() ,
                                            fmod->concerns_Block() );
+
+  // the interval of the change of the member is that of the sum
+  std::static_pointer_cast< FunctionMod >( out )->set_shift_interval(
+                               fmod->shift_lower() , fmod->shift_upper() );
 
   emit( std::move( out ) , chnl );
 
@@ -650,11 +745,6 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
 
 void C05SumFunction::set_par( idx_type par , int value )
 {
- // the size of the global pool is the range of names the members are asked
- // about when a combination of what they hold is looked for
- if( par == intGPMaxSz )
-  f_gp_size = value > 0 ? Index( value ) : 0;
-
  /* intMaxThread is handed down as everything else is: the threads a member
   * spends on itself are its own business. How many members the group
   * evaluates at once is a different number, which only the solver driving
@@ -740,12 +830,13 @@ std::vector< double > C05SumFunction::accuracy_shares( void )
   * equal parts are used until there is one, or when what the members are
   * worth says nothing (one of them is infinite, or they are all worth
   * nothing). No member is left without a share, whatever it is worth: a
-  * share of zero would ask it for an exact answer. */
+  * share of zero would ask it for an exact answer. With set_equal_shares()
+  * the parts are equal anyway. */
 
  const auto k = v_members.size();
  std::vector< double > shares( k , 1.0 / double( k ) );
 
- if( v_last.size() != k )
+ if( f_equal_shares || ( v_last.size() != k ) )
   return( shares );
 
  double total = 0;
@@ -828,26 +919,51 @@ int C05SumFunction::compute_parallel( bool changedvars ,
 
   std::vector< std::future< int > > running;
   running.reserve( to - from - 1 );
-  for( Index h = from ; h < to ; ++h ) {
-   for( const auto & [ par , value ] : f_abs_par )
-    v_members[ h ]->set_par( par , value * shares[ h ] );
-   v_members[ h ]->set_par( intMaxThread , 1 );
-   ++f_member_evals;
-   if( h == from )
-    continue;
-   running.push_back( f_run_member
-                      ? f_run_member( v_members[ h ] , changedvars )
-                      : v_members[ h ]->compute_async( changedvars ) );
+  std::exception_ptr excp;  // the first exception, thrown once all are in
+  int first = kUnEval;
+  try {
+   for( Index h = from ; h < to ; ++h ) {
+    for( const auto & [ par , value ] : f_abs_par )
+     v_members[ h ]->set_par( par , value * shares[ h ] );
+    v_members[ h ]->set_par( intMaxThread , 1 );
+    ++f_member_evals;
+    if( h == from )
+     continue;
+    running.push_back( f_run_member
+                       ? f_run_member( v_members[ h ] , changedvars )
+                       : v_members[ h ]->compute_async( changedvars ) );
+    }
+
+   first = v_members[ from ]->compute( changedvars );
+   }
+  catch( ... ) {
+   excp = std::current_exception();
    }
 
-  const int first = v_members[ from ]->compute( changedvars );
-
-  // whatever happens, every member that has been started is waited for:
-  // returning while one of them is still writing its own Block would leave
-  // the group reading a value that is being changed under it
+  // whatever happens, every member that has been started is waited for,
+  // even when one of them, or the one run here, has thrown: returning while
+  // one of them is still writing its own Block would leave the group, and
+  // its caller, reading a value that is being changed under it (the future
+  // of a task in a pool does not wait for it when destroyed)
   int bad = kOK;
-  for( Index h = from ; h < to ; ++h ) {
-   const int s = ( h == from ) ? first : running[ h - from - 1 ].get();
+  for( Index h = from ; h < from + 1 + running.size() ; ++h ) {
+   int s;
+   if( h == from ) {
+    if( excp )
+     continue;
+    s = first;
+    }
+   else
+    try {
+     s = running[ h - from - 1 ].get();
+     }
+    catch( ... ) {
+     if( ! excp )
+      excp = std::current_exception();
+     continue;
+     }
+   if( excp )
+    continue;
    if( ( s <= kUnEval ) ||
        ( ( s >= kError ) && ( s != Solver::kLowPrecision ) ) )
     bad = s;
@@ -858,6 +974,8 @@ int C05SumFunction::compute_parallel( bool changedvars ,
    v_last[ h ] = v_members[ h ]->get_value();
    }
 
+  if( excp )         // so does an exception, rethrown once everybody is in
+   std::rethrow_exception( excp );
   if( bad != kOK )   // an error ends it all, but only once everybody is in
    return( bad );
   }
@@ -1007,36 +1125,26 @@ Function::FunctionValue C05SumFunction::get_Lipschitz_constant( void )
 bool C05SumFunction::random_combination( void )
 {
  /* When the members have nothing new to give, what they have given before is
-  * still there: each of them holds in its global pool the linearizations of
-  * the entries the group has stored, and a vector that takes one of them from
-  * each member is again a linearization of the group, a sum of lower models
-  * of the members being a lower model of their sum. The vectors are drawn at
-  * random, without giving the same one twice since the last evaluation, and
-  * the vertical entries are left out of the draw, a constraint of the domain
+  * still there: each of them holds in its global pool the entries the group
+  * has stored, and a vector that takes one of them from each member is
+  * again a linearization of the group, a sum of lower models of the members
+  * being a lower model of their sum. The vectors are drawn at random,
+  * without giving the same one twice since the last evaluation, and the
+  * vertical entries are left out of the draw, a constraint of the domain
   * not being a model of the function. */
 
  const auto k = v_members.size();
  if( ! k )
   return( false );
 
- // the size of the pool is asked of the members when it has not been set
- // through the group, which happens when they had a large enough one of
- // their own and nobody had to change it
- if( ! f_gp_size ) {
-  const auto gps = get_int_par( intGPMaxSz );
-  if( gps <= 0 )
-   return( false );
-  f_gp_size = Index( gps );
-  }
-
  std::vector< std::vector< Index > > held( k );
  Index most = 0;
  for( Index h = 0 ; h < k ; ++h ) {
   const auto m = v_members[ h ];
-  for( Index n = 0 ; n < f_gp_size ; ++n )
-   if( m->is_linearization_there( n ) &&
-       ( ! m->is_linearization_vertical( n ) ) )
-    held[ h ].push_back( n );
+  for( const auto & e : v_back[ h ] )
+   if( ! m->is_linearization_vertical( e.first ) )
+    held[ h ].push_back( e.first );
+  std::sort( held[ h ].begin() , held[ h ].end() );
 
   if( held[ h ].empty() )   // a member with nothing to contribute leaves the
    return( false );         // group without a combination to make
@@ -1061,6 +1169,34 @@ bool C05SumFunction::random_combination( void )
   }
 
  return( false );   // ten draws and nothing new: enough for this evaluation
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool C05SumFunction::set_current_combination(
+                                          const std::vector< Index > & pick )
+{
+ const auto k = v_members.size();
+ if( ( ! k ) || ( pick.size() != k ) )
+  return( false );
+
+ for( Index h = 0 ; h < k ; ++h )
+  if( pick[ h ] == Inf< Index >() ) {
+   if( std::abs( bound_of( h ) ) == Inf< FunctionValue >() )
+    return( false );
+   }
+  else
+   if( ( ! v_members[ h ]->is_linearization_there( pick[ h ] ) ) ||
+       v_members[ h ]->is_linearization_vertical( pick[ h ] ) )
+    return( false );
+
+ f_solo = Inf< Index >();
+ v_part.assign( k , 1 );
+ for( Index h = 0 ; h < k ; ++h )
+  if( pick[ h ] == Inf< Index >() )
+   v_part[ h ] = 2;
+ v_pick = pick;
+ return( true );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1176,11 +1312,74 @@ bool C05SumFunction::has_linearization( bool diagonal )
 
 /*--------------------------------------------------------------------------*/
 
-void C05SumFunction::set_flat( Index h , Index name ,
-                                              ModParam issueMod )
+C05SumFunction::Index C05SumFunction::place_of( Index h , Index name )
 {
- if( v_members[ h ]->is_linearization_there( name ) )
-  v_members[ h ]->delete_linearization( name , issueMod );
+ // the entry it has already, or the same name if the member has nothing
+ // there, or else the first name the member has nothing at, the global pool
+ // of the member growing by half when it is full
+ const auto it = v_own[ h ].find( name );
+ if( it != v_own[ h ].end() )
+  return( it->second );
+
+ const auto m = v_members[ h ];
+ const auto gps = Index( std::max( m->get_int_par( intGPMaxSz ) , 0 ) );
+ if( ( name < gps ) && ( ! m->is_linearization_there( name ) ) )
+  return( name );
+
+ for( Index n = 0 ; n < gps ; ++n )
+  if( ! m->is_linearization_there( n ) )
+   return( n );
+
+ m->set_par( intGPMaxSz , int( std::max( gps + gps / 2 , gps + 1 ) ) );
+ return( gps );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void C05SumFunction::keep( Index h , Index name , Index entry )
+{
+ v_own[ h ][ name ] = entry;
+ v_back[ h ][ entry ] = name;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+C05SumFunction::Subset C05SumFunction::forget( Index h ,
+                                                c_Subset & entries )
+{
+ Subset names;
+ for( auto e : entries ) {
+  const auto it = v_back[ h ].find( e );
+  if( it == v_back[ h ].end() )
+   continue;
+  names.push_back( it->second );
+  v_own[ h ].erase( it->second );
+  v_back[ h ].erase( it );
+  }
+ std::sort( names.begin() , names.end() );
+ return( names );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+C05SumFunction::Subset C05SumFunction::names_of( Index h ,
+                                                  c_Subset & entries ) const
+{
+ Subset names;
+ for( auto e : entries ) {
+  const auto it = v_back[ h ].find( e );
+  if( it != v_back[ h ].end() )
+   names.push_back( it->second );
+  }
+ std::sort( names.begin() , names.end() );
+ return( names );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void C05SumFunction::set_flat( Index h , Index name , ModParam issueMod )
+{
+ unset( h , name , issueMod );
  v_flat[ h ][ name ] = bound_of( h );
  }
 
@@ -1209,11 +1408,15 @@ C05SumFunction::Subset C05SumFunction::
 
 /*--------------------------------------------------------------------------*/
 
-void C05SumFunction::unset( Index h , Index name ,
-                                           ModParam issueMod )
+void C05SumFunction::unset( Index h , Index name , ModParam issueMod )
 {
- if( v_members[ h ]->is_linearization_there( name ) )
-  v_members[ h ]->delete_linearization( name , issueMod );
+ const auto it = v_own[ h ].find( name );
+ if( it != v_own[ h ].end() ) {
+  v_members[ h ]->delete_linearization( it->second ,
+                                        member_par( issueMod ) );
+  v_back[ h ].erase( it->second );
+  v_own[ h ].erase( it );
+  }
  v_flat[ h ].erase( name );
  }
 
@@ -1229,21 +1432,24 @@ void C05SumFunction::store_linearization( Index name , ModParam issueMod )
 
   for( Index h = 0 ; h < v_members.size() ; ++h )
    switch( v_part[ h ] ) {
-    case( 1 ):
+    case( 1 ): {
      // when the current linearization is a vector over what the members
-     // hold, each of them copies the entry it contributes into the new name
+     // hold, each of them copies the entry it contributes into the new one
      // rather than storing the one it has just computed
      // [see random_combination]
+     const auto e = place_of( h , name );
      if( v_pick.empty() )
-      v_members[ h ]->store_linearization( name , issueMod );
-     else if( v_pick[ h ] != name ) {
+      v_members[ h ]->store_linearization( e , member_par( issueMod ) );
+     else if( v_pick[ h ] != e ) {
       LinearCombination one( { std::pair( v_pick[ h ] ,
                                           FunctionValue( 1 ) ) } );
-      v_members[ h ]->store_combination_of_linearizations( one , name ,
-                                                           issueMod );
+      v_members[ h ]->store_combination_of_linearizations( one , e ,
+                                                  member_par( issueMod ) );
       }
+     keep( h , name , e );
      v_flat[ h ].erase( name );
      break;
+     }
     case( 2 ): set_flat( h , name , issueMod ); break;
     default:   unset( h , name , issueMod );
     }
@@ -1258,7 +1464,7 @@ void C05SumFunction::store_linearization( Index name , ModParam issueMod )
 bool C05SumFunction::is_linearization_there( Index name ) const
 {
  for( Index h = 0 ; h < v_members.size() ; ++h )
-  if( v_members[ h ]->is_linearization_there( name ) || is_flat( h , name ) )
+  if( v_own[ h ].count( name ) || is_flat( h , name ) )
    return( true );
  return( false );
  }
@@ -1274,9 +1480,9 @@ bool C05SumFunction::is_linearization_vertical( Index name ) const
  for( Index h = 0 ; h < v_members.size() ; ++h ) {
   if( is_flat( h , name ) )
    return( false );
-  const auto m = v_members[ h ];
-  if( m->is_linearization_there( name ) ) {
-   if( ! m->is_linearization_vertical( name ) )
+  const auto it = v_own[ h ].find( name );
+  if( it != v_own[ h ].end() ) {
+   if( ! v_members[ h ]->is_linearization_vertical( it->second ) )
     return( false );
    there = true;
    }
@@ -1305,21 +1511,26 @@ void C05SumFunction::store_combination_of_linearizations(
    own.clear();
    bool own_diag = false;
    bool flat = false;
-   for( const auto & c : coefficients )
-    if( m->is_linearization_there( c.first ) ) {
-     own.push_back( c );
-     if( ! m->is_linearization_vertical( c.first ) )
+   for( const auto & c : coefficients ) {
+    const auto it = v_own[ h ].find( c.first );
+    if( it != v_own[ h ].end() ) {
+     own.emplace_back( it->second , c.second );
+     if( ! m->is_linearization_vertical( it->second ) )
       own_diag = true;
      }
     else
      if( is_flat( h , c.first ) )
       flat = true;
+    }
 
-   if( ! own.empty() )
-    m->store_combination_of_linearizations( own , name , issueMod );
+   if( ! own.empty() ) {
+    const auto e = place_of( h , name );
+    m->store_combination_of_linearizations( own , e ,
+                                            member_par( issueMod ) );
+    keep( h , name , e );
+    }
    else
-    if( m->is_linearization_there( name ) )
-     m->delete_linearization( name , issueMod );
+    unset( h , name , issueMod );
 
    if( flat && ! own_diag )
     v_flat[ h ][ name ] = bound_of( h );
@@ -1338,12 +1549,14 @@ void C05SumFunction::set_important_linearization(
                                          LinearCombination && coefficients )
 {
  LinearCombination own;
- for( auto m : v_members ) {
+ for( Index h = 0 ; h < v_members.size() ; ++h ) {
   own.clear();
-  for( const auto & c : coefficients )
-   if( m->is_linearization_there( c.first ) )
-    own.push_back( c );
-  m->set_important_linearization( std::move( own ) );
+  for( const auto & c : coefficients ) {
+   const auto it = v_own[ h ].find( c.first );
+   if( it != v_own[ h ].end() )
+    own.emplace_back( it->second , c.second );
+   }
+  v_members[ h ]->set_important_linearization( std::move( own ) );
   }
 
  f_important = std::move( coefficients );
@@ -1375,27 +1588,39 @@ void C05SumFunction::delete_linearizations( Subset && which , bool ordered ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ // the names go in increasing order to the members and to the
+ // C05FunctionMod, as both want them
+ if( ! ordered )
+  std::sort( which.begin() , which.end() );
+
  {
   own_operation mine( f_own_op );
 
-  if( which.empty() ) {  // all of them, in every member
-   for( auto m : v_members )
-    m->delete_linearizations( Subset() , ordered , issueMod );
-   for( auto & f : v_flat )
-    f.clear();
-   }
-  else
-   for( Index h = 0 ; h < v_members.size() ; ++h ) {
-    const auto m = v_members[ h ];
-    Subset own;
+  for( Index h = 0 ; h < v_members.size() ; ++h ) {
+   Subset own;
+   if( which.empty() ) {  // all of them: every entry of the sum
+    for( const auto & e : v_back[ h ] )
+     own.push_back( e.first );
+    v_own[ h ].clear();
+    v_back[ h ].clear();
+    v_flat[ h ].clear();
+    }
+   else
     for( auto name : which ) {
-     if( m->is_linearization_there( name ) )
-      own.push_back( name );
+     const auto it = v_own[ h ].find( name );
+     if( it != v_own[ h ].end() ) {
+      own.push_back( it->second );
+      v_back[ h ].erase( it->second );
+      v_own[ h ].erase( it );
+      }
      v_flat[ h ].erase( name );
      }
-    if( ! own.empty() )
-     m->delete_linearizations( std::move( own ) , ordered , issueMod );
+   if( ! own.empty() ) {
+    std::sort( own.begin() , own.end() );
+    v_members[ h ]->delete_linearizations( std::move( own ) , true ,
+                                           member_par( issueMod ) );
     }
+   }
   }
 
  issue_pool_Modification( C05FunctionMod::GlobalPoolRemoved ,

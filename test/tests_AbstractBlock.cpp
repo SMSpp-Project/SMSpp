@@ -23,22 +23,30 @@
 
 #include "BlockInspection.h"
 #include "BoxSolver.h"
+#include "ConeConstraint.h"
 #include "FakeSolver.h"
 #include "FRealObjective.h"
 #include "DQuadFunction.h"
 #include "QuadFunction.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
+#include "RowConstraintSolution.h"
 
 #include <netcdf>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <list>
 #include <memory>
+#include <new>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -1200,24 +1208,23 @@ class WeightListener : public FakeSolver {
   return( true );
   }
 
- [[nodiscard]] bool handles_variable_weight( void ) const override {
+ [[nodiscard]] bool handles_constraints_weight( void ) const override {
   return( true );
   }
 
  /// the which() of the BlockWeightMod received, in order
  std::vector< int > received( void ) {
   std::vector< int > w;
-  lock_Modification_list();
+  auto lck = scoped_lock_Modification_list();
   for( auto & mod : get_Modification_list() )
    if( auto bwm = std::dynamic_pointer_cast< BlockWeightMod >( mod ) )
     w.push_back( bwm->which() );
   get_Modification_list().clear();
-  unlock_Modification_list();
   return( w );
   }
  };
 
-/* The weight of the Variable [see Block::set_variable_weight()]: 1 when it
+/* The constraints weight [see Block::set_constraints_weight()]: 1 when it
  * is not set; the factor of a Variable of a Block in a Constraint of another
  * Block is the product from the Block up to the closest one containing
  * both, the latter excluded: for the Block itself and a descendant of it
@@ -1228,7 +1235,7 @@ class WeightListener : public FakeSolver {
  * received by a Solver of an ancestor that handles it, and refused, leaving
  * the weights as they are, if a Solver of an ancestor does not. */
 
-static void test_variable_weight( void )
+static void test_constraints_weight( void )
 {
  auto root = new AbstractBlock;
  auto mid = new AbstractBlock( root );
@@ -1239,52 +1246,52 @@ static void test_variable_weight( void )
  mid->add_nested_Block( leaf );
  AbstractBlock alone;
 
- assert( leaf->get_variable_weight() == 1 );
- assert( leaf->get_variable_weight( nullptr ) == 1 );
+ assert( leaf->get_constraints_weight() == 1 );
+ assert( leaf->get_constraints_weight( nullptr ) == 1 );
 
- root->set_variable_weight( 5 );
- mid->set_variable_weight( 2 );
- leaf->set_variable_weight( 3 );
- other->set_variable_weight( 7 );
- assert( leaf->get_variable_weight() == 3 );
- assert( leaf->get_variable_weight( leaf ) == 1 );
- assert( mid->get_variable_weight( leaf ) == 1 );
- assert( leaf->get_variable_weight( mid ) == 3 );
- assert( leaf->get_variable_weight( root ) == 6 );
- assert( leaf->get_variable_weight( other ) == 6 );
- assert( other->get_variable_weight( leaf ) == 7 );
- assert( leaf->get_variable_weight( nullptr ) == 30 );
+ root->set_constraints_weight( 5 );
+ mid->set_constraints_weight( 2 );
+ leaf->set_constraints_weight( 3 );
+ other->set_constraints_weight( 7 );
+ assert( leaf->get_constraints_weight() == 3 );
+ assert( leaf->get_constraints_weight( leaf ) == 1 );
+ assert( mid->get_constraints_weight( leaf ) == 1 );
+ assert( leaf->get_constraints_weight( mid ) == 3 );
+ assert( leaf->get_constraints_weight( root ) == 6 );
+ assert( leaf->get_constraints_weight( other ) == 6 );
+ assert( other->get_constraints_weight( leaf ) == 7 );
+ assert( leaf->get_constraints_weight( nullptr ) == 30 );
  assert( leaf->get_objective_weight() == 1 );
 
  bool refused = false;
- try { leaf->get_variable_weight( & alone ); }
+ try { leaf->get_constraints_weight( & alone ); }
  catch( const std::invalid_argument & ) { refused = true; }
  assert( refused );
 
  for( double s : { -1.0 , Inf< double >() , std::nan( "" ) } ) {
   refused = false;
-  try { leaf->set_variable_weight( s ); }
+  try { leaf->set_constraints_weight( s ); }
   catch( const std::invalid_argument & ) { refused = true; }
   assert( refused );
-  assert( leaf->get_variable_weight() == 3 );
+  assert( leaf->get_constraints_weight() == 3 );
   }
 
  // a weight of 0, a unit of which there is no copy, is one
- leaf->set_variable_weight( 0 );
- assert( leaf->get_variable_weight( nullptr ) == 0 );
- leaf->set_variable_weight( 3 );
+ leaf->set_constraints_weight( 0 );
+ assert( leaf->get_constraints_weight( nullptr ) == 0 );
+ leaf->set_constraints_weight( 3 );
 
  auto listener = new WeightListener();
  root->register_Solver( listener );
- leaf->set_variable_weight( 4 );
+ leaf->set_constraints_weight( 4 );
  leaf->set_objective_weight( 2 );
  leaf->set_weight( 9 );
  leaf->set_weight( 9 );
  mid->set_weight( 2 );
  assert( leaf->get_objective_weight() == 9 );
- assert( leaf->get_variable_weight() == 9 );
+ assert( leaf->get_constraints_weight() == 9 );
  assert( mid->get_objective_weight() == 2 );
- const std::vector< int > expected = { BlockWeightMod::eVariable ,
+ const std::vector< int > expected = { BlockWeightMod::eConstraints ,
                                        BlockWeightMod::eObjective ,
                                        BlockWeightMod::eBoth ,
                                        BlockWeightMod::eObjective };
@@ -1296,20 +1303,21 @@ static void test_variable_weight( void )
  catch( const std::logic_error & ) { refused = true; }
  assert( refused );
  assert( leaf->get_objective_weight() == 9 );
- assert( leaf->get_variable_weight() == 9 );
+ assert( leaf->get_constraints_weight() == 9 );
  assert( listener->received().empty() );
  mid->unregister_Solvers( true );
  root->unregister_Solvers( true );
 
  delete root;
- std::cout << "weight of the Variable: OK" << std::endl;
+ std::cout << "constraints weight: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
 
-/* The weights of the Objective and of the Variable through a netCDF file:
- * what is not 1 comes back at every level of the tree, 1 is not written
- * ("ObjectiveWeight" and "VariableWeight" are not there), and a file whose
+/* The weight of the Objective and the constraints weight through a netCDF
+ * file: what is not 1 comes back at every level of the tree, 1 is not
+ * written ("ObjectiveWeight" and "ConstraintsWeight" are not there), and a
+ * file whose
  * "ObjectiveWeight" is negative or not finite is refused:
  * Block::deserialize() throws, which new_Block() turns into a nullptr. */
 
@@ -1322,7 +1330,7 @@ static void test_serialize_objective_weight( void )
  mid->add_nested_Block( leaf );
  mid->set_objective_weight( 0.25 );
  leaf->set_objective_weight( 4 );
- leaf->set_variable_weight( 0.5 );
+ leaf->set_constraints_weight( 0.5 );
 
  auto read = through_a_file( *root );
  assert( read );
@@ -1332,8 +1340,8 @@ static void test_serialize_objective_weight( void )
  assert( rmid->get_objective_weight() == 0.25 );
  assert( rleaf->get_objective_weight() == 4 );
  assert( rleaf->get_objective_weight( read ) == 1 );
- assert( rleaf->get_variable_weight() == 0.5 );
- assert( rmid->get_variable_weight() == 1 );
+ assert( rleaf->get_constraints_weight() == 0.5 );
+ assert( rmid->get_constraints_weight() == 1 );
  delete read;
 
  const char * const name = "tests_AbstractBlock_weight.nc4";
@@ -1341,7 +1349,7 @@ static void test_serialize_objective_weight( void )
  {
   netCDF::NcFile f( name , netCDF::NcFile::read );
   assert( f.getGroup( "Block_0" ).getAtt( "ObjectiveWeight" ).isNull() );
-  assert( f.getGroup( "Block_0" ).getAtt( "VariableWeight" ).isNull() );
+  assert( f.getGroup( "Block_0" ).getAtt( "ConstraintsWeight" ).isNull() );
   }
 
  for( double w : { -2.0 , Inf< double >() , std::nan( "" ) } ) {
@@ -1361,6 +1369,49 @@ static void test_serialize_objective_weight( void )
 
  delete root;
  std::cout << "serialize the weight of the Objective: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* The constraints weight goes in the attribute "ConstraintsWeight" of the
+ * group of the Block: written when it is not 1, read from a file where it
+ * is put by hand, and refused when it is negative. */
+
+static void test_serialize_constraints_weight( void )
+{
+ AbstractBlock block;
+ block.set_constraints_weight( 3 );
+ const char * const name = "tests_AbstractBlock_cweight.nc4";
+ block.Block::serialize( name , eBlockFile );
+ {
+  netCDF::NcFile f( name , netCDF::NcFile::read );
+  assert( ! f.getGroup( "Block_0" ).getAtt( "ConstraintsWeight" ).isNull() );
+  }
+
+ AbstractBlock plain;
+ plain.Block::serialize( name , eBlockFile );
+ {
+  netCDF::NcFile f( name , netCDF::NcFile::write );
+  f.getGroup( "Block_0" ).putAtt( "ConstraintsWeight" ,
+                                  netCDF::NcDouble() , 2.5 );
+  }
+ auto read = Block::deserialize( name );
+ assert( read );
+ assert( read->get_constraints_weight() == 2.5 );
+ delete read;
+
+ {
+  netCDF::NcFile f( name , netCDF::NcFile::write );
+  f.getGroup( "Block_0" ).putAtt( "ConstraintsWeight" ,
+                                  netCDF::NcDouble() , -1.0 );
+  }
+ read = nullptr;
+ try { read = Block::deserialize( name ); }
+ catch( const std::invalid_argument & ) {}
+ assert( ! read );
+ std::remove( name );
+
+ std::cout << "serialize the constraints weight: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1621,6 +1672,225 @@ static void test_check_of_a_Solution_that_throws( void )
  assert( ! block.is_direction() );
 
  std::cout << "check of a Solution that throws: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// an AbstractBlock whose own Solution holds the dual values alone
+/** As one with a BlockConfig asking for them alone [see
+ * AbstractBlock::get_Solution()]. */
+
+class DualSolutionBlock : public AbstractBlock {
+ public:
+
+ Solution * get_Solution( Configuration * solc = nullptr ,
+			  bool emptys = true ) override {
+  auto sol = new RowConstraintSolution;
+  if( ! emptys )
+   sol->read( this );
+  return( sol );
+  }
+ };
+
+/* is_sol_feasible() puts back all that the Solution it checks has written,
+ * also when the Solution of the Block holds less of it: here the Block
+ * gives the dual values alone, and the Solution checked the values of the
+ * Variable [see Block::is_sol_feasible()]. */
+
+static void test_check_of_a_Solution_larger_than_the_Block_one( void )
+{
+ DualSolutionBlock block;
+ auto x = kept( new std::vector< ColVariable >( 2 ) );
+ block.add_static_variable( *x , "x" );
+
+ ( *x )[ 0 ].set_value( 5 );
+ ( *x )[ 1 ].set_value( 6 );
+ ColVariableSolution sol;
+ sol.read( & block );
+ ( *x )[ 0 ].set_value( 1 );
+ ( *x )[ 1 ].set_value( 2 );
+
+ assert( block.is_sol_feasible( & sol ) );
+ assert( ( ( *x )[ 0 ].get_value() == 1 ) &&
+	 ( ( *x )[ 1 ].get_value() == 2 ) );
+
+ std::cout << "check of a Solution larger than that of the Block: OK"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A read-lock asked from another thread while the Block is read-write
+ * locked sleeps until the Block is unlocked, and then it is acquired; a
+ * read-lock that waits forever fails the test after a timeout instead of
+ * hanging it [see Block::read_lock()]. */
+
+static void test_read_lock_after_a_wait( void )
+{
+ AbstractBlock block;
+ const int owner = 0;
+ assert( block.lock( & owner ) );
+
+ std::atomic< int > state( 0 );  // 1: asking, 2: acquired, 3: failed
+ std::thread reader( [ & block , & state ]() {
+  state = 1;
+  if( block.read_lock() ) {
+   state = 2;
+   block.read_unlock();
+   }
+  else
+   state = 3;
+  } );
+
+ while( state == 0 )
+  std::this_thread::yield();
+ // let the reader go to sleep on the mutex of the Block
+ std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+ assert( state == 1 );
+ block.unlock( & owner );
+
+ const auto end = std::chrono::steady_clock::now() +
+                  std::chrono::seconds( 10 );
+ while( ( state == 1 ) && ( std::chrono::steady_clock::now() < end ) )
+  std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+ if( state == 1 ) {
+  std::cout << "FAILED: read_lock() woken up by unlock() never returns"
+	    << std::endl;
+  std::_Exit( 1 );  // the reader cannot be joined
+  }
+ reader.join();
+ assert( state == 2 );
+
+ // the Block is free again, for a read-write lock from this thread
+ assert( block.lock( & owner ) );
+ block.unlock( & owner );
+
+ std::cout << "read-lock after a wait: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A BlockLock gives the lock back exactly once, also when an exception
+ * leaves its scope, takes nothing when the owner owns the Block already, and
+ * tells when the lock cannot be taken [see BlockLock]. */
+
+static void test_block_lock( void )
+{
+ AbstractBlock block;
+ const int owner = 0;
+ const int other = 0;
+
+ // a read-write lock given back by an exception
+ try {
+  BlockLock lck( & block , & owner );
+  assert( lck && lck.owns_lock() && block.is_owned_by( & owner ) );
+  throw( std::runtime_error( "out" ) );
+  }
+ catch( const std::runtime_error & ) {}
+ assert( ! block.is_owned_by( & owner ) );
+ assert( block.lock( & other ) );
+ block.unlock( & other );
+
+ // a read-only lock given back by an explicit unlock(), only once
+ {
+  BlockLock lck( & block , & owner , true );
+  assert( lck && lck.owns_lock() );
+  assert( ! block.lock( & other ) );  // read-locked by this very thread
+  lck.unlock();
+  assert( ( ! lck ) && ( ! lck.owns_lock() ) );
+  lck.unlock();
+  }
+ assert( block.lock( & other ) );
+ block.unlock( & other );
+
+ // an owner that owns the Block already takes nothing, and keeps it
+ assert( block.lock( & owner ) );
+ {
+  BlockLock lck( & block , & owner );
+  assert( lck && ( ! lck.owns_lock() ) );
+  }
+ assert( block.is_owned_by( & owner ) );
+
+ // the lock of another entity of this thread cannot be taken
+ {
+  BlockLock lck( & block , & other );
+  assert( ( ! lck ) && ( ! lck.owns_lock() ) );
+  }
+ assert( block.is_owned_by( & owner ) );
+ block.unlock( & owner );
+
+ std::cout << "BlockLock: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A sub-Block whose lock() and read_lock() throw, as a std::bad_alloc in
+ * them would, while f_throw is true. */
+
+class ThrowingLockBlock : public AbstractBlock {
+ public:
+  explicit ThrowingLockBlock( Block * father ) : AbstractBlock( father ) {}
+  bool lock( const void * owner ) override {
+   if( f_throw )
+    throw( std::bad_alloc() );
+   return( AbstractBlock::lock( owner ) );
+   }
+  bool read_lock( void ) override {
+   if( f_throw )
+    throw( std::bad_alloc() );
+   return( AbstractBlock::read_lock() );
+   }
+  bool f_throw = false;
+ };
+
+/* An exception in lock() or read_lock() of a Block, here coming from a
+ * sub-Block, leaves the Block and its other sub-Block as they were before
+ * the call [see Block::lock() and Block::read_lock()]. */
+
+static void test_lock_that_throws( void )
+{
+ auto root = new AbstractBlock;
+ auto first = new AbstractBlock( root );
+ auto bad = new ThrowingLockBlock( root );
+ root->add_nested_Block( first );
+ root->add_nested_Block( bad );
+ const int owner = 0;
+ const int other = 0;
+
+ const auto throws = [ & ]( auto f ) {
+  bad->f_throw = true;
+  bool thrown = false;
+  try {
+   f();
+   }
+  catch( const std::bad_alloc & ) {
+   thrown = true;
+   }
+  bad->f_throw = false;
+  return( thrown );
+  };
+
+ // a read-write lock
+ assert( throws( [ & ]() { root->lock( & owner ); } ) );
+ assert( ( ! root->is_owned_by( & owner ) ) &&
+	 ( ! first->is_owned_by( & owner ) ) );
+ assert( root->lock( & other ) );
+ root->unlock( & other );
+
+ // the first read-only lock
+ assert( throws( [ & ]() { root->read_lock(); } ) );
+ assert( root->lock( & other ) );
+ root->unlock( & other );
+
+ // a read-only lock after another one, which stays
+ assert( root->read_lock() );
+ assert( throws( [ & ]() { root->read_lock(); } ) );
+ root->read_unlock();
+ assert( root->lock( & other ) );
+ root->unlock( & other );
+
+ delete root;
+
+ std::cout << "lock() and read_lock() that throw: OK" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2982,6 +3252,230 @@ static void test_dual_follows_changes( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/*---------------------------- GROUPS OF CONES -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// true if f() throws an E whose message has \p what in it
+
+template< class E , class F >
+static bool throws_naming( F f , const std::string & what )
+{
+ try {
+  f();
+  }
+ catch( const E & e ) {
+  return( std::string( e.what() ).find( what ) != std::string::npos );
+  }
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a cone of a class that is none of the cones of the core, derived from
+/// VectorConeConstraint directly: the Solvers that refuse a cone must
+/// refuse it as well
+
+class TestCone : public VectorConeConstraint {
+ public:
+ using VectorConeConstraint::VectorConeConstraint;
+ [[nodiscard]] cone_kind get_cone_kind( void ) const override {
+  return( eConeKindLast );
+  }
+ [[nodiscard]] std::string cone_name( void ) const override {
+  return( "test cone" );
+  }
+ [[nodiscard]] bool valid_dimension( Index k ) const override {
+  return( k >= 1 );
+  }
+ protected:
+ [[nodiscard]] ConeValue violation( const ConeValue * ) const override {
+  return( 0 );
+  }
+ bool cut( const ConeValue * , ConeValue * ) const override {
+  return( false );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/* An AbstractBlock with a static group of second-order cones and a dynamic
+ * one of rotated cones: print() and is_correct() take them, is_feasible()
+ * checks them on a solution and on a direction (F d in K), what writes the
+ * model in LP/MPS form and the dual R3 Block refuse them naming the cone
+ * (both skip an empty group of cones, and the dual a group of relaxed
+ * ones), mirror() leaves the groups empty in the copy recording why, and a
+ * cone added to the original afterwards is not followed by the copy;
+ * BoxSolver gives the cones a zero dual. */
+
+static void test_cones( void )
+{
+ ToMirror father;
+ auto orig = new AbstractBlock( & father );
+ father.add_nested_Block( orig );
+ orig->anyone_there( true );
+
+ auto x = kept( new std::vector< ColVariable >( 3 ) );
+ orig->add_static_variable( *x , "x" );
+ auto & X = *x;
+
+ // || ( x1 , x2 ) || <= x0 + 1
+ auto socs = kept( new std::vector< SOConeConstraint >( 1 ) );
+ ( *socs )[ 0 ].set_affine_map( { & X[ 0 ] , & X[ 1 ] , & X[ 2 ] } ,
+				{ { 0 , 0 , 1 } , { 1 , 1 , 1 } ,
+				  { 2 , 2 , 1 } } , 3 , { 1 , 0 , 0 } ,
+				eNoMod );
+ orig->add_static_constraint( *socs , "soc" );
+ auto rots = kept( new std::list< RotatedSOConeConstraint > );
+ orig->add_dynamic_constraint( *rots , "rot" );
+
+ auto obj = kept( new FRealObjective( orig , new LinearFunction(
+						{ { & X[ 0 ] , 1 } } ) ) );
+ orig->set_objective( obj , eNoMod );
+
+ std::ostringstream out;
+ orig->print( out , 1 );
+ assert( out.str().find( "second-order cone" ) != std::string::npos );
+ orig->is_correct();
+
+ // feasible: x = ( 0 , 0.6 , 0.8 ); as a direction F d = ( 0 , .6 , .8 ) is
+ // not in K, the constant g not counting
+ X[ 0 ].set_value( 0 ); X[ 1 ].set_value( 0.6 ); X[ 2 ].set_value( 0.8 );
+ assert( orig->is_feasible() );
+ orig->is_direction( true );
+ assert( ! orig->is_feasible() );
+ X[ 0 ].set_value( 1 );
+ assert( orig->is_feasible() );
+ orig->is_direction( false );
+ X[ 0 ].set_value( -2 );
+ assert( ! orig->is_feasible() );
+ X[ 0 ].set_value( 0 );
+
+ // what cannot take a cone says which one
+ assert( throws_naming< std::invalid_argument >( [ & ] {
+   std::ostringstream lp; orig->write_lp( lp ); } , "second-order cone" ) );
+ assert( throws_naming< std::invalid_argument >( [ & ] {
+   std::ostringstream mps; orig->write_mps( mps ); } , "ConeConstraint" ) );
+ assert( throws_naming< std::invalid_argument >( [ & ] {
+   std::ostringstream lp; orig->write_lp( lp ); } ,
+   "AbstractBlock::write_lp: " ) );
+ {
+  const char * const name = "tests_AbstractBlock_cones.nc4";
+  assert( throws_naming< std::invalid_argument >( [ & ] {
+    netCDF::NcFile file( name , netCDF::NcFile::replace );
+    orig->serialize( file ); } , "AbstractBlock::serialize: " ) );
+  std::remove( name );
+  }
+ assert( throws_naming< std::logic_error >( [ & ] {
+   delete dual_of( *orig ); } , "holds a second-order cone" ) );
+
+ // relaxed, the cones are left out of the dual, as relaxed rows are
+ ( *socs )[ 0 ].relax( true , eNoMod );
+ delete dual_of( *orig );
+ ( *socs )[ 0 ].relax( false , eNoMod );
+
+ // a direction is checked as F d in K, F d taken from F and not as
+ // ( F d + g ) - g, which loses the entries of F d below the ulp of g
+ {
+  AbstractBlock e;
+  auto ex = kept( new std::vector< ColVariable >( 2 ) );
+  e.add_static_variable( *ex , "x" );
+  auto ec = kept( new std::vector< SOConeConstraint >( 1 ) );
+  ( *ec )[ 0 ].set_affine_map( { & ( *ex )[ 0 ] , & ( *ex )[ 1 ] } ,
+			       { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 ,
+			       { 1 , 0 } , eNoMod );
+  e.add_static_constraint( *ec , "soc" );
+  e.is_direction( true );
+  SimpleConfiguration< double > exact( 0 );
+  ( *ex )[ 0 ].set_value( -1e-17 ); ( *ex )[ 1 ].set_value( 0 );
+  assert( ! e.is_feasible( false , & exact ) );
+  ( *ex )[ 0 ].set_value( 1e-17 ); ( *ex )[ 1 ].set_value( 5e-18 );
+  assert( e.is_feasible( false , & exact ) );
+  }
+
+ // an empty group of cones changes nothing in an LP file
+ {
+  AbstractBlock e;
+  auto ex = kept( new std::vector< ColVariable >( 1 ) );
+  e.add_static_variable( *ex , "x" );
+  auto ec = kept( new std::list< SOConeConstraint > );
+  e.add_dynamic_constraint( *ec , "soc" );
+  std::ostringstream lp;
+  e.write_lp( lp );
+  assert( ! lp.str().empty() );
+  delete dual_of( e );  // nor in the dual
+  }
+
+ // the mirror: both groups empty in the copy, each with its issue
+ AbstractBlock copy;
+ copy.mirror( orig );
+ father.f_copy = & copy;
+ const auto & issues = copy.get_mirror_issues();
+ assert( issues.size() == 2 );
+ for( const auto & i : issues )
+  assert( i.find( "group of ConeConstraint" ) != std::string::npos );
+ assert( copy.get_static_constraint_groups().size() == 1 );
+ assert( copy.get_dynamic_constraint_groups().size() == 1 );
+ for( const auto & g : copy.get_static_constraint_groups() )
+  assert( ( ! g ) || ( g->get_num_elements() == 0 ) );
+ for( const auto & g : copy.get_dynamic_constraint_groups() )
+  assert( ( ! g ) || ( g->get_num_elements() == 0 ) );
+ assert( copy.mirror_of( & X[ 1 ] ) );
+
+ // a cone added to the original is not followed
+ std::list< RotatedSOConeConstraint > more( 1 );
+ more.front().set_affine_map( { & X[ 0 ] , & X[ 1 ] } ,
+			      { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
+			      eNoMod );
+ assert( father.f_ok );
+ orig->add_dynamic_constraints( *rots , more );
+ assert( ! father.f_ok );
+ father.f_copy = nullptr;
+
+ // BoxSolver writes a zero dual in the cones
+ orig->anyone_there( false );
+ ( *socs )[ 0 ].set_dual( std::vector< double >( { -1 , 0.6 , 0.8 } ) );
+ rots->front().set_dual( std::vector< double >( { 1 , 1 } ) );
+ for( auto & v : X ) {
+  v.set_type( ColVariable::kPosUnitary , eNoMod );
+  }
+ // also in a cone of a class that is none of the core
+ auto mine = kept( new std::vector< TestCone >( 1 ) );
+ ( *mine )[ 0 ].set_affine_map( { & X[ 0 ] } , { { 0 , 0 , 1 } } , 1 , {} ,
+				eNoMod );
+ ( *mine )[ 0 ].set_dual( std::vector< double >( { 3 } ) );
+ orig->add_static_constraint( *mine , "mine" );
+ auto bs = new BoxSolver();
+ orig->register_Solver( bs );
+ assert( bs->compute() == Solver::kOK );
+ bs->get_dual_solution();
+ for( auto d : ( *socs )[ 0 ].get_dual() )
+  assert( d == 0 );
+ for( auto d : rots->front().get_dual() )
+  assert( d == 0 );
+ assert( ( *mine )[ 0 ].get_dual() == std::vector< double >( { 0 } ) );
+
+ // the checks of an AbstractBlock refuse such a cone, naming it
+ {
+  AbstractBlock t;
+  auto tx = kept( new std::vector< ColVariable >( 1 ) );
+  t.add_static_variable( *tx , "x" );
+  auto tc = kept( new std::vector< TestCone >( 1 ) );
+  ( *tc )[ 0 ].set_affine_map( { & ( *tx )[ 0 ] } , { { 0 , 0 , 1 } } , 1 ,
+			       {} , eNoMod );
+  t.add_static_constraint( *tc , "mine" );
+  assert( throws_naming< std::logic_error >( [ & ] { t.is_feasible(); } ,
+	    "is a test cone, which is not one of the cones of the core" ) );
+  assert( throws_naming< std::logic_error >( [ & ] { t.is_correct(); } ,
+					     "is a test cone" ) );
+  assert( throws_naming< std::logic_error >( [ & ] {
+    std::ostringstream o; t.print( o , 1 ); } , "is a test cone" ) );
+  }
+ orig->unregister_Solvers( true );
+
+ father.f_copy = nullptr;
+ std::cout << "groups of cones: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -3002,8 +3496,9 @@ int main( int argc , char ** argv )
  test_serialize_nested();
  test_serialize_no_objective();
  test_objective_weight();
- test_variable_weight();
+ test_constraints_weight();
  test_serialize_objective_weight();
+ test_serialize_constraints_weight();
  test_set_objective_replaces();
  test_mirror_of_an_empty_Block();
  test_sized_mirror();
@@ -3015,6 +3510,10 @@ int main( int argc , char ** argv )
  test_read_lp_malformed();
  test_load_of_a_missing_file();
  test_check_of_a_Solution_that_throws();
+ test_check_of_a_Solution_larger_than_the_Block_one();
+ test_read_lock_after_a_wait();
+ test_block_lock();
+ test_lock_that_throws();
  test_dynamic_edges();
  test_dual_of_an_empty_Block();
  test_dual_of_an_LP( Objective::eMin );
@@ -3023,6 +3522,7 @@ int main( int argc , char ** argv )
  test_dual_refusals();
  test_dual_with_an_outside_Variable();
  test_dual_follows_changes();
+ test_cones();
 
  while( ! given.empty() )
   given.pop_back();

@@ -170,6 +170,7 @@ target_sources(${modName} PRIVATE
         src/ColRowSolution.cpp
         src/ColVariable.cpp
         src/ColVariableSolution.cpp
+        src/ConeConstraint.cpp
         src/Configuration.cpp
         src/Constraint.cpp
         src/DataMapping.cpp
@@ -228,16 +229,63 @@ target_link_libraries(${modName} PUBLIC
 
 # The loader of the plugins opens the shared libraries by the library of the
 # system that does it, and looks for their tables in the directory of the
-# plugins of the build tree and, where the library of SMS++ is installed, in
-# its directory and in the one of the libraries next to that of the
-# programs, where a DLL goes [see SMSFactory.h and SMSppModule.cmake].
+# plugins of the build tree, only when the library of SMS++ that runs (or
+# the program that a static one is in) is in the build tree or in the
+# prefix of the installation that holds the tree (as INSTALL.sh has it),
+# whose real paths are taken here, and in the directory of that library and
+# in the one of the libraries next to that of the programs, where a DLL goes
+# [see SMSFactory.h and SMSppModule.cmake].
 target_link_libraries(${modName} PRIVATE ${CMAKE_DL_LIBS})
 file(RELATIVE_PATH _smspp_bin_to_lib ${CMAKE_INSTALL_FULL_BINDIR}
         ${CMAKE_INSTALL_FULL_LIBDIR})
+file(REAL_PATH "${CMAKE_BINARY_DIR}" _smspp_tree)
+cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${SMSpp_PLUGIN_DIR}" NORMALIZE _in)
+if (_in)
+    file(RELATIVE_PATH _rel "${CMAKE_BINARY_DIR}" "${SMSpp_PLUGIN_DIR}")
+    cmake_path(APPEND _smspp_tree "${_rel}" OUTPUT_VARIABLE _smspp_plugins)
+else ()
+    set(_smspp_plugins "${SMSpp_PLUGIN_DIR}")
+endif ()
 set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-        "SMSpp_PLUGIN_BUILD_DIR=\"${SMSpp_PLUGIN_DIR}\""
+        "SMSpp_PLUGIN_BUILD_DIR=\"${_smspp_plugins}\""
+        "SMSpp_PLUGIN_BUILD_TREE=\"${_smspp_tree}\""
         "SMSpp_PLUGIN_FROM_BIN=\"${_smspp_bin_to_lib}\"")
+file(REAL_PATH "${CMAKE_INSTALL_PREFIX}" _smspp_root)
+cmake_path(IS_PREFIX _smspp_root "${_smspp_tree}" NORMALIZE _in)
+if (_in)
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "SMSpp_PLUGIN_INSTALL_ROOT=\"${_smspp_root}\"")
+endif ()
 unset(_smspp_bin_to_lib)
+unset(_smspp_tree)
+unset(_smspp_plugins)
+unset(_smspp_root)
+unset(_rel)
+unset(_in)
+
+# The map of the classes of the modules, which SMSpp_resolve_class() reads
+# where the tables are, in the directory of the plugins of the build tree
+# and next to the installed library, whether the tree is one of the
+# umbrella, and the channel whose package the core is, by which it says how
+# to get a module [see SMSFactory.h].
+configure_file(lib/smspp-classes.tsv
+        "${SMSpp_PLUGIN_DIR}/smspp/smspp-classes.tsv" COPYONLY)
+if (NOT PROJECT_IS_TOP_LEVEL)
+    # a tree of the umbrella, which builds a module by its option
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS SMSpp_UMBRELLA_TREE)
+endif ()
+# the type of the build of the core, which the line gives to cmake --build
+# and --install, so that a generator of several configurations builds the
+# module as the core
+set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "SMSpp_BUILD_CONFIG=\"$<CONFIG>\"")
+set(SMSpp_CHANNEL "" CACHE STRING
+        "The channel whose package this is (e.g., apt), empty if none")
+if (SMSpp_CHANNEL)
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS "SMSpp_CHANNEL=\"${SMSpp_CHANNEL}\"")
+endif ()
 
 if (GETOPT_LIBRARY)
     target_link_libraries(${modName} PUBLIC ${GETOPT_LIBRARY})
@@ -306,6 +354,12 @@ install(TARGETS ${modName} smspp_plugin_names
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} # .dll
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # .so .dylib
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}) # .lib
+
+# Install the map of the classes, in the subdirectory smspp of the one of
+# the tables of the plugins, with the tables of the umbrella that the
+# installers of the modules read, whose names are too generic for LIBDIR
+install(FILES lib/smspp-classes.tsv lib/deps.tsv lib/packages.tsv
+        lib/toolchains.tsv DESTINATION ${CMAKE_INSTALL_LIBDIR}/smspp)
 
 # Install the module, whose interface is compiled again by each importer
 if (SMSpp_BUILD_MODULE)

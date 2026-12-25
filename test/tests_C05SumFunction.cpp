@@ -13,7 +13,14 @@
  *
  * The tests then check what the sum computes: its value and its
  * linearization are the sums of those of the members, a member with no
- * Variable included, and what the sum does not allow is rejected.
+ * Variable included, the share of an absolute accuracy that each member is
+ * given, proportional or equal, and what the sum does not allow is
+ * rejected. Then, the global pools of the members are shared with somebody
+ * else, as those of the components of a Block with more than one Solver
+ * are: the sum keeps to its own entries, and two sums on the same members
+ * can be destroyed in either order. Last, a member that throws while the
+ * members are computed together is given to the caller only after the
+ * others have ended.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -33,10 +40,14 @@
 #include "LinearFunction.h"
 #include "PolyhedralFunction.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <memory>
+#include <thread>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -293,11 +304,147 @@ static void test_sum_of_linear( void )
  assert( ( g[ 0 ] == 4.5 ) && ( g[ 1 ] == -2 ) );
  assert( sum.get_linearization_constant() == 1 + 2 - 7 );
 
+ // the absolute accuracies are those given to the sum, the default before
+ // any is, not the share of the first member
+ assert( sum.get_dbl_par( Function::dblAbsAcc ) ==
+	 sum.get_dflt_dbl_par( Function::dblAbsAcc ) );
+ sum.set_par( Function::dblAbsAcc , 1e-3 );
+ sum.set_par( C05Function::dblAAccLin , 2e-3 );
+ sum.set_par( C05Function::dblAAccMlt , 4e-3 );
+ assert( sum.get_dbl_par( Function::dblAbsAcc ) == 1e-3 );
+ assert( sum.get_dbl_par( C05Function::dblAAccLin ) == 2e-3 );
+ assert( sum.get_dbl_par( C05Function::dblAAccMlt ) == 4e-3 );
+ assert( sum.compute( true ) == Function::kOK );
+ assert( sum.get_dbl_par( Function::dblAbsAcc ) == 1e-3 );
+
  // a sum of one member is that member
  C05SumFunction one( { & l3 } , false );
  assert( one.get_num_active_var() == 0 );
  assert( one.compute( true ) == Function::kOK );
  assert( one.get_value() == -7 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a LinearFunction that writes down the dblAbsAcc it is given
+
+class AbsAccRecorder : public LinearFunction
+{
+ public:
+
+ using LinearFunction::LinearFunction;
+ using LinearFunction::set_par;
+
+ void set_par( idx_type par , double value ) override {
+  if( par == dblAbsAcc )
+   f_abs = value;
+  LinearFunction::set_par( par , value );
+  }
+
+ double f_abs = -1;  ///< the last dblAbsAcc given
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The absolute accuracy asked of the sum is shared out among the members:
+ * in equal parts at the first compute(), when what they are worth is not
+ * known, then in proportion to what each of them was worth, and in equal
+ * parts again after set_equal_shares(). */
+
+static void test_accuracy_shares( void )
+{
+ std::vector< ColVariable > x( 1 );
+ x[ 0 ].set_value( 1 );
+
+ AbsAccRecorder big( { { & x[ 0 ] , 99 } } , 1 );  // worth 100
+ AbsAccRecorder small( {} , 1 );                   // worth 1
+
+ C05SumFunction sum( { & big , & small } , false );
+ sum.set_par( Function::dblAbsAcc , 1e-3 );
+
+ assert( sum.compute( true ) == Function::kOK );
+ assert( ( big.f_abs == 5e-4 ) && ( small.f_abs == 5e-4 ) );
+
+ // proportional, with the floor 1 / ( 10 k ) of a share
+ assert( sum.compute( true ) == Function::kOK );
+ assert( big.f_abs > 9 * small.f_abs );
+ assert( std::abs( big.f_abs + small.f_abs - 1e-3 ) <= 1e-15 );
+
+ sum.set_equal_shares();
+ assert( sum.compute( true ) == Function::kOK );
+ assert( ( big.f_abs == 5e-4 ) && ( small.f_abs == 5e-4 ) );
+
+ sum.set_equal_shares( false );
+ assert( sum.compute( true ) == Function::kOK );
+ assert( big.f_abs > 9 * small.f_abs );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a PolyhedralFunction whose compute() takes some time, and may throw
+
+class Slow : public PolyhedralFunction
+{
+ public:
+
+ using PolyhedralFunction::PolyhedralFunction;
+
+ int compute( bool changedvars = true ) override {
+  std::this_thread::sleep_for( std::chrono::milliseconds( f_ms ) );
+  if( f_throw )
+   throw( std::runtime_error( "Slow::compute: as asked" ) );
+  const int r = PolyhedralFunction::compute( changedvars );
+  f_done = true;
+  return( r );
+  }
+
+ int f_ms = 2;                     ///< how long compute() takes
+ bool f_throw = false;             ///< whether compute() throws
+ std::atomic< bool > f_done{ false };  ///< whether compute() has ended
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The members computed together, on threads given by a runner as a pool
+ * would: when one of them throws, the one run by the caller or one run on
+ * another thread, the exception reaches the caller only after the member
+ * that is still running has ended, i.e., no member is left working on its
+ * Block once compute() has returned. */
+
+static void test_exception_waits_for_all( void )
+{
+ for( Index thrower = 0 ; thrower < 2 ; ++thrower ) {
+  std::vector< ColVariable > x( 1 );
+  Slow a( { & x[ 0 ] } , { { 1 } } , { 0 } );
+  Slow b( { & x[ 0 ] } , { { 2 } } , { 0 } );
+  Slow c( { & x[ 0 ] } , { { 3 } } , { 0 } );
+
+  std::vector< std::thread > threads;
+  C05SumFunction sum( { & a , & b , & c } , false );
+  sum.set_members_at_once( 3 );
+  sum.set_member_runner( [ & threads ]( ThinComputeInterface * f ,
+					bool cv ) {
+   std::packaged_task< int() > task( [ f , cv ]() {
+				      return( f->compute( cv ) ); } );
+   auto fut = task.get_future();
+   threads.emplace_back( std::move( task ) );
+   return( fut );
+   } );
+
+  // the first compute() is one member at a time, and it says what they cost
+  assert( sum.compute( true ) == Function::kOK );
+  for( auto & t : threads )
+   t.join();
+  threads.clear();
+
+  // now a (thrower 0, run by the caller) or b (thrower 1, on a thread of
+  // the runner) throws at once, while c takes much longer
+  ( thrower ? b : a ).f_throw = true;
+  c.f_ms = 200;
+  c.f_done = false;
+  assert( throws< std::runtime_error >( [ & sum ]() {
+   sum.compute( true ); } ) );
+  assert( c.f_done );     // c has ended before the exception got here
+
+  for( auto & t : threads )
+   t.join();
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -325,6 +472,146 @@ static void test_what_is_not_allowed( void )
  C05SumFunction s( { & convex , & other } , false );
  assert( throws< std::logic_error >( [ & s ]() { s.remove_variable( 0 ); } ) );
  assert( s.get_num_active_var() == 2 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*------------------- GLOBAL POOLS SHARED WITH OTHERS ----------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// true if mod is a C05FunctionMod of f of type GlobalPoolRemoved
+static bool is_removal( const sp_Mod & mod , const Function * f )
+{
+ const auto cmod = std::dynamic_pointer_cast< C05FunctionMod >( mod );
+ return( cmod && ( cmod->function() == f ) &&
+         ( cmod->type() == C05FunctionMod::GlobalPoolRemoved ) );
+ }
+
+/* The members m0 = max{ x0 , x1 } and m1 = max{ 2 x0 , 2 x1 } have their
+ * global pools shared with somebody else, who stores in m0 the
+ * linearization ( 0 , 1 ) at ( -1 , 1 ) under name 0, as another Solver of
+ * their Block would. The sum, computed at ( 1 , -1 ), stores ( 3 , 0 ) under
+ * its name 0: the entry of m1 goes to name 0 of m1, that of m0 to the first
+ * name m0 has nothing at, and the linearization of the other is left as it
+ * was. What the other does to its own entries is nothing to the sum, which
+ * keeps its linearization; deleting its own, the sum deletes its entries
+ * only, and the members say so to the Observer they had even under eNoMod;
+ * when the other deletes an entry of the sum, the linearization it is in
+ * leaves the sum, with the other entry. Two sums on the same members give
+ * the members back their Observer whatever the order of their destruction.
+ */
+
+static void test_shared_pools( void )
+{
+ std::vector< ColVariable > x( 2 );
+ auto make = [ & x ]( double c ) {
+  return( std::make_unique< PolyhedralFunction >(
+           PolyhedralFunction::VarVector( { & x[ 0 ] , & x[ 1 ] } ) ,
+           PolyhedralFunction::MultiVector( { { c , 0 } , { 0 , c } } ) ,
+           PolyhedralFunction::RealVector( { 0 , 0 } ) ) );
+  };
+ auto m0 = make( 1 );
+ auto m1 = make( 2 );
+
+ Recorder before;
+ m0->register_Observer( & before );
+ m1->register_Observer( & before );
+ m0->set_par( C05Function::intGPMaxSz , 4 );
+ m1->set_par( C05Function::intGPMaxSz , 4 );
+
+ auto coeffs = []( C05Function & f , Index name ) {
+  std::vector< FunctionValue > g( 2 );
+  f.get_linearization_coefficients( g.data() , Range( 0 , 2 ) , name );
+  return( g );
+  };
+ using Vec = std::vector< FunctionValue >;
+
+ // the other stores ( 0 , 1 ) in m0 under name 0
+ x[ 0 ].set_value( -1 );
+ x[ 1 ].set_value( 1 );
+ m0->compute();
+ assert( m0->has_linearization( true ) );
+ m0->store_linearization( 0 );
+ assert( coeffs( *m0 , 0 ) == Vec( { 0 , 1 } ) );
+
+ auto sum = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ Recorder after;
+ sum->register_Observer( & after );
+
+ // the sum stores ( 3 , 0 ) under name 0, the entry of m0 elsewhere
+ x[ 0 ].set_value( 1 );
+ x[ 1 ].set_value( -1 );
+ sum->compute();
+ assert( sum->has_linearization( true ) );
+ sum->store_linearization( 0 );
+ assert( coeffs( *sum , 0 ) == Vec( { 3 , 0 } ) );
+ assert( coeffs( *m0 , 0 ) == Vec( { 0 , 1 } ) );
+ assert( coeffs( *m0 , 1 ) == Vec( { 1 , 0 } ) );
+ assert( coeffs( *m1 , 0 ) == Vec( { 2 , 0 } ) );
+ assert( ! sum->is_linearization_there( 1 ) );
+
+ // the other deletes its own: nothing of the sum
+ before.clear();
+ after.clear();
+ m0->delete_linearization( 0 );
+ assert( before.size() == 1 );
+ assert( after.size() == 0 );
+ assert( sum->is_linearization_there( 0 ) );
+ assert( coeffs( *sum , 0 ) == Vec( { 3 , 0 } ) );
+
+ // the sum deletes its own, under eNoMod, the other keeping its entry
+ m0->compute();
+ assert( m0->has_linearization( true ) );
+ m0->store_linearization( 2 );
+ before.clear();
+ after.clear();
+ sum->delete_linearization( 0 , eNoMod );
+ assert( after.size() == 0 );
+ assert( before.size() == 2 );
+ assert( is_removal( before[ 0 ] , m0.get() ) &&
+         is_removal( before[ 1 ] , m1.get() ) );
+ assert( ! sum->is_linearization_there( 0 ) );
+ assert( ( ! m0->is_linearization_there( 1 ) ) &&
+         ( ! m1->is_linearization_there( 0 ) ) );
+ assert( m0->is_linearization_there( 2 ) );
+
+ // the other deletes an entry of the sum: the linearization of the sum goes
+ sum->compute();
+ assert( sum->has_linearization( true ) );
+ sum->store_linearization( 0 );
+ assert( m0->is_linearization_there( 0 ) && m1->is_linearization_there( 0 ) );
+ before.clear();
+ after.clear();
+ m1->delete_linearization( 0 );
+ assert( after.size() == 1 );
+ assert( is_of( after[ 0 ] , sum.get() , C05FunctionMod::GlobalPoolRemoved ,
+                Subset( { 0 } ) ) );
+ assert( ! sum->is_linearization_there( 0 ) );
+ assert( ! m0->is_linearization_there( 0 ) );
+ assert( m0->is_linearization_there( 2 ) );
+
+ // two sums on the same members, the earlier one destroyed first
+ auto later = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ assert( m0->get_Observer() == later.get() );
+ sum.reset();
+ before.clear();
+ m0->delete_linearization( 2 );
+ assert( ( before.size() == 1 ) && is_removal( before[ 0 ] , m0.get() ) );
+ later.reset();
+ assert( ( m0->get_Observer() == & before ) &&
+         ( m1->get_Observer() == & before ) );
+
+ // and the later one first
+ sum = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ later = std::make_unique< C05SumFunction >(
+                     std::vector< C05Function * >( { m0.get() , m1.get() } ) );
+ later.reset();
+ assert( m0->get_Observer() == sum.get() );
+ sum.reset();
+ assert( ( m0->get_Observer() == & before ) &&
+         ( m1->get_Observer() == & before ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -362,6 +649,17 @@ int main( void )
 
  Recorder after;             // the Observer of the sum
  sum.register_Observer( & after );
+
+ // the sum holds the names 0, 1 and 2, which are those of its entries in
+ // the members, the global pools of the members being its alone
+ sum.set_par( C05Function::intGPMaxSz , 3 );
+ sum.compute();
+ assert( sum.has_linearization( true ) );
+ for( Index n = 0 ; n < 3 ; ++n ) {
+  sum.store_linearization( n );
+  for( auto m : members )
+   assert( m->is_linearization_there( n ) );
+  }
 
  // one Modification of one member is one Modification of the sum - - - - - -
 
@@ -452,15 +750,18 @@ int main( void )
   assert( fmod->shift() == 7.5 );
   }
 
- // the shifts of the merged ones add up as changes do: a monotone one - - - -
+ // the shifts of the merged ones add up as changes do: a monotone one
  // (+-INFshift) stays so only with ones of its sign, otherwise the change
- // is unpredictable (NaN)
+ // is unpredictable (NaN), and the intervals [see FunctionMod::shift_lower()]
+ // add up end by end - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
  {
   static constexpr auto INF = FunctionMod::INFshift;
   static constexpr auto NaN = FunctionMod::NaNshift;
-  // the shift that the sum says of the members changed by the shifts sh
-  auto merged = [ & ]( std::vector< FunctionValue > sh ) {
+  // what the sum says of the members changed by the shifts sh, the first
+  // member also with the interval [ lo , hi ] if it is not empty
+  auto merged = [ & ]( std::vector< FunctionValue > sh , FunctionValue lo ,
+                       FunctionValue hi ) {
    before.clear();
    after.clear();
    {
@@ -469,24 +770,54 @@ int main( void )
     relay.add_nested_Block( child );
 
     const auto chnl = child->open_channel();
-    for( Index h = 0 ; h < sh.size() ; ++h )
-     child->add_Modification( changed( *members[ h ] , 1 , sh[ h ] ) ,
-                              chnl );
+    for( Index h = 0 ; h < sh.size() ; ++h ) {
+     auto mod = changed( *members[ h ] , 1 , sh[ h ] );
+     if( ( ! h ) && ( lo <= hi ) )
+      std::static_pointer_cast< FunctionMod >( mod )->set_shift_interval(
+								    lo , hi );
+     child->add_Modification( mod , chnl );
+     }
     child->close_channel( chnl );
     }
    assert( after.size() == 1 );
    const auto fmod = std::dynamic_pointer_cast< FunctionMod >( after[ 0 ] );
    assert( fmod );
-   return( fmod->shift() );
+   return( fmod );
    };
 
-  assert( merged( { INF , 2.5 } ) == INF );
-  assert( merged( { INF , INF , 0 } ) == INF );
-  assert( std::isnan( merged( { INF , -INF } ) ) );
-  assert( std::isnan( merged( { INF , -1 } ) ) );
-  assert( std::isnan( merged( { INF , NaN } ) ) );
-  assert( merged( { -INF , -2 } ) == -INF );
-  assert( std::isnan( merged( { -INF , 2 } ) ) );
+  assert( merged( { INF , 2.5 } , 1 , 0 )->shift() == INF );
+  assert( merged( { INF , INF , 0 } , 1 , 0 )->shift() == INF );
+  assert( std::isnan( merged( { INF , -INF } , 1 , 0 )->shift() ) );
+  assert( std::isnan( merged( { INF , -1 } , 1 , 0 )->shift() ) );
+  assert( std::isnan( merged( { INF , NaN } , 1 , 0 )->shift() ) );
+  assert( merged( { -INF , -2 } , 1 , 0 )->shift() == -INF );
+  assert( std::isnan( merged( { -INF , 2 } , 1 , 0 )->shift() ) );
+
+  // up at least 0 and by [ -1 , 2 ] with nothing known: [ -1 , INF ]
+  auto fm = merged( { NaN , INF } , -1 , 2 );
+  assert( std::isnan( fm->shift() ) );
+  assert( ( fm->shift_lower() == -1 ) && ( fm->shift_upper() == INF ) );
+
+  // [ -1 , 2 ] and a shift of 3 and one of -0.5: [ 1.5 , 4.5 ]
+  fm = merged( { NaN , 3 , -0.5 } , -1 , 2 );
+  assert( ( fm->shift_lower() == 1.5 ) && ( fm->shift_upper() == 4.5 ) );
+  }
+
+ // a single Modification of a member passes its interval on to the sum - - -
+
+ before.clear();
+ after.clear();
+ {
+  auto mod = changed( *members[ 2 ] , 0 , FunctionMod::NaNshift );
+  std::static_pointer_cast< FunctionMod >( mod )->set_shift_interval( -3 ,
+                                                                      0.5 );
+  sum.add_Modification( mod );
+  }
+ assert( after.size() == 1 );
+ {
+  const auto fmod = std::dynamic_pointer_cast< FunctionMod >( after[ 0 ] );
+  assert( fmod && ( fmod->function() == & sum ) );
+  assert( ( fmod->shift_lower() == -3 ) && ( fmod->shift_upper() == 0.5 ) );
   }
 
  // the "active" Variable of the sum are the union of those of the members - -
@@ -572,7 +903,10 @@ int main( void )
 
  test_value_and_linearization();
  test_sum_of_linear();
+ test_accuracy_shares();
  test_what_is_not_allowed();
+ test_shared_pools();
+ test_exception_waits_for_all();
 
  std::cout << "All tests passed!!" << std::endl;
 

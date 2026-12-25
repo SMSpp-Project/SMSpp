@@ -30,6 +30,7 @@
 
 #include "AbstractBlock.h"
 #include "ColRowSolution.h"
+#include "ConeConstraint.h"
 #include "FRowConstraint.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
@@ -1056,6 +1057,347 @@ static void test_factory( void )
 /*--------------------------------------------------------------------------*/
 /*----------------------------------- MAIN ---------------------------------*/
 /*--------------------------------------------------------------------------*/
+/*------------------------------ GROUPS OF CONES ---------------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// a Block with a static group of rows, a static group of two second-order
+/// cones (k = 2 and 3) and a dynamic list of two rotated cones (k = 2 and 3)
+
+struct cone_block {
+ AbstractBlock * block;
+ std::vector< ColVariable > * x;
+ std::vector< FRowConstraint > * rows;
+ std::vector< SOConeConstraint > * socs;
+ std::list< RotatedSOConeConstraint > * rots;
+ };
+
+static cone_block make_cone_block( void )
+{
+ cone_block c;
+ c.block = new AbstractBlock;
+ c.x = kept( new std::vector< ColVariable >( 3 ) );
+ c.block->add_static_variable( *c.x , "x" );
+ auto & x = *c.x;
+
+ c.rows = kept( new std::vector< FRowConstraint >( 1 ) );
+ ( *c.rows )[ 0 ].set_function( new LinearFunction( { { & x[ 0 ] , 1.0 } } ) ,
+				eNoMod );
+ ( *c.rows )[ 0 ].set_dual( 7 );
+ c.block->add_static_constraint( *c.rows , "rows" );
+
+ c.socs = kept( new std::vector< SOConeConstraint >( 2 ) );
+ ( *c.socs )[ 0 ].set_affine_map( { & x[ 0 ] , & x[ 1 ] } ,
+				  { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
+				  eNoMod );
+ ( *c.socs )[ 1 ].set_affine_map( { & x[ 0 ] , & x[ 1 ] , & x[ 2 ] } ,
+				  { { 0 , 0 , 1 } , { 1 , 1 , 1 } ,
+				    { 2 , 2 , 1 } } , 3 , {} , eNoMod );
+ ( *c.socs )[ 0 ].set_dual( std::vector< double >( { -1 , 0.5 } ) );
+ ( *c.socs )[ 1 ].set_dual( std::vector< double >( { -2 , 1 , 1 } ) );
+ c.block->add_static_constraint( *c.socs , "soc" );
+
+ c.rots = kept( new std::list< RotatedSOConeConstraint >( 2 ) );
+ c.rots->front().set_affine_map( { & x[ 0 ] , & x[ 1 ] } ,
+				 { { 0 , 0 , 1 } , { 1 , 1 , 1 } } , 2 , {} ,
+				 eNoMod );
+ c.rots->back().set_affine_map( { & x[ 0 ] , & x[ 1 ] , & x[ 2 ] } ,
+				{ { 0 , 0 , 1 } , { 1 , 1 , 1 } ,
+				  { 2 , 2 , 1 } } , 3 , {} , eNoMod );
+ c.rots->front().set_dual( std::vector< double >( { -3 , -4 } ) );
+ c.rots->back().set_dual( std::vector< double >( { -5 , -6 , 2 } ) );
+ c.block->add_dynamic_constraint( *c.rots , "rot" );
+ return( c );
+ }
+
+/// the duals of the cones of the Block, in order
+
+static std::vector< double > cone_duals( const cone_block & c )
+{
+ std::vector< double > rv;
+ auto add = [ & rv ]( const VectorConeConstraint & k ) {
+  if( k.get_dual().empty() )
+   rv.insert( rv.end() , k.get_dimension() , 0 );
+  else
+   rv.insert( rv.end() , k.get_dual().begin() , k.get_dual().end() );
+  };
+ for( auto & k : *c.socs )
+  add( k );
+ for( auto & k : *c.rots )
+  add( k );
+ return( rv );
+ }
+
+/// sets to zero the duals of the cones and of the row of the Block
+
+static void wipe_cones( cone_block & c )
+{
+ ( *c.rows )[ 0 ].set_dual( 0 );
+ for( auto & k : *c.socs )
+  k.set_dual( static_cast< const double * >( nullptr ) );
+ for( auto & k : *c.rots )
+  k.set_dual( static_cast< const double * >( nullptr ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A RowConstraintSolution of a Block with groups of cones: k values per
+ * cone, the kinds and the offsets of the groups; it goes through a file,
+ * is scaled, cloned and summed keeping them, and writes the duals back. */
+
+static void test_cone_groups( void )
+{
+ auto c = make_cone_block();
+ const std::vector< double > all = { -1 , 0.5 , -2 , 1 , 1 ,
+				     -3 , -4 , -5 , -6 , 2 };
+ assert( cone_duals( c ) == all );
+
+ RowConstraintSolution duals;
+ duals.read( c.block );
+ assert( ( duals.get_static_cone_kinds() ==
+	   std::vector< int >( { -1 , ConeConstraint::eSOCone } ) ) );
+ assert( ( duals.get_dynamic_cone_kinds() ==
+	   std::vector< int >( { ConeConstraint::eRotatedSOCone } ) ) );
+ assert( ( duals.get_static_cone_offsets()[ 1 ] ==
+	   std::vector< int >( { 0 , 2 , 5 } ) ) );
+ assert( duals.get_static_cone_offsets()[ 0 ].empty() );
+ assert( ( duals.get_dynamic_cone_offsets()[ 0 ][ 0 ] ==
+	   std::vector< int >( { 0 , 2 , 5 } ) ) );
+ assert( ( duals.get_static_constraint_dual_values()[ 1 ] ==
+	   std::vector< double >( { -1 , 0.5 , -2 , 1 , 1 } ) ) );
+ assert( ( duals.get_static_constraint_dual_values()[ 0 ] ==
+	   std::vector< double >( { 7 } ) ) );
+
+ // through a file
+ auto read = through_a_file( duals );
+ auto back = dynamic_cast< RowConstraintSolution * >( read );
+ assert( back );
+ assert( back->get_static_constraint_dual_values() ==
+	 duals.get_static_constraint_dual_values() );
+ assert( back->get_dynamic_constraint_dual_values() ==
+	 duals.get_dynamic_constraint_dual_values() );
+ assert( back->get_static_cone_kinds() == duals.get_static_cone_kinds() );
+ assert( back->get_dynamic_cone_kinds() == duals.get_dynamic_cone_kinds() );
+ assert( back->get_static_cone_offsets()[ 1 ] ==
+	 duals.get_static_cone_offsets()[ 1 ] );
+ assert( back->get_dynamic_cone_offsets() ==
+	 duals.get_dynamic_cone_offsets() );
+ wipe_cones( c );
+ assert( cone_duals( c ) == std::vector< double >( 10 , 0 ) );
+ back->write( c.block );
+ assert( ( cone_duals( c ) == all ) && ( ( *c.rows )[ 0 ].get_dual() == 7 ) );
+ delete read;
+
+ // scaled, and cloned then summed from empty
+ auto twice = duals.scale( 2.0 );
+ wipe_cones( c );
+ twice->write( c.block );
+ auto two = all;
+ for( auto & v : two )
+  v *= 2;
+ assert( cone_duals( c ) == two );
+ auto sum = duals.clone( true );
+ sum->sum( & duals , 1.0 );
+ sum->sum( & duals , 1.0 );
+ assert( sum->get_static_cone_kinds() == duals.get_static_cone_kinds() );
+ wipe_cones( c );
+ sum->write( c.block );
+ assert( cone_duals( c ) == two );
+ delete sum;
+ delete twice;
+
+ // the first dynamic cone removed: its k values dropped, the other kept
+ c.block->remove_dynamic_constraint( *c.rots , c.rots->begin() , eNoMod );
+ std::vector< double > dropped;
+ assert( duals.drop_dynamic_values( c.block , & *c.rots , Subset( { 0 } ) ,
+				    dropped ) );
+ assert( ( dropped == std::vector< double >( { -3 , -4 } ) ) );
+ assert( ( duals.get_dynamic_cone_offsets()[ 0 ][ 0 ] ==
+	   std::vector< int >( { 0 , 3 } ) ) );
+ wipe_cones( c );
+ duals.write( c.block );
+ assert( ( c.rots->front().get_dual() ==
+	   std::vector< double >( { -5 , -6 , 2 } ) ) );
+
+ // a cone added to the dynamic group: no throw, and its dual is zero
+ std::list< RotatedSOConeConstraint > more( 1 );
+ more.front().set_affine_map( { & ( *c.x )[ 2 ] } ,
+			      { { 0 , 0 , 1 } } , 2 , {} , eNoMod );
+ more.front().set_dual( std::vector< double >( { 9 , 9 } ) );
+ c.block->add_dynamic_constraints( *c.rots , more , eNoMod );
+ duals.write( c.block );
+ const auto & nd = c.rots->back().get_dual();
+ assert( nd.empty() || ( nd == std::vector< double >( 2 , 0 ) ) );
+
+ delete c.block;
+ std::cout << "groups of cones: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* What write() refuses: a group of rows read as a group of cones of the
+ * same size, a second-order group read as a rotated one with the same
+ * layout, and a static group of cones with other offsets. A Solution with
+ * no cone writes none of the variables of the cones. */
+
+static void test_cone_mismatch( void )
+{
+ auto c = make_cone_block();
+ RowConstraintSolution duals;
+ duals.read( c.block );
+
+ // the same layout, with rotated cones in place of the second-order ones
+ auto d = new AbstractBlock;
+ auto x = kept( new std::vector< ColVariable >( 3 ) );
+ d->add_static_variable( *x , "x" );
+ auto rows = kept( new std::vector< FRowConstraint >( 1 ) );
+ d->add_static_constraint( *rows , "rows" );
+ auto rots = kept( new std::vector< RotatedSOConeConstraint >( 2 ) );
+ ( *rots )[ 0 ].set_affine_map( { & ( *x )[ 0 ] } , { { 0 , 0 , 1 } } , 2 ,
+				{} , eNoMod );
+ ( *rots )[ 1 ].set_affine_map( { & ( *x )[ 0 ] } , { { 0 , 0 , 1 } } , 3 ,
+				{} , eNoMod );
+ d->add_static_constraint( *rots , "rot" );
+ auto dyn = kept( new std::list< RotatedSOConeConstraint >() );
+ d->add_dynamic_constraint( *dyn , "rot" );
+ assert( throws( [ & ] { duals.write( d ); } ) == "logic_error" );
+
+ // the offsets differ: one cone of k = 3 and one of k = 2
+ auto e = new AbstractBlock;
+ auto ex = kept( new std::vector< ColVariable >( 1 ) );
+ e->add_static_variable( *ex , "x" );
+ auto erows = kept( new std::vector< FRowConstraint >( 1 ) );
+ e->add_static_constraint( *erows , "rows" );
+ auto socs = kept( new std::vector< SOConeConstraint >( 2 ) );
+ ( *socs )[ 0 ].set_affine_map( { & ( *ex )[ 0 ] } , { { 0 , 0 , 1 } } , 3 ,
+				{} , eNoMod );
+ ( *socs )[ 1 ].set_affine_map( { & ( *ex )[ 0 ] } , { { 0 , 0 , 1 } } , 2 ,
+				{} , eNoMod );
+ e->add_static_constraint( *socs , "soc" );
+ auto edyn = kept( new std::list< RotatedSOConeConstraint >() );
+ e->add_dynamic_constraint( *edyn , "rot" );
+ assert( throws( [ & ] { duals.write( e ); } ) == "logic_error" );
+
+ // a group of rows where the Solution has cones, of the same size 5
+ auto f = new AbstractBlock;
+ auto fx = kept( new std::vector< ColVariable >( 1 ) );
+ f->add_static_variable( *fx , "x" );
+ auto frows = kept( new std::vector< FRowConstraint >( 1 ) );
+ f->add_static_constraint( *frows , "rows" );
+ auto five = kept( new std::vector< FRowConstraint >( 5 ) );
+ f->add_static_constraint( *five , "five" );
+ auto fdyn = kept( new std::list< RotatedSOConeConstraint >() );
+ f->add_dynamic_constraint( *fdyn , "rot" );
+ assert( throws( [ & ] { duals.write( f ); } ) == "logic_error" );
+
+ // a Solution with no cone writes none of their variables
+ {
+  auto g = new AbstractBlock;
+  auto gx = kept( new std::vector< ColVariable >( 1 ) );
+  g->add_static_variable( *gx , "x" );
+  auto grows = kept( new std::vector< FRowConstraint >( 2 ) );
+  g->add_static_constraint( *grows , "rows" );
+  auto gdyn = kept( new std::list< FRowConstraint >( 1 ) );
+  g->add_dynamic_constraint( *gdyn , "more" );
+  RowConstraintSolution plain;
+  plain.read( g );
+  assert( plain.get_static_cone_kinds() ==
+	  std::vector< int >( { -1 } ) );
+  const char * const name = "tests_Solution_cones.nc4";
+  {
+   netCDF::NcFile file( name , netCDF::NcFile::replace );
+   plain.serialize( file );
+   }
+  {
+   netCDF::NcFile file( name , netCDF::NcFile::read );
+   for( auto v : { "StaticConeKinds" , "DynamicConeKinds" ,
+		   "StaticConeOffsets" , "DynamicConeOffsets" } )
+    assert( file.getVar( v ).isNull() );
+   assert( ! file.getVar( "StaticDuals" ).isNull() );
+   }
+  std::remove( name );
+  delete g;
+  }
+
+ delete f;
+ delete e;
+ delete d;
+ delete c.block;
+ std::cout << "groups of cones refused: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* sum() checks the offsets of the dynamic cells of cones before it touches
+ * any value: with a Solution whose dynamic cell holds a cone of k = 3 where
+ * this one holds one of k = 2, it throws and leaves every value as it was,
+ * the static ones included; the same with the mismatch in the Solution of
+ * a nested Block. */
+
+static void test_cone_sum_checked_first( void )
+{
+ auto c = make_cone_block();
+ RowConstraintSolution duals;
+ duals.read( c.block );
+
+ auto o = make_cone_block();
+ o.block->remove_dynamic_constraint( *o.rots , o.rots->begin() , eNoMod );
+ RowConstraintSolution other;
+ other.read( o.block );  // its dynamic cell: one cone of k = 3
+
+ const auto st = duals.get_static_constraint_dual_values();
+ const auto dy = duals.get_dynamic_constraint_dual_values();
+ const auto off = duals.get_dynamic_cone_offsets();
+ assert( throws( [ & ] { duals.sum( & other , 1.0 ); } ) == "logic_error" );
+ assert( duals.get_static_constraint_dual_values() == st );
+ assert( duals.get_dynamic_constraint_dual_values() == dy );
+ assert( duals.get_dynamic_cone_offsets() == off );
+
+ delete o.block;
+ delete c.block;
+
+ // the same with the mismatch in a nested Solution: a nested Block with
+ // the cones of make_cone_block() in one, and in the other a nested Block
+ // whose second static group is of 5 rows; the row of the father is not
+ // summed either
+ auto father = [ & ]( AbstractBlock * nested , double dual ) {
+  auto f = new AbstractBlock;
+  auto x = kept( new std::vector< ColVariable >( 1 ) );
+  f->add_static_variable( *x , "x" );
+  auto rows = kept( new std::vector< FRowConstraint >( 1 ) );
+  ( *rows )[ 0 ].set_function( new LinearFunction(
+					    { { & ( *x )[ 0 ] , 1.0 } } ) ,
+			       eNoMod );
+  ( *rows )[ 0 ].set_dual( dual );
+  f->add_static_constraint( *rows , "rows" );
+  f->add_nested_Block( nested );
+  return( f );
+  };
+ auto inner = make_cone_block();
+ auto fa = father( inner.block , 3 );
+ auto other_inner = new AbstractBlock;
+ auto ox = kept( new std::vector< ColVariable >( 1 ) );
+ other_inner->add_static_variable( *ox , "x" );
+ auto orows = kept( new std::vector< FRowConstraint >( 1 ) );
+ other_inner->add_static_constraint( *orows , "rows" );
+ auto ofive = kept( new std::vector< FRowConstraint >( 5 ) );
+ other_inner->add_static_constraint( *ofive , "five" );
+ auto orot = kept( new std::list< RotatedSOConeConstraint >() );
+ other_inner->add_dynamic_constraint( *orot , "rot" );
+ auto fb = father( other_inner , 4 );
+
+ RowConstraintSolution a , b;
+ a.read( fa );
+ b.read( fb );
+ const auto top = a.get_static_constraint_dual_values();
+ assert( throws( [ & ] { a.sum( & b , 1.0 ); } ) == "logic_error" );
+ assert( a.get_static_constraint_dual_values() == top );
+
+ delete fb;
+ delete fa;
+ std::cout << "sum of cones checked first: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -1076,6 +1418,9 @@ int main( void )
  test_is_direction();
  test_write_into_another_shape();
  test_factory();
+ test_cone_groups();
+ test_cone_mismatch();
+ test_cone_sum_checked_first();
 
  while( ! given.empty() )
   given.pop_back();

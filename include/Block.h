@@ -82,7 +82,9 @@
  * provides support from the fact that an original Block can map back solution
  * information produced by one of its R3 Blocks. This operation is, again,
  * specific for each Block and R3 Block of its, and the base class provides
- * no general mechanism for it (besides the interface).
+ * no general mechanism for it besides the interface, save for the copy of
+ * the abstract representation that an AbstractBlock makes of any Block
+ * [see AbstractBlock::mirror()].
  *
  * \author Rafael Durbano Lobato \n
  *         Dipartimento di Informatica \n
@@ -524,25 +526,26 @@ typedef Vec_Block::iterator Vec_Block_it;
  *   and those of the original problem is also usually available, and these
  *   solutions are most often feasible for the original problem.
  *
- * These are called "R3 Blocks" of the original Block. The set of R3 Blocks
- * of a given derived class from Block is defined by the derived class itself;
- * the base class provides no general R3 Block. However, due to the basic
- * design decision about "names" of Variable (and Constraint), it is not
- * in general possible to "copy Variable". Therefore, the Block class
- * provides support from the fact that an original Block can map back solution
- * information produced by one of its R3 Block, and, vice-versa, map the
- * solution information currently stored in the Block to one of its R3 Block.
- * These operations are, again, specific for each derived class from Block
- * and its R3 Blocks of its; the base class provides no general mechanism for
- * this (besides the interface). Also, since the mapping between the original
- * Block and one of its R3 Block can be arbitrarily complex, any Modification
+ * These are called "R3 Blocks" of the original Block. The set of R3 Blocks of
+ * a given derived class from Block is defined by the derived class itself; the
+ * base class provides no general R3 Block. However, due to the basic design
+ * decision about "names" of Variable (and Constraint), it is not in general
+ * possible to "copy Variable". Therefore, the Block class provides support
+ * from the fact that an original Block can map back solution information
+ * produced by one of its R3 Block, and, vice-versa, map the solution
+ * information currently stored in the Block to one of its R3 Block. These
+ * operations are, again, specific for each derived class from Block and its R3
+ * Blocks of its; the base class provides no general mechanism for this besides
+ * the interface, save for the mirror of the abstract representation [see
+ * AbstractBlock::mirror()]. Also, since the mapping between the original Block
+ * and one of its R3 Block can be arbitrarily complex, any Modification
  * occurring to the original Block may require a rather complex set of
- * different Modification to achieve the same "logical" effect on the R3
- * Block, and vice-versa. Therefore, the Block class defines a general
- * interface for a Block to "apply the equivalent to a given Modification of
- * its to a R3 Block", or "map a Modification occurring in a R3 Block to a
- * set of Modification for the original Block". The overall R3 mechanism
- * should be able to support a very large class of reformulation techniques.
+ * different Modification to achieve the same "logical" effect on the R3 Block,
+ * and vice-versa. Therefore, the Block class defines a general interface for a
+ * Block to "apply the equivalent to a given Modification of its to a R3
+ * Block", or "map a Modification occurring in a R3 Block to a set of
+ * Modification for the original Block". The overall R3 mechanism should be
+ * able to support a very large class of reformulation techniques.
  *
  * Finally, the base Block class also supports a number of minor but still
  * relevant needs:
@@ -957,7 +960,10 @@ class Block : public Observer {
  /// construct a :Block of specific type using the Block factory
  /** Use the Block factory to construct a :Block object of type specified by
   * classname (a std::string with the name of the class inside). If there is
-  * no class with the given name, exception is thrown. The optional parameter
+  * no class with the given name, also in the plugins [see
+  * SMSpp_load_plugin()], exception is thrown, after a line on std::cerr
+  * that says which module has it, if a module of SMS++ does, and how to get
+  * it [see SMSpp_resolve_class()]. The optional parameter
   * father is the pointer to the father Block, that (if provided) is passed
   * to the :Block constructor inside the factory.
   *
@@ -986,11 +992,12 @@ class Block : public Observer {
   *
   *       SMSpp_insert_in_factory_cpp_1( name_of_the_class );
   *
-  *   to exactly *one* .cpp file, typically that :Block .cpp file. If the name
-  *   of the class contains any parentheses, then one must enclose the name of
-  *   the class in parentheses and instead add the line
+  *   to exactly *one* .cpp file, typically that :Block .cpp file. If the class
+  *   is an instantiation of a template, then one must instead add the line
   *
-  *       SMSpp_insert_in_factory_cpp_1( ( name_of_the_class ) );
+  *       SMSpp_insert_in_factory_cpp_1_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyBlock< int > one could
@@ -1013,6 +1020,9 @@ class Block : public Observer {
    SMSpp_load_plugin( classname_ );
    f = find_in_factory( classname_ );
    }
+  // in no plugin: says which module has it [see SMSFactory.h]
+  if( ( ! f ) && SMSpp_resolve_class( classname_ ) )
+   f = find_in_factory( classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Block factory" ) );
@@ -1411,9 +1421,9 @@ class Block : public Observer {
   *   which must be finite and not negative; if "ObjectiveWeight" is not
   *   present, the weight is 1.
   *
-  * - the optional double attribute "VariableWeight" that contains the
-  *   weight of the Variable of this Block [see set_variable_weight()],
-  *   which must be finite and not negative; if "VariableWeight" is not
+  * - the optional double attribute "ConstraintsWeight" that contains the
+  *   constraints weight of this Block [see set_constraints_weight()],
+  *   which must be finite and not negative; if "ConstraintsWeight" is not
   *   present, the weight is 1.
   *
   * - whatever other information is required by the specific :Block.
@@ -1472,7 +1482,8 @@ class Block : public Observer {
   * the check would pass.
   *
   * So, what the method currently does is just to handle the optional
-  * "name", "ObjectiveWeight" and "VariableWeight" attributes. It does *not*
+  * "name", "ObjectiveWeight" and "ConstraintsWeight" attributes. It does
+  * *not*
   * handle the sub-Block, because there can hardly be any reasonably general
   * way in which they can be structured (there can be different groups of
   * sub-Block with different properties).
@@ -1551,15 +1562,15 @@ class Block : public Observer {
    f_objective_weight = w;
    }
 
-  f_variable_weight = 1;
-  netCDF::NcGroupAtt gvweight = group.getAtt( "VariableWeight" );
-  if( ! gvweight.isNull() ) {
+  f_constraints_weight = 1;
+  netCDF::NcGroupAtt gcweight = group.getAtt( "ConstraintsWeight" );
+  if( ! gcweight.isNull() ) {
    double s;
-   gvweight.getValues( & s );
+   gcweight.getValues( & s );
    if( ( ! std::isfinite( s ) ) || ( s < 0 ) )
-    throw( std::invalid_argument( "Block::deserialize: VariableWeight "
+    throw( std::invalid_argument( "Block::deserialize: ConstraintsWeight "
                                   "must be finite and not negative" ) );
-   f_variable_weight = s;
+   f_constraints_weight = s;
    }
 
   // issue a NBModification, the "nuclear option"
@@ -1734,6 +1745,9 @@ class Block : public Observer {
  *     THAT ALL LOCK/UNLOCK STRETCHES THAT MAY THROW EXCEPTION SHOULD
  *     BE ENCLOSED INSIDE A try - catch BLOCK OR ANALOGOUS CONSTRUCT
  *
+ * the simplest such construct being a BlockLock, which gives the lock back
+ * however its scope is left [see BlockLock].
+ *
  * While all this is mostly useful for asynchronous approaches, in general
  * even in a synchronous setting it may not be trivial to ensure that
  * different parts of a complex solution process "agree" on what kind of
@@ -1864,7 +1878,10 @@ class Block : public Observer {
   *
   * Of course, this puts the onus on the entity that originally write
   * lock()d the Block not to release the lock while any of the involved
-  * [sub-]Solver need to keep it. */
+  * [sub-]Solver need to keep it.
+  *
+  * Both schemes are implemented by the class BlockLock, which also gives
+  * the lock back when an exception leaves the stretch [see BlockLock]. */
 
  bool is_owned_by( const void * owner ) { return( f_owner == owner ); }
 
@@ -1970,6 +1987,10 @@ class Block : public Observer {
       ( owner == v_ownersLock() ) )
    throw( std::logic_error( "invalid owner in lock()" ) );
 
+  // what lock_sub_block() needs is allocated before anything is taken, so
+  // that a std::bad_alloc leaves the Block as it was
+  std::vector< bool > locked( v_Block.size() );
+
   for( ; ; ) {  // this may have to be repeated many times
    const void * current_owner = nullptr;
    if( f_owner.compare_exchange_strong( current_owner, owner ) ) {
@@ -1984,7 +2005,19 @@ class Block : public Observer {
     // long time its takes to (try to) lock all sub-Block, instead of
     // actively looping on the compare_exchange_strong()
 
-    if( lock_sub_block( owner ) ) {  // if all sub-Block can be owned
+    // if locking the sub-Block throws (say, std::bad_alloc), what has been
+    // taken is given back before the exception leaves [see lock_sub_block()]
+    bool ok;
+    try {
+     ok = lock_sub_block( owner , locked );
+     }
+    catch( ... ) {
+     f_owner = nullptr;
+     f_mutex.unlock();
+     throw;
+     }
+
+    if( ok ) {  // if all sub-Block can be owned
      f_owner_thread_id = std::this_thread::get_id();   // record own id
      return( true );                                   // all done
      }
@@ -2062,8 +2095,19 @@ class Block : public Observer {
      // (possibly) after having slept on the mutex, try to own the Block
      current_owner = nullptr;
      if( f_owner.compare_exchange_strong( current_owner , owner ) ) {
-      // no owner came in and beat us, the Block can be owned
-      if( lock_sub_block( owner ) ) {  // ... if all sub-Block can be owned
+      // no owner came in and beat us, the Block can be owned, and what is
+      // taken is given back if locking the sub-Block throws
+      bool ok;
+      try {
+       ok = lock_sub_block( owner , locked );
+       }
+      catch( ... ) {
+       f_owner = nullptr;
+       f_mutex.unlock();
+       throw;
+       }
+
+      if( ok ) {  // ... if all sub-Block can be owned
        f_owner_thread_id = std::this_thread::get_id();  // record own id
        return( true );                                  // all done
        }
@@ -2123,6 +2167,11 @@ class Block : public Observer {
   for( auto sb = v_Block.end() ; sb != v_Block.begin() ; )
    ( *( --sb ) )->unlock( owner );
 
+  // forget the thread of the owner before the ownership: a stale one would
+  // be taken by a lock() or a read_lock() from that thread, in the instant
+  // between the ownership taken by a new owner and its thread recorded, for
+  // an owner running in it, and they would fail rather than wait
+  f_owner_thread_id = std::thread::id();
   f_owner = nullptr;  // release ownership of the Block
   f_mutex.unlock();   // release the mutex
   }
@@ -2159,16 +2208,34 @@ class Block : public Observer {
   * maximal flexibility this method is virtual. */
 
  virtual bool read_lock( void ) {
+  // the record of this thread in v_owners, when one is needed, is allocated
+  // while nothing is taken, so that a std::bad_alloc leaves the Block as it
+  // was: whoever finds that it needs one and has none gives back what it
+  // has taken, allocates it and tries again (with the record, inserting it
+  // in v_owners allocates nothing)
+  decltype( v_owners )::node_type record;
+  const auto new_record = [ & record ]() {
+   decltype( v_owners ) one;
+   one.emplace( std::this_thread::get_id() , 0 );
+   record = one.extract( one.begin() );
+   };
+
   for( ; ; ) {  // this may have to be repeated many times
    const void * current_owner = nullptr;
    if( f_owner.compare_exchange_strong( current_owner , v_ownersLock() ) ) {
     // the Block was un-owned: the first read-lock has been successfully
     // acquired, and v_owners has been "active locked" at the same time
 
+    if( record.empty() ) {  // the record has still to be allocated
+     f_owner = nullptr;     // give the Block back
+     new_record();          // allocate it
+     continue;              // and try again
+     }
+
     // insert the first element in v_owners: the id of the current thread
     // and the counter of how many readers are there in this thread (1)
-    v_owners.insert( std::make_pair< std::thread::id , unsigned short >(
-     std::this_thread::get_id() , 1 ) );
+    record.mapped() = 1;
+    v_owners.insert( std::move( record ) );
 
     // immediately release the active lock on v_owners
     f_owner = ReadOnlyLock();
@@ -2198,10 +2265,22 @@ class Block : public Observer {
       current_owner = ReadOnlyLock();
       if( f_owner.compare_exchange_strong( current_owner , v_ownersLock() ) ) {
        // v_owner was active-unlocked, active lock successfully acquired
-       // find the record corresponding to thread::id if there is any, or
-       // create one with count 0 (the default value of short int) otherwise,
-       // and then increase the counter
-       v_owners[ std::this_thread::get_id() ]++;
+       // find the record corresponding to thread::id if there is any, and
+       // increase the counter, or insert the one allocated, with count 1;
+       // if it has still to be allocated, give the active lock back,
+       // allocate it and try again
+       auto it = v_owners.find( std::this_thread::get_id() );
+       if( it != v_owners.end() )
+	++( it->second );
+       else {
+	if( record.empty() ) {
+	 f_owner = ReadOnlyLock();
+	 new_record();
+	 continue;
+	 }
+	record.mapped() = 1;
+	v_owners.insert( std::move( record ) );
+	}
 
        // release the active lock on v_owners
        f_owner = ReadOnlyLock();
@@ -2228,7 +2307,10 @@ class Block : public Observer {
      return( false );  // the only recourse is to fail
 
     f_mutex.lock();  // go to sleep on the mutex, which should be locked
-    // after the mutex is released, go try again your luck with the lock
+    // once woken up, release the mutex at once: it belongs to whoever gets
+    // the Block next, possibly this very read-lock as the first reader,
+    // which locks it again; then go try again your luck with the lock
+    f_mutex.unlock();
     }
    }  // end infinite loop
   }  // end( read-lock() )
@@ -2300,11 +2382,11 @@ class Block : public Observer {
   * latter excluded [see get_objective_weight( const Block * )]. Hence, a
   * Solver attached to this Block does not see the weight.
   *
-  * The weight only concerns the Objective; the coefficients that the
-  * Variable of the Block have in the Constraint outside of it are scaled by
-  * the weight of the Variable [see set_variable_weight()], and changing
-  * both by the same factor [see set_weight()] is the scaling of the whole
-  * Block, e.g., a number of identical copies of it.
+  * The weight only concerns the Objective; the terms that the Block has in
+  * the Constraint outside of it are scaled by the constraints weight [see
+  * set_constraints_weight()], and changing both by the same factor [see
+  * set_weight()] is the scaling of the whole Block, e.g., a number of
+  * identical copies of it.
   *
   * A change issues a BlockWeightMod. A Solver attached to an ancestor has
   * to handle it, and std::logic_error is thrown, before anything is
@@ -2320,28 +2402,45 @@ class Block : public Observer {
  void set_objective_weight( double w , c_ModParam issueMod = eModBlck );
 
 /*--------------------------------------------------------------------------*/
- /// setting the weight of the Variable of the Block
- /** Sets the weight \p s by which the coefficients that the Variable of this
-  * Block, and of its sub-Block, have in the Constraint outside of it are
-  * multiplied, e.g., the number of identical copies of a unit in the
-  * balance of the nodes it feeds; the Constraint of the Block itself, and
-  * its Objective, are not concerned [see set_objective_weight()]. As for
-  * the weight of the Objective, the Block is not changed: a Solver that
-  * assembles a problem out of nested Block multiplies the coefficient of a
-  * Variable in a Constraint by the product of the weights of the Variable
-  * along the path from the Block of the Variable up to the closest Block
-  * that contains both, the latter excluded [see get_variable_weight( const
+ /// setting the constraints weight of the Block
+ /** Sets the constraints weight \p s of this Block, i.e., the single weight
+  * by which the term of this Block is multiplied in every Constraint
+  * outside of it that is separable by Block. A Constraint is separable by
+  * Block if it has the form
+  *
+  *   \f[
+  *     \sum_{b} g_b( x_b )
+  *   \f]
+  *
+  * with each g_b depending only on the Variable x_b of the sub-Block b
+  * (and of the sub-Block of b): the term of this Block is then the g_b of
+  * the Variable of this Block and of its sub-Block, and k identical copies
+  * of the Block taking the same values contribute k g_b( x_b ), e.g., k
+  * copies of a unit in the balance of the nodes it feeds. For a linear
+  * Constraint this is the same as multiplying by \p s the coefficients of
+  * the Variable of the Block. For a Constraint that is not separable by
+  * Block (say, a quadratic one with a product of a Variable of this Block
+  * and one of another Block) the weight has no meaning, and a Solver
+  * refuses a constraints weight other than 1 in it. The Constraint of the
+  * Block itself, and its Objective, are not concerned [see
+  * set_objective_weight()].
+  *
+  * As for the weight of the Objective, the Block is not changed: a Solver
+  * that assembles a problem out of nested Block multiplies the term of a
+  * Block in a Constraint by the product of the constraints weights along
+  * the path from the Block of the term up to the closest Block that
+  * contains both, the latter excluded [see get_constraints_weight( const
   * Block * )].
   *
   * Modification and exceptions as for set_objective_weight(). */
 
- void set_variable_weight( double s , c_ModParam issueMod = eModBlck );
+ void set_constraints_weight( double s , c_ModParam issueMod = eModBlck );
 
 /*--------------------------------------------------------------------------*/
  /// setting both the weights of the Block
- /** Sets the weight of the Objective and that of the Variable [see
-  * set_objective_weight() and set_variable_weight()] to the same \p k, i.e.,
-  * scales the whole Block as k identical copies of it would; a single
+ /** Sets the weight of the Objective and the constraints weight [see
+  * set_objective_weight() and set_constraints_weight()] to the same \p k,
+  * i.e., scales the whole Block as k identical copies of it would; a single
   * BlockWeightMod saying that both have changed is issued. It is virtual so
   * that a :Block for which the two changing together means something more
   * can react to it. */
@@ -2905,7 +3004,7 @@ class Block : public Observer {
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Block will be added to the factory. Actually, since
   * Block::private_name() is pure virtual, this ensures that it is not
@@ -2941,25 +3040,27 @@ class Block : public Observer {
  double get_objective_weight( const Block * ancestor ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// getting the weight of the Variable of this Block
- /** Returns the weight of the Variable of this Block, 1 unless set otherwise
-  * [see set_variable_weight()]. */
+ /// getting the constraints weight of this Block
+ /** Returns the constraints weight of this Block, 1 unless set otherwise
+  * [see set_constraints_weight()]. */
 
- double get_variable_weight( void ) const { return( f_variable_weight ); }
+ double get_constraints_weight( void ) const {
+  return( f_constraints_weight );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// getting the weight of the Variable of this Block within another Block
- /** Returns the factor by which the coefficients that the Variable of this
-  * Block have in a Constraint of the Block \p cblock are multiplied, i.e.,
-  * the product of the weights of the Variable [see set_variable_weight()]
+ /// getting the constraints weight of this Block within another Block
+ /** Returns the factor by which the term of this Block is multiplied in a
+  * Constraint of the Block \p cblock that is separable by Block [see
+  * set_constraints_weight()], i.e., the product of the constraints weights
   * of this Block and of its ancestors up to the closest one that is also
   * \p cblock or an ancestor of it, the latter excluded: it is 1 if this
-  * Block is \p cblock or one of its descendants, as a Constraint of a Block
-  * is not outside of it, and if \p cblock is nullptr the product goes up to
-  * the root, included. std::invalid_argument is thrown if the two Block are
-  * not in the same tree. */
+  * Block is \p cblock or one of its ancestors, as a Constraint of \p cblock
+  * is then inside this Block, and if \p cblock is nullptr the product goes
+  * up to the root, included. std::invalid_argument is thrown if the two
+  * Block are not in the same tree. */
 
- double get_variable_weight( const Block * cblock ) const;
+ double get_constraints_weight( const Block * cblock ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// getting the "father" Block of this Block
@@ -4812,15 +4913,17 @@ class Block : public Observer {
   * The method is given a default implementation that goes through the
   * Variable of the Block: what they hold is saved, sol is written in, the
   * check is done by is_feasible( true , fsbc ) and what was there is put
-  * back; a sol that holds a direction, however, is declared not feasible
-  * unless the Block knows what a direction of its own is [see
-  * has_directions()], since a Block that does not cannot tell a ray of its
-  * own from one that is not, and what cannot be told is not declared
-  * feasible. This makes the method available for any :Block, at the price of
-  * requiring the "abstract representation" to exist and of touching the
-  * Variable while it runs; is_sol_feasible_physical() is what tells the two
-  * cases apart. A :Block that can read its own :Solution directly is
-  * expected to override this method, and to say so there.
+  * back (the part of the state that sol writes is saved, read by a copy of
+  * sol [see Solution::clone()], so that it is all put back whatever the
+  * Solution of the BlockConfig holds); a sol that holds a direction,
+  * however, is declared not feasible unless the Block knows what a direction
+  * of its own is [see has_directions()], since a Block that does not cannot
+  * tell a ray of its own from one that is not, and what cannot be told is
+  * not declared feasible. This makes the method available for any :Block,
+  * at the price of requiring the "abstract representation" to exist and of
+  * touching the Variable while it runs; is_sol_feasible_physical() is what
+  * tells the two cases apart. A :Block that can read its own :Solution
+  * directly is expected to override this method, and to say so there.
   *
   * The name differs from that of is_feasible( bool , Configuration * ) on
   * purpose: were the two overloads of one name, a :Block overriding the
@@ -5145,8 +5248,9 @@ class Block : public Observer {
   * vice-versa. This is something that specific derived classes, having
   * implemented the R3 transformation, can efficiently do, and therefore it
   * is demanded to them [see map_back_solution() and map_forward_solution()];
-  * the base class provides no general mechanism for this, besides the
-  * interface.
+  * the base class provides no general mechanism for this besides the
+  * interface, save for the AbstractBlock that has mirrored this Block [see
+  * AbstractBlock::mirror()].
   *
   * Each derived class can produce, in principle, any number of different R3
   * Blocks; the parameter \p r3bc is a pointer to an arbitrarily complex
@@ -5204,7 +5308,7 @@ class Block : public Observer {
   * to the original Block, but may not be so to the R3 Block. If they are,
   * then the R3 Block may generate Variable/Constraint independently from the
   * original one: these can then "imported back" by the original Block with
-  * appropriate methods [see map_back_modification()]. If they are not,
+  * appropriate methods [see map_back_Modification()]. If they are not,
   * dynamic Variable/Constraint can only be generated by the original Block;
   * they may possibly be added to the R3 Block later on [see
   * map_forward_Modification()], if the original Block supports it.
@@ -5316,7 +5420,7 @@ class Block : public Observer {
   * they exist. However, it should always be possible to ensure that a full
   * map exists by ensuring that the dynamic Variable/Constraint of the R3B and
   * of the original Block are "in sync" *before* calling map_back_solution().
-  * This should always be possible by using map_[back/forward]_modification(),
+  * This should always be possible by using map_[back/forward]_Modification(),
   * of course assuming that the original Block supports the corresponding
   * Modification. Alternatively, the Block may in principle be capable of
   * doing the adding of Variable/Constraint on-the-fly during the call to
@@ -5385,7 +5489,7 @@ class Block : public Observer {
   *   map exists by ensuring that the dynamic Variable/Constraint of the R3B
   *   and of the original Block are "in sync" *before* calling
   *   map_forward_solution(), which should always be possible by using
-  *   map_[back/forward]_modification(). Alternatively, the Block may in
+  *   map_[back/forward]_Modification(). Alternatively, the Block may in
   *   principle be capable of adding to the R3B the Variable/Constraint that
   *   are necessary for the mapping to work on-the-fly during the call to
   *   this method, in which case the appropriate Modification should be
@@ -5645,10 +5749,10 @@ class Block : public Observer {
   * allows to check that this has happened.
   *
   * The method is given a default implementation returning false if \p mod
-  * refers to this; otherwise it seeks \p mod in the list of inner Block
-  * of this, and if it finds it calls map_back_Modification() of the inner
-  * Block and the corresponding inner Block of R3B (if any, otherwise false
-  * is returned).
+  * refers to \p R3B; otherwise it seeks the Block \p mod refers to in the
+  * list of inner Block of \p R3B, and if it finds it at position i calls
+  * map_back_Modification() of the i-th inner Block of this with the i-th
+  * inner Block of \p R3B (if this has one, otherwise false is returned).
   *
   * If \p *r3bc is a SimpleConfiguration< std::vector< Configuration * >,
   * then the i-th element of the vector is passed as the r3bc parameter
@@ -5659,19 +5763,20 @@ class Block : public Observer {
                                      Configuration * r3bc = nullptr ,
                                      ModParam issuePMod = eNoBlck ,
                                      ModParam issueAMod = eModBlck ) {
-  if( mod->get_Block() == this )
+  // mod is a Modification of R3B, or of one of its inner Block
+  if( mod->get_Block() == R3B )
    return( false );
 
-  auto i = get_nested_Block_index( mod->get_Block() );
-  if( ( i >= get_number_nested_Blocks() ) ||
-      ( i >= R3B->get_number_nested_Blocks() ) )
+  auto i = R3B->get_nested_Block_index( mod->get_Block() );
+  if( ( i >= R3B->get_number_nested_Blocks() ) ||
+      ( i >= get_number_nested_Blocks() ) )
    return( false );
 
   auto cv =
    dynamic_cast< SimpleConfiguration< std::vector< Configuration * > > *
     >( r3bc );
 
-  return( mod->get_Block()->map_back_Modification(
+  return( get_nested_Block( i )->map_back_Modification(
                                       R3B->get_nested_Block( i ) , mod ,
                                       ( cv && ( cv->f_value.size() > i ) ) ?
 				                cv->f_value[ i ] : nullptr ,
@@ -5781,10 +5886,13 @@ class Block : public Observer {
  /// returns true if there is any Solver "listening to this Block"
  /** Returns true if there is any Solver "listening to this Block", which
   * means either registered to this Bock or registered to any ancestor
-  * (father, father of father, ...) of this Block. */
+  * (father, father of father, ...) of this Block. It may be called while
+  * other threads register or unregister Solver with the Block or with its
+  * ancestors [see register_Solver()]. */
 
  bool anyone_there( void ) const override {
-  return( f_at || ( ! v_Solver.empty() ) );
+  return( f_at.load( std::memory_order_acquire ) ||
+          f_any_Solver.load( std::memory_order_acquire ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -5805,6 +5913,24 @@ class Block : public Observer {
   * anyone listening to its father; it is computed walking up the tree. */
 
  [[nodiscard]] Modification::ModConcern concerned( void ) const override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// true if all those listening to the Block take a VariableGroupMod whole
+ /** True if each of those who read the removal of Variable
+  * (Modification::eModVarSet) among the Block itself [see concerned_by()],
+  * its Solver [see Solver::concerned_by()] and those listening to its
+  * father also reads Modification::eVariableOp, i.e., takes a
+  * VariableGroupMod whole: then a VariableGroupMod of removed Variable
+  * needs not carry the Modification of the Constraint (linear, quadratic,
+  * conic or other) and of the Objective they are active in, since whoever
+  * gets it deletes the columns, and the coefficients with them, and the
+  * Block may remove the Variable from all that "stuff" without any
+  * Modification [see remove_dynamic_variables()]. If any of them does not
+  * declare it, the answer is false and the individual Modification are
+  * issued as usual. A Block that passes its Modification to others than its
+  * father redefines it, as it does with concerned(). */
+
+ [[nodiscard]] virtual bool variable_ops_taken_whole( void ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// tell a Block if someone "listening to" its father
@@ -5947,7 +6073,9 @@ class Block : public Observer {
 
  /// reading the list of (pointers to) currently registered Solvers
  /** Method for reading the list of (pointers to) the Solvers currently
-  * registered with the Block. */
+  * registered with the Block. The list is read without the lock that
+  * protects it [see register_Solver()], hence not while other threads
+  * register or unregister Solver with the Block. */
 
  c_Lst_Solver & get_registered_solvers( void ) const { return( v_Solver ); }
 
@@ -5961,29 +6089,42 @@ class Block : public Observer {
   *
   * By default the new Solver (pointer) is pushed to the back of the list of
   * registered Solver, unless \p tofront is set to true, in which case it is
-  * pushed to the front. */
+  * pushed to the front.
+  *
+  * The list of the registered Solver is changed under a lock of its own,
+  * under which the sons are also told whether anyone is listening to them
+  * and add_Modification() passes the Modification to the Solver; hence
+  * Solver can be registered and unregistered while other threads issue
+  * Modification of the Block. Solver::set_Block() is called outside that
+  * lock. */
 
  virtual void register_Solver( Solver * newSolver , bool tofront = false ) {
   if( ! newSolver )
    throw( std::invalid_argument( "registering nullptr Solver" ) );
 
-  if( v_Solver.empty() ) {    // this is the first Solver listening to me
-   if( ! f_at ) {             // and no one was listening from above already
-    for( auto el : v_Block )  // now someone is listening to all my sons
-     el->anyone_there( true );
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   if( v_Solver.empty() ) {    // this is the first Solver listening to me
+    if( ! f_at ) {             // and no one was listening from above already
+     for( auto el : v_Block )  // now someone is listening to all my sons
+      el->anyone_there( true );
+     }
     }
-   }
-  else {                      // there are other Solver listening to me
-   auto it = find( v_Solver.begin(), v_Solver.end(), newSolver );
-   if( it != v_Solver.end() )  // the Solver is already there
-    return;                    // silently return
+   else {                      // there are other Solver listening to me
+    auto it = find( v_Solver.begin(), v_Solver.end(), newSolver );
+    if( it != v_Solver.end() )  // the Solver is already there
+     return;                    // silently return
+    }
    }
 
   newSolver->set_Block( this );
+
+  std::scoped_lock lck( f_Solver_mutex );
   if( tofront )
    v_Solver.push_front( newSolver );
   else
    v_Solver.push_back( newSolver );
+  f_any_Solver.store( true , std::memory_order_release );
 
   // set_Block() may have had sub-Block constructed (say, by generating the
   // abstract representation), and those know nothing yet
@@ -5995,26 +6136,28 @@ class Block : public Observer {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// removing all Solver from the set of those currently registered
  /** Clear all the list of registered Solver in one blow. If \p deleteold is
-  * true, then the Solver are also deleted. */
+  * true, then the Solver are also deleted, once out of the list, so that
+  * no other thread passes them a Modification any longer [see
+  * register_Solver()]. */
 
  virtual void unregister_Solvers( bool deleteold = true ) {
-  if( v_Solver.empty() )  // no registered Solver
-   return;                // nothing to do
+  Lst_Solver old;
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   if( v_Solver.empty() )  // no registered Solver
+    return;                // nothing to do
+   old = v_Solver;
+   }
+
+  for( auto slvr : old )
+   slvr->set_Block( nullptr );
+
+  for( auto slvr : old )
+   erase_Solver( slvr );
 
   if( deleteold )
-   for( auto slvr : v_Solver ) {
-    slvr->set_Block( nullptr );
+   for( auto slvr : old )
     delete slvr;
-   }
-  else
-   for( auto slvr : v_Solver )
-    slvr->set_Block( nullptr );
-
-  v_Solver.clear();
-
-  if( ! f_at )                 // nobody is listening from above
-   for( auto el : v_Block )    // now no one is listening to all my sons
-    el->anyone_there( false );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6024,28 +6167,22 @@ class Block : public Observer {
   * nothing is done (and no warning is issued); otherwise the vector of
   * registered Solver is shortened by one, and the remaining solvers (if any)
   * are shifted in the obvious way. If \p deleteold is true, then the
-  * Solver is also deleted. Note that the Block calls
+  * Solver is also deleted, once out of the list [see unregister_Solvers()].
+  * Note that the Block calls
   * Solver::set_Block( nullptr ) to the Solver that is un-registered, which is
   * why the converse is not done (see Solver.h). Note that the method is
   * virtual because derived classes may have to do more. */
 
  virtual void unregister_Solver( Solver * oldSolver ,
                                  bool deleteold = false ) {
-  auto it = find( v_Solver.begin() , v_Solver.end() , oldSolver );
-  if( it == v_Solver.end() )  // the Solver is not there
-   return;                    // silently return
-
-  oldSolver->set_Block( nullptr );
-  if( deleteold )
-   delete oldSolver;
-  v_Solver.erase( it );
-
-  if( v_Solver.empty() && ( ! f_at ) ) {
-   // this was the last solver listening to me, and nobody is listening
-   // from above
-   for( auto el : v_Block )    // now no one is listening to all my sons
-    el->anyone_there( false );
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   auto it = find( v_Solver.begin() , v_Solver.end() , oldSolver );
+   if( it == v_Solver.end() )  // the Solver is not there
+    return;                    // silently return
    }
+
+  guts_of_unregister_Solver( oldSolver , deleteold );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6072,7 +6209,7 @@ class Block : public Observer {
  virtual void unregister_Solver( c_Lst_Solver_it it ,
                                  bool deleteold = false ) {
   // cast away const-ness and call the protected version
-  unregister_Solver( v_Solver.erase( it , it ) , deleteold );
+  guts_of_unregister_Solver( *it , deleteold );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6940,6 +7077,18 @@ class Block : public Observer {
   return( false );
   }
 
+/*--------------------------------------------------------------------------*/
+ /// the Variable of its size parameter that this Block has been given
+ /** The Variable that set_size_variable() has given this Block and that its
+  * data are written with, nullptr if none; the base class, which takes no
+  * such Variable, returns nullptr. A copy of the abstract representation of
+  * this Block [see AbstractBlock::mirror()] has its rows sized by it
+  * already, and reads it here so as not to size them twice. */
+
+ [[nodiscard]] virtual Variable * get_given_size_variable( void ) const {
+  return( nullptr );
+  }
+
 /** @} ---------------------------------------------------------------------*/
 /*------------ METHODS FOR LOADING, PRINTING & SAVING THE Block ------------*/
 /*--------------------------------------------------------------------------*/
@@ -7338,8 +7487,9 @@ class Block : public Observer {
    group.putAtt( "name", f_name );
   if( f_objective_weight != 1 )
    group.putAtt( "ObjectiveWeight", netCDF::NcDouble() , f_objective_weight );
-  if( f_variable_weight != 1 )
-   group.putAtt( "VariableWeight", netCDF::NcDouble() , f_variable_weight );
+  if( f_constraints_weight != 1 )
+   group.putAtt( "ConstraintsWeight", netCDF::NcDouble() ,
+                 f_constraints_weight );
    }
 
 /** @} ---------------------------------------------------------------------*/
@@ -7365,7 +7515,7 @@ class Block : public Observer {
  *  @{ */
 
  /// sets to \p w the weights that \p which says [see BlockWeightMod]
- /** The common part of set_objective_weight(), set_variable_weight() and
+ /** The common part of set_objective_weight(), set_constraints_weight() and
   * set_weight(), \p who being the name of the one called for the messages
   * of the exceptions: the weights that do not change are left out, and a
   * BlockWeightMod saying which ones have changed, if any, is issued. */
@@ -7377,32 +7527,45 @@ class Block : public Observer {
 /** @name Protected methods for locking and unlocking
  *  @{ */
 
- bool lock_sub_block( const void * owner ) {
+ bool lock_sub_block( const void * owner , std::vector< bool > & locked ) {
   if( v_Block.empty() )
    return( true );
 
   // visit the Block tree depth-first, left-to-right order
   // note that we need to keep track if a sub-Block was already owned by
-  // owner in order to avoid unlocking it in case of failure
+  // owner in order to avoid unlocking it in case of failure, in locked,
+  // which the caller has allocated with one entry per sub-Block
 
   bool success = true;
-  std::vector< bool > locked( v_Block.size() , true );
+  locked.assign( v_Block.size() , true );
 
   auto sb = v_Block.begin();
   auto oit = locked.begin();
-  for( ; sb != v_Block.end() ; ++sb , ++oit )
-   if( ( *sb )->is_owned_by( owner ) )
-    *oit = false;
-   else
-    if( !( *sb )->lock( owner ) ) {
-     success = false;
-     break;
-     }
+  auto release = [ & ]() {             // re-unlock those that were locked
+   while( sb-- != v_Block.begin() )    // before *sb, except those that were
+    if( *( --oit ) )                   // owned already
+     ( *sb )->unlock( owner );
+   };
+
+  // a lock() of a sub-Block that throws has taken nothing, and those taken
+  // before it are given back before the exception leaves
+  try {
+   for( ; sb != v_Block.end() ; ++sb , ++oit )
+    if( ( *sb )->is_owned_by( owner ) )
+     *oit = false;
+    else
+     if( !( *sb )->lock( owner ) ) {
+      success = false;
+      break;
+      }
+   }
+  catch( ... ) {
+   release();
+   throw;
+   }
 
   if( ! success )   // some of the sub-Block could not be locked
-   while( sb-- != v_Block.begin() )  // re-unlock those that were locked
-    if( *( --oit ) )                   // except those were owned already
-     ( *sb )->unlock( owner );
+   release();
 
   return( success );
   }
@@ -7416,19 +7579,31 @@ class Block : public Observer {
   bool success = true;
   // visit the Block tree depth-first, left-to-right order
   auto sb = v_Block.begin();
-  for( ; sb != v_Block.end(); ++sb )
-   if( !( *sb )->read_lock() ) {
-    success = false;
-    break;
-    }
+  auto release = [ & ]() {
+   while( sb-- != v_Block.begin() )  // re-read-unlock the read-locked ones
+    ( *sb )->read_unlock();
+
+   guts_of_read_unlock();  // read-unlock the Block
+   };
+
+  // a read_lock() of a sub-Block that throws has taken nothing, and what
+  // has been taken before it is given back before the exception leaves
+  try {
+   for( ; sb != v_Block.end(); ++sb )
+    if( !( *sb )->read_lock() ) {
+     success = false;
+     break;
+     }
+   }
+  catch( ... ) {
+   release();
+   throw;
+   }
 
   if( success )     // all the sub-Block could be read-locked
    return( true );  // return success
 
-  while( sb-- != v_Block.begin() )  // re-read-unlock the read-locked ones
-   ( *sb )->read_unlock();
-
-  guts_of_read_unlock();  // read-unlock the Block
+  release();
 
   return( false );        // return failure
   }
@@ -7461,8 +7636,10 @@ class Block : public Observer {
     // v_owner was active-unlocked, active lock successfully acquired
     // find the record corresponding to the thread::id, it must be there
     auto it = v_owners.find( std::this_thread::get_id() );
-    if( it == v_owners.end() )
+    if( it == v_owners.end() ) {
+     f_owner = ReadOnlyLock();  // release the active lock on v_owners
      throw( std::logic_error( "unbalanced read lock/unlock" ) );
+     }
     if( ! --( it->second ) ) {
      // decrease the counter, and if it reached 0 erase the record
      v_owners.erase( it );
@@ -8178,16 +8355,40 @@ class Block : public Observer {
 
  virtual void unregister_Solver( Lst_Solver_it it ,
                                  bool deleteold = false ) {
-  ( *it )->set_Block( nullptr );  // unregister the Block in the Solver
-  if( deleteold )
-   delete *it;
-  v_Solver.erase( it );  // erase the solver from its position in the list
+  guts_of_unregister_Solver( *it , deleteold );
+  }
 
-  if( v_Solver.empty() && ( ! f_at ) ) {
-   // this was the last solver listening to me, and nobody is listening
-   // from above
-   for( auto el : v_Block )    // now no one is listening to all my sons
-    el->anyone_there( false );
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// unregisters a Solver that is in the list, deleting it if so asked
+
+ void guts_of_unregister_Solver( Solver * oldSolver , bool deleteold ) {
+  oldSolver->set_Block( nullptr );  // unregister the Block in the Solver
+  erase_Solver( oldSolver );
+  if( deleteold )
+   delete oldSolver;
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// takes a Solver out of the list of the registered ones, under the lock
+ /** Takes \p oldSolver out of v_Solver under f_Solver_mutex, and tells the
+  * sons that no one is listening to them any longer if it was the last
+  * Solver and no one is listening from above; nothing is done if
+  * \p oldSolver is not there. */
+
+ void erase_Solver( Solver * oldSolver ) {
+  std::scoped_lock lck( f_Solver_mutex );
+  auto it = find( v_Solver.begin() , v_Solver.end() , oldSolver );
+  if( it == v_Solver.end() )
+   return;
+  v_Solver.erase( it );
+
+  if( v_Solver.empty() ) {
+   f_any_Solver.store( false , std::memory_order_release );
+   if( ! f_at )
+    // this was the last solver listening to me, and nobody is listening
+    // from above
+    for( auto el : v_Block )    // now no one is listening to all my sons
+     el->anyone_there( false );
    }
   }
 
@@ -8196,10 +8397,14 @@ class Block : public Observer {
 
  virtual void replace_Solver( Solver * newSolver , Lst_Solver_it it ,
                               bool deleteold = false ) {
-  ( *it )->set_Block( nullptr );
+  auto oldSolver = *it;
+  oldSolver->set_Block( nullptr );
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   ( *it ) = newSolver;
+   }
   if( deleteold )
-   delete *it;
-  ( *it ) = newSolver;
+   delete oldSolver;
   newSolver->set_Block( this );
   }
 
@@ -8235,7 +8440,7 @@ class Block : public Observer {
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Block class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of
@@ -8344,13 +8549,25 @@ class Block : public Observer {
  Lst_Solver v_Solver;
  ///< list of pointers to the registered Solvers with this Block
 
- bool f_at;  ///< true if there is any Solver "listening" to this Block
+ std::atomic< bool > f_at;
+ ///< true if there is any Solver "listening" to an ancestor of this Block
+
+ std::atomic< bool > f_any_Solver = false;
+ ///< true if v_Solver is not empty, read without f_Solver_mutex
+
+ mutable std::mutex f_Solver_mutex;
+ ///< the lock of v_Solver
+ /** v_Solver is changed, and read by add_Modification() and concerned(),
+  * under this lock, and so are the calls of anyone_there( bool ) that a
+  * change of the registered Solver makes to the sons. It is only ever taken
+  * from a Block to its sons, never upwards, and the only methods of a
+  * Solver called under it are add_Modification() and concerned_by(). */
 
  std::string f_name;            ///< the string name of the Block
 
  double f_objective_weight = 1;  ///< the weight of the Objective
 
- double f_variable_weight = 1;   ///< the weight of the Variable
+ double f_constraints_weight = 1;   ///< the constraints weight
 
  BlockConfig * f_BlockConfig;        ///< the BlockConfig for this Block
 
@@ -8788,6 +9005,116 @@ struct Block::methods_factory_accessor<
 };
 
 /*--------------------------------------------------------------------------*/
+/*---------------------------- CLASS BlockLock -----------------------------*/
+/*--------------------------------------------------------------------------*/
+/// a scoped lock of a Block, given back however the scope is left
+/** The class BlockLock implements as a scoped object the call scheme that
+ * the comments to Block::is_owned_by() advise: the constructor lock()s the
+ * Block on behalf of an owner, or read_lock()s it, unless the owner already
+ * owns it, and the lock so taken is given back exactly once, either by an
+ * explicit call to unlock() or by the destructor. Hence, the lock is given
+ * back also when an exception crosses the scope of the BlockLock, which is
+ * what the comments to the lock/unlock mechanism of Block require of every
+ * lock/unlock stretch that may throw. A typical use is
+ *
+ *     BlockLock lck( block , me );         // or ( block , me , true )
+ *     if( ! lck )                          // to only read_lock() it
+ *      < something happens, typically a disaster >
+ *
+ *     < block is mine, do whatever I want with it, throw included >
+ *
+ *     lck.unlock();  // only if needed at this point: else, the destructor
+ *
+ * where the explicit unlock() serves when the Block has to be given back
+ * at a precise point, say before a mutex is released or before another
+ * entity has to lock() it in turn. Since read-only locks are counted per
+ * thread [see Block::read_unlock()], a BlockLock that read_lock()s a Block
+ * has to be unlock()-ed, or destroyed, by the thread that constructed it. */
+
+class BlockLock {
+
+/*--------------------------------------------------------------------------*/
+/*----------------------- PUBLIC PART OF BlockLock -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ public:
+
+/*--------------------------------------------------------------------------*/
+ /// lock (or read_lock) block on behalf of owner, unless owner owns it
+ /** If \p block is already owned by \p owner [see Block::is_owned_by()],
+  * nothing is done, and the BlockLock will give nothing back. Otherwise,
+  * \p block is lock()-ed by \p owner, or read_lock()-ed if \p read is
+  * true, and the BlockLock will give the lock back if it has obtained it.
+  * Whether \p block can now be used is told by operator bool(). */
+
+ BlockLock( Block * block , const void * owner , bool read = false )
+  : f_block( block ) , f_owner( owner ) , f_read( read ) ,
+    f_ok( block->is_owned_by( owner ) ) {
+  if( ! f_ok )
+   f_ok = f_mine = ( read ? block->read_lock() : block->lock( owner ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the lock back, if the BlockLock has taken it and still has it
+ /** An error in giving the lock back (which can only come from someone
+  * else having unlock()-ed the Block meanwhile) cannot be reported by a
+  * destructor, which therefore ignores it; unlock() reports it. */
+
+ ~BlockLock() {
+  try {
+   unlock();
+   }
+  catch( ... ) {}
+  }
+
+ BlockLock( const BlockLock & ) = delete;
+ BlockLock & operator=( const BlockLock & ) = delete;
+
+/*--------------------------------------------------------------------------*/
+ /// true if the Block can be used, being owned already or locked now
+
+ explicit operator bool( void ) const { return( f_ok ); }
+
+/*--------------------------------------------------------------------------*/
+ /// true if the BlockLock has taken the lock, and has still to give it back
+
+ bool owns_lock( void ) const { return( f_mine ); }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the lock back now, if the BlockLock has taken it
+ /** Gives the lock back if the BlockLock has taken it in the constructor
+  * and not yet given it back, and does nothing otherwise, so that it can be
+  * called any number of times; after it the Block can no longer be used
+  * [see operator bool()], unless it was owned already. */
+
+ void unlock( void ) {
+  if( ! f_mine )
+   return;
+  f_mine = false;
+  f_ok = false;
+  if( f_read )
+   f_block->read_unlock();
+  else
+   f_block->unlock( f_owner );
+  }
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- PRIVATE PART OF BlockLock -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ private:
+
+ Block * f_block;       ///< the Block
+ const void * f_owner;  ///< the owner on whose behalf it is lock()-ed
+ bool f_read;           ///< true if it is read_lock()-ed
+ bool f_ok;             ///< true if the Block can be used
+ bool f_mine = false;   ///< true if the lock has to be given back
+
+/*--------------------------------------------------------------------------*/
+
+ };  // end( class( BlockLock ) )
+
+/*--------------------------------------------------------------------------*/
 /*---------------------------- CLASS BlockMod ------------------------------*/
 /*--------------------------------------------------------------------------*/
 /// derived class from Modification for "simple" modifications to a Block
@@ -8846,13 +9173,13 @@ class BlockMod : public AModification
 /*--------------------------------------------------------------------------*/
 /// derived class from BlockMod for a change of the weights of a Block
 /** Derived class from BlockMod saying that the weight of the Objective, the
- * weight of the Variable, or both, of a Block have changed [see
- * Block::set_objective_weight(), Block::set_variable_weight() and
+ * constraints weight, or both, of a Block have changed [see
+ * Block::set_objective_weight(), Block::set_constraints_weight() and
  * Block::set_weight()]. The Block itself is not changed: what changes is
  * the problem that a Solver attached to an ancestor assembles out of it,
  * i.e., the Objective of the Block and of its sub-Block if the weight of
- * the Objective has changed, and the coefficients that their Variable have
- * in the Constraint outside of the Block if the weight of the Variable has.
+ * the Objective has changed, and the terms that the Block has in the
+ * Constraint outside of it if the constraints weight has.
  * Both changing in one Modification is the scaling of the whole Block. */
 
 class BlockWeightMod : public BlockMod
@@ -8863,9 +9190,9 @@ class BlockWeightMod : public BlockMod
 
  /// which of the weights have changed, bit-wise
  enum weight_type {
-  eObjective = 1 ,  ///< the weight of the Objective
-  eVariable = 2 ,   ///< the weight of the Variable
-  eBoth = 3         ///< both
+  eObjective = 1 ,    ///< the weight of the Objective
+  eConstraints = 2 ,  ///< the constraints weight
+  eBoth = 3           ///< both
   };
 
 /*---------------------------- CONSTRUCTOR ---------------------------------*/
@@ -8877,7 +9204,7 @@ class BlockWeightMod : public BlockMod
   ModConcern c = 0;
   if( which & eObjective )
    c |= eModObj | eObjUp | eObjDown;
-  if( which & eVariable )
+  if( which & eConstraints )
    c |= eModCnsCoef | eRegnShrink | eRegnGrow;
   set_changes( c );
   }
@@ -8905,8 +9232,8 @@ class BlockWeightMod : public BlockMod
   else
    output << "f";
   output << "] on Block [" << &f_Block << "]: weight of the "
-	 << ( f_which == eBoth ? "Objective and of the Variable" :
-	      ( f_which == eObjective ? "Objective" : "Variable" ) )
+	 << ( f_which == eBoth ? "Objective and of the Constraints" :
+	      ( f_which == eObjective ? "Objective" : "Constraints" ) )
 	 << " changed" << std::endl;
   }
 
@@ -9900,6 +10227,43 @@ class BlockConfig : public Configuration {
   * sense". */
 
  void set_diff( bool diff = true ) { f_diff = diff; }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// change this BlockConfig by the body of a differential override
+ /** Extends Configuration::merge_overrides() to a BlockConfig, i.e., reads
+  * the body that follows the '+' of "*file.txt +" and changes the
+  * BlockConfig read out of the file by it. The body is the number k of the
+  * slots that change, followed by k pairs, each the name of a slot and its
+  * Configuration in any of the forms of Configuration::deserialize(
+  * std::istream & ) ('*' included, which sets the slot to nullptr, i.e., in
+  * a differential BlockConfig, leaves the slot of the Block as it is); the
+  * names are those of the groups of serialize( netCDF::NcGroup ), i.e.,
+  * "structure", "static_constraints", "dynamic_constraints",
+  * "static_variables", "dynamic_variables", "objective", "is_feasible",
+  * "is_optimal", "solution" and "extra". Each Configuration replaces that
+  * of its slot (which is deleted), the other slots and the differential
+  * flag being kept; for instance, a BlockConfig that differs from another
+  * one only in the threshold of the separation of its dynamic constraints
+  * is
+  *
+  *     *base.txt +
+  *     1
+  *     dynamic_constraints SimpleConfiguration<double> 1e-9
+  *
+  * The body says how many items it has, rather than being the positional
+  * one of load(), so that the override can be an element of a container
+  * of Configuration followed by the next one; an empty body at the end of
+  * the stream changes nothing. An unknown slot name, a negative or
+  * unreadable number of slots, more slots announced than given, or a slot
+  * without its Configuration throws std::invalid_argument;
+  * note that when the override is in a file read by deserialize( const
+  * std::string & ), as by "*file.txt" in another file, the exception is
+  * caught there and the result is nullptr, which in a differential
+  * BlockConfig means "leave the slot as it is". A :BlockConfig with fields of
+  * its own inherits this method, which only reaches the ten slots above;
+  * one that wants its fields overridden as well has to redefine it. */
+
+ void merge_overrides( std::istream & input ) override;
 
 /** @} ---------------------------------------------------------------------*/
 /*------------- Methods for reading the data of the BlockConfig ------------*/

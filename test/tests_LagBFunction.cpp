@@ -14,8 +14,9 @@
  * against it. The tests go over what happens to the Lagrangian term when it
  * is empty, when it is removed all at once and then given again, and when
  * it is set twice, over the Modification that these changes issue, over the
- * points where the minimizer is not unique, and over the copy of the global
- * pool that a State holds.
+ * points where the minimizer is not unique, over the copy of the global
+ * pool that a State holds, and over the Modification that put_State()
+ * issues when it replaces a global pool that is full or empty.
  *
  * A LagBFunction with intInnrSlvr -1 is checked not to use the Solver the
  * inner Block has, and to take as inner Solver the first one that the
@@ -31,7 +32,23 @@
  * as a Solver that gives the inner Block back to its father hands them, is
  * checked not to throw, the fixing deleting the linearization. A Variable
  * fixed and then no longer fixed is checked to have the Solver above told
- * that the value of the function has changed, the region having grown.
+ * which way the value of the function has changed, the region having
+ * shrunk and then grown, for a minimization and a maximization inner
+ * Block, the fixing deleting the linearization of a point it cuts off.
+ *
+ * The Solution of a linearization in the global pool is checked to follow
+ * two removals of dynamic Variable of the inner Block, one after the
+ * other, issued alone, inside a channel and inside a channel nested in
+ * another: the linearization is kept, and the Solution written back in the
+ * inner Block gives each Variable that is left the value it had.
+ *
+ * A change of the right-hand side of a row of the inner Block is checked to
+ * move the entries of the global pool whose Solution follows the sides with
+ * intPoolSides 1, read from LagBFCfg-sides.txt, recomputing their
+ * linearization, keeping the dual values of the inner Block and issuing
+ * AllLinearizationChanged for the moved entries and GlobalPoolRemoved for
+ * the deleted ones in one GroupModification, and with intPoolSides 0 to
+ * delete every entry the new side cuts off.
  *
  * A change of the quadratic coefficients of a DQuadFunction Objective is
  * checked to update the constant of each linearization of the global pool
@@ -40,13 +57,36 @@
  * of the costs of its points with intPoolQuadMem 1, with intPoolExtMem 0
  * and 1; a change of the constant term then shifts all of them.
  *
+ * intPushCostToOwner changed after compute(), on an inner Block with a
+ * sub-Block, is checked to give the values and linearizations of a
+ * LagBFunction with it from the start. The parameters of the inner Solver
+ * are checked to reach a new inner Solver, those given by index without an
+ * inner Solver to be kept, as those given by a name that only the inner
+ * Solver knows (ignored if it does not know it with a relaxed ComputeConfig,
+ * an error with one not relaxed), also when a lazy BlockSolverConfig is
+ * still to be applied, and get_*_par() to read what is not passed yet.
+ * One given by index while a lazy BlockSolverConfig is still to be applied
+ * is checked to take its name from the inner Solver that this installs,
+ * and not from the one that the inner Block has, which gives another name
+ * to the same index, and the log of set_inner_log() to reach the inner
+ * Solver that it installs and not the one that the inner Block has.
+ * The absolute accuracy is checked to reach the inner Solver divided by
+ * the weight, and a NaN cutoff or accuracy given after a value to give it
+ * back no cutoff and no accuracy.
+ *
  * A second set of tests checks the by-column representation of the
  * Lagrangian term that the Lagrangian costs c_j + y A^j are computed from,
  * as get_A_by_col() gives it, after the Lagrangian pairs are set (once and
  * twice), added and removed (all of them, a Range, an ordered and an
  * unordered Subset, a single one), and on the edge cases of those methods
  * (empty Range and Subset, a Range past the end, a wrong index, no pair at
- * all).
+ * all). With more than 16 pairs, the position that is_active() gives for
+ * each multiplier is checked after each of these changes, with an Observer
+ * and without.
+ *
+ * The estimate of the value given by set_value_estimate() is checked to
+ * reach the inner Solver of the LagBFunction in its units, for the next
+ * compute() only.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -63,17 +103,24 @@
 /*--------------------------------------------------------------------------*/
 
 #include "AbstractBlock.h"
+#include "BlockSolverConfig.h"
 #include "BoxSolver.h"
 #include "DQuadFunction.h"
 #include "FakeSolver.h"
 #include "FRealObjective.h"
+#include "FRowConstraint.h"
 #include "LagBFunction.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
 
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <list>
+#include <map>
+#include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -170,9 +217,10 @@ struct Fixture {
 
  /// the Block are built, the LagBFunction has no Lagrangian term yet
  /** The Objective of the inner Block is c x, or c x + \sum_j q_j x_j^2 if
-  * the quadratic coefficients q are given. */
+  * the quadratic coefficients q are given, with the given sense. */
 
- explicit Fixture( const std::vector< double > & q = {} ) {
+ explicit Fixture( const std::vector< double > & q = {} ,
+		   int sense = Objective::eMin ) {
   inner = new AbstractBlock();
   x = new std::vector< ColVariable >( c_cost.size() );
   inner->add_static_variable( *x , "x" );
@@ -194,7 +242,7 @@ struct Fixture {
   else
    inner_obj = new FRealObjective( inner ,
 				   new DQuadFunction( std::move( ct ) ) );
-  inner_obj->set_sense( Objective::eMin , eNoMod );
+  inner_obj->set_sense( sense , eNoMod );
   inner->set_objective( inner_obj , eNoMod );
 
   outer = new AbstractBlock();
@@ -222,7 +270,8 @@ struct Fixture {
 
  void observe( void ) {
   outer_obj = new FRealObjective( outer , lbf );
-  outer_obj->set_sense( Objective::eMax , eNoMod );
+  const bool max = ( inner_obj->get_sense() == Objective::eMax );
+  outer_obj->set_sense( max ? Objective::eMin : Objective::eMax , eNoMod );
   outer->set_objective( outer_obj , eNoMod );
   observed = true;
   }
@@ -555,6 +604,84 @@ static void test_state_copy( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* put_State() of a State holding one linearization, the global pool having
+ * one (full) or none: with an Observer, the linearizations of the old pool
+ * are told gone by a C05FunctionMod of type GlobalPoolRemoved and an empty
+ * which() if the pool had any, and not otherwise, before the one of type
+ * GlobalPoolAdded of those the State brings in; checked for both
+ * put_State(), with a const and a moved State. */
+
+static void test_state_pool_Mods( bool full , bool move )
+{
+ const std::string who = std::string( full ? " (full pool" : " (empty pool" )
+                         + ( move ? ", moved State)" : ")" );
+ Fixture f;
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.lbf->set_par( C05Function::intGPMaxSz , 2 );
+ f.observe();
+
+ f.set_y( { 2 , 0.5 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ assert( f.lbf->has_linearization() );
+ double g[ 2 ];          // read from the Solver: the one to be stored
+ f.lbf->get_linearization_coefficients( g );
+ f.lbf->store_linearization( 0 , eNoMod );
+ auto state = f.lbf->get_State();
+ assert( state );
+
+ if( full ) {           // another linearization in the place of the first
+  f.set_y( { -3 , -1 } );
+  assert( f.lbf->compute() == Solver::kOK );
+  assert( f.lbf->has_linearization() );
+  f.lbf->get_linearization_coefficients( g );
+  f.lbf->store_linearization( 1 , eNoMod );
+  f.lbf->delete_linearization( 0 , eNoMod );
+  assert( f.lbf->is_linearization_there( 1 ) );
+  }
+ else
+  f.lbf->delete_linearization( 0 , eNoMod );
+
+ f.fake->get_Modification_list().clear();
+ if( move )
+  f.lbf->put_State( std::move( *state ) );
+ else
+  f.lbf->put_State( *state );
+ delete state;
+
+ int removed = -1;      // position of the GlobalPoolRemoved of all
+ int added = -1;        // position of the GlobalPoolAdded of { 0 }
+ int pos = 0;
+ for( const auto & mod : f.fake->get_Modification_list() ) {
+  if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) ) {
+   if( ( cm->type() == C05FunctionMod::GlobalPoolRemoved ) &&
+       cm->which().empty() && ( removed < 0 ) )
+    removed = pos;
+   if( ( cm->type() == C05FunctionMod::GlobalPoolAdded ) &&
+       ( cm->which() == Subset( { 0 } ) ) && ( added < 0 ) )
+    added = pos;
+   }
+  ++pos;
+  }
+
+ expect( f.lbf->is_linearization_there( 0 ) &&
+         ( ! f.lbf->is_linearization_there( 1 ) ) ,
+	 "put_State() does not give back the global pool of the State" + who );
+ if( full )
+  expect( removed >= 0 , "put_State() does not tell that the linearizations "
+	  "of the old global pool are gone" + who );
+ else
+  expect( removed < 0 , "put_State() tells that the linearizations of an "
+	  "empty global pool are gone" + who );
+ expect( added >= 0 , "put_State() does not tell the linearization that "
+	 "the State brings in" + who );
+ if( full && ( removed >= 0 ) && ( added >= 0 ) )
+  expect( removed < added , "put_State() tells the removal after the "
+	  "addition" + who );
+
+ std::cout << "Modification of put_State()" << who << ": done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a BoxSolver stopped before the end, at a cutoff: it has the minimizer
 /// but proves only a lower bound gap below its value
 
@@ -634,6 +761,31 @@ static void test_stopped_inner_Solver( void )
   }
 
  std::cout << "inner Solver stopped at a cutoff: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A new LagBFunction has intLPMaxSz at its default, which set_par() takes
+ * back, as a ComputeConfig read off the LagBFunction would give it. */
+
+static void test_default_LPMaxSz( void )
+{
+ Fixture f;
+ const int v = f.lbf->get_int_par( C05Function::intLPMaxSz );
+ expect( v == f.lbf->get_dflt_int_par( C05Function::intLPMaxSz ) ,
+	 "intLPMaxSz of a new LagBFunction is " + std::to_string( v ) +
+	 ", not its default " +
+	 std::to_string( f.lbf->get_dflt_int_par( C05Function::intLPMaxSz ) ) );
+ bool thrown = false;
+ try {
+  f.lbf->set_par( C05Function::intLPMaxSz , v );
+  }
+ catch( const std::exception & ) {
+  thrown = true;
+  }
+ expect( ! thrown , "intLPMaxSz of a new LagBFunction is refused by "
+	 "set_par()" );
+
+ std::cout << "default of intLPMaxSz: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -743,6 +895,349 @@ static void test_no_inner_Solver( void )
 	 " Solver on the inner Block, expected the 1 of the fixture" );
 
  std::cout << "no inner Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/*--------------------------------------------------------------------------*/
+/*------------------ THE GLOBAL POOL FOLLOWING THE SIDES -------------------*/
+/*--------------------------------------------------------------------------*/
+
+/* The inner Block of these tests, a SideBlock, has x0 and x1 in [ 0 , 2 ],
+ * x2 >= 0 (an LB0Constraint) and the row r: x0 + x1 <= 4, which BoxSolver
+ * ignores and which no box vertex violates; the Objective is
+ * x0 + x1 + x2, and the Lagrangian term < y0 , x0 > + < y1 , x1 >. Its
+ * Solution, a SideSolution, holds x and the dual values of r and of the
+ * LB0Constraint, and writes all of them back, as a MCFSolution writes the
+ * potentials and the reduced costs; asked to follow the sides, it takes
+ * the excess of x0 + x1 over the right-hand side of r off x1, or off x0
+ * if x1 is 0, which is the point the test prescribes for the new side. */
+
+struct SideBlock;
+
+class SideSolution : public Solution {
+ public:
+ std::vector< double > x = std::vector< double >( 3 , 0 );
+ double dr = 0;  ///< the dual value of r
+ double dl = 0;  ///< the dual value of the LB0Constraint
+
+ void read( const Block * const block ) override;
+ void write( Block * const block ) override;
+
+ [[nodiscard]] SideSolution * clone( bool empty = false ) const override {
+  auto s = new SideSolution();
+  if( ! empty ) {
+   s->x = x;
+   s->dr = dr;
+   s->dl = dl;
+   }
+  s->is_direction( is_direction() );
+  return( s );
+  }
+
+ [[nodiscard]] Solution * follow_sides( const Block * const block ,
+					const Modification & mod )
+  const override;
+ };
+
+/*--------------------------------------------------------------------------*/
+
+struct SideBlock : public AbstractBlock {
+ std::vector< ColVariable > * x = nullptr;
+ std::vector< BoxConstraint > * box = nullptr;
+ LB0Constraint * lb = nullptr;
+ FRowConstraint * r = nullptr;
+
+ Solution * get_Solution( Configuration * solc = nullptr ,
+			  bool emptys = true ) override {
+  auto s = new SideSolution();
+  if( ! emptys )
+   s->read( this );
+  return( s );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+
+void SideSolution::read( const Block * const block )
+{
+ auto b = static_cast< const SideBlock * >( block );
+ for( Index j = 0 ; j < x.size() ; ++j )
+  x[ j ] = ( *b->x )[ j ].get_value();
+ dr = b->r->get_dual();
+ dl = b->lb->get_dual();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void SideSolution::write( Block * const block )
+{
+ auto b = static_cast< SideBlock * >( block );
+ for( Index j = 0 ; j < x.size() ; ++j )
+  ( *b->x )[ j ].set_value( x[ j ] );
+ b->r->set_dual( dr );
+ b->lb->set_dual( dl );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solution * SideSolution::follow_sides( const Block * const block ,
+				       const Modification & mod ) const
+{
+ if( is_direction() )
+  return( nullptr );
+ auto b = static_cast< const SideBlock * >( block );
+ const double excess = x[ 0 ] + x[ 1 ] - b->r->get_rhs();
+ if( excess <= 0 )
+  return( nullptr );
+ auto s = clone();
+ s->x[ x[ 1 ] > 0 ? 1 : 0 ] -= excess;
+ return( s );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the SideBlock inside a LagBFunction, and the outer Block that observes it
+
+struct SideRig {
+ SideBlock * inner;
+ std::vector< ColVariable > x = std::vector< ColVariable >( 3 );
+ std::vector< BoxConstraint > box = std::vector< BoxConstraint >( 2 );
+ LB0Constraint lb;
+ FRowConstraint r;
+ FRealObjective * inner_obj;
+
+ AbstractBlock * outer;
+ std::vector< ColVariable > y = std::vector< ColVariable >( 2 );
+ FRealObjective * outer_obj;
+ LagBFunction * lbf;
+ FakeSolver * fake;
+
+ /// the ComputeConfig of the LagBFunction is read from cfg
+ explicit SideRig( const std::string & cfg ) {
+  inner = new SideBlock();
+  inner->x = & x;
+  inner->box = & box;
+  inner->lb = & lb;
+  inner->r = & r;
+  inner->add_static_variable( x , "x" );
+  inner->add_static_constraint( box , "box" );
+  inner->add_static_constraint( lb , "lb" );
+  inner->add_static_constraint( r , "r" );
+  for( Index j = 0 ; j < 2 ; ++j ) {
+   box[ j ].set_variable( & x[ j ] , eNoMod );
+   box[ j ].set_lhs( 0 , eNoMod );
+   box[ j ].set_rhs( 2 , eNoMod );
+   }
+  lb.set_variable( & x[ 2 ] , eNoMod );
+  r.set_function( new LinearFunction( { { & x[ 0 ] , 1 } , { & x[ 1 ] , 1 } } )
+		  , eNoMod );
+  r.set_lhs( -Inf< double >() , eNoMod );
+  r.set_rhs( 4 , eNoMod );
+  inner_obj = new FRealObjective( inner , new LinearFunction(
+		  { { & x[ 0 ] , 1 } , { & x[ 1 ] , 1 } , { & x[ 2 ] , 1 } } ) );
+  inner_obj->set_sense( Objective::eMin , eNoMod );
+  inner->set_objective( inner_obj , eNoMod );
+
+  outer = new AbstractBlock();
+  outer->add_static_variable( y , "y" );
+
+  lbf = new LagBFunction( inner );
+  auto c = Configuration::deserialize( cfg );
+  auto cc = dynamic_cast< ComputeConfig * >( c );
+  if( ! cc ) {
+   delete c;
+   throw( std::logic_error( cfg + " is not a ComputeConfig" ) );
+   }
+  lbf->set_ComputeConfig( cc );
+  delete cc;
+
+  v_dual_pair dp;
+  for( Index k = 0 ; k < 2 ; ++k )
+   dp.push_back( LagBFunction::dual_pair( & y[ k ] ,
+			    new LinearFunction( { { & x[ k ] , 1 } } ) ) );
+  lbf->set_dual_pairs( std::move( dp ) );
+  lbf->set_par( C05Function::intGPMaxSz , 3 );
+
+  outer_obj = new FRealObjective( outer , lbf );
+  outer_obj->set_sense( Objective::eMax , eNoMod );
+  outer->set_objective( outer_obj , eNoMod );
+  fake = new FakeSolver();
+  outer->register_Solver( fake );
+  }
+
+ /// the point that the inner Solver gives at y is stored as entry name
+ void store( Index name , const std::vector< double > & yv ) {
+  for( Index k = 0 ; k < 2 ; ++k )
+   y[ k ].set_value( yv[ k ] );
+  assert( lbf->compute() == Solver::kOK );
+  assert( lbf->has_linearization() );
+  double g[ 2 ];
+  lbf->get_linearization_coefficients( g );
+  lbf->get_linearization_constant();
+  lbf->store_linearization( name , eNoMod );
+  }
+
+ ~SideRig() {
+  outer->unregister_Solvers( true );
+  lbf->set_ComputeConfig( nullptr );
+  static_cast< FRealObjective * >( outer->get_objective() )->set_function(
+						       nullptr , eNoMod , true );
+  delete outer;
+  delete outer_obj;
+  delete inner_obj;
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// the C05FunctionMod that the LagBFunction has issued, and the groups
+
+struct Issued {
+ std::vector< std::shared_ptr< C05FunctionMod > > alone;
+ std::vector< std::vector< std::shared_ptr< C05FunctionMod > > > groups;
+ };
+
+static Issued issued( SideRig & r )
+{
+ Issued is;
+ for( const auto & mod : r.fake->get_Modification_list() ) {
+  if( auto gm = std::dynamic_pointer_cast< GroupModification >( mod ) ) {
+   std::vector< std::shared_ptr< C05FunctionMod > > sub;
+   for( const auto & m : gm->sub_Modifications() )
+    if( auto cm = std::dynamic_pointer_cast< C05FunctionMod >( m ) )
+     sub.push_back( cm );
+   if( ! sub.empty() )
+    is.groups.push_back( std::move( sub ) );
+   }
+  else
+   if( auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) )
+    is.alone.push_back( cm );
+  }
+ return( is );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+static bool is_mod( const std::shared_ptr< C05FunctionMod > & m , int type ,
+		    const Subset & which , bool inf = false )
+{
+ const auto w = m->which();
+ return( ( m->type() == type ) &&
+	 ( inf ? std::isinf( m->shift() ) : std::isnan( m->shift() ) ) &&
+	 ( Subset( w.begin() , w.end() ) == which ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/* With intPoolSides 1 (LagBFCfg-sides.txt), the global pool holds the
+ * points ( 2 , 0 , 0 ), ( 2 , 2 , 0 ) and ( 0 , 0 , 0 ) as entries 0, 1 and
+ * 2, and the right-hand side of r goes from 4 to 1: entry 0 is moved to
+ * ( 1 , 0 , 0 ), whose linearization is ( g , c x ) = ( ( 1 , 0 ) , 1 ),
+ * entry 1 is moved to ( 2 , -1 , 0 ), out of the box, and deleted, entry 2
+ * is feasible as it is. The LagBFunction issues one GroupModification with
+ * AllLinearizationChanged { 0 } and then GlobalPoolRemoved { 1 }, both
+ * with shift() NaN, and the dual values set in the inner Block before the
+ * change are there after it, which the write() of the SideSolution would
+ * otherwise overwrite. With entries 0 and 2 only, the same change issues
+ * AllLinearizationChanged { 0 } alone. With intPoolSides 0 (LagBFCfg-Box.txt)
+ * nothing is moved and GlobalPoolRemoved { 0 , 1 } is issued alone, with
+ * the infinite shift() of a value that the tighter side moves one way only
+ * [see shift_of() in LagBFunction.cpp]. */
+
+static void test_pool_follows_sides( void )
+{
+ // with intPoolSides 1, a move and a deletion
+ {
+  SideRig r( "LagBFCfg-sides.txt" );
+  expect( r.lbf->get_int_par( LagBFunction::intPoolSides ) == 1 ,
+	  "LagBFCfg-sides.txt does not give intPoolSides 1" );
+  r.store( 0 , { -2 , 0 } );
+  r.store( 1 , { -2 , -2 } );
+  r.store( 2 , { 0 , 0 } );
+  r.r.set_dual( 7 );
+  r.lb.set_dual( -5 );
+  r.fake->get_Modification_list().clear();
+  r.r.set_rhs( 1 , eModBlck );
+
+  const auto is = issued( r );
+  expect( is.alone.empty() , "intPoolSides 1: a C05FunctionMod is issued "
+	  "outside of the GroupModification" );
+  expect( ( is.groups.size() == 1 ) && ( is.groups[ 0 ].size() == 2 ) &&
+	  is_mod( is.groups[ 0 ][ 0 ] ,
+		  C05FunctionMod::AllLinearizationChanged , { 0 } ) &&
+	  is_mod( is.groups[ 0 ][ 1 ] , C05FunctionMod::GlobalPoolRemoved ,
+		  { 1 } ) ,
+	  "intPoolSides 1: not one GroupModification with "
+	  "AllLinearizationChanged { 0 } and GlobalPoolRemoved { 1 }, "
+	  "shift() NaN" );
+  expect( ( r.lbf->get_pool_moved() == 1 ) &&
+	  ( r.lbf->get_pool_purged() == 1 ) ,
+	  "intPoolSides 1: moved " + std::to_string( r.lbf->get_pool_moved() )
+	  + " and purged " + std::to_string( r.lbf->get_pool_purged() ) +
+	  ", expected 1 and 1" );
+  expect( ( r.r.get_dual() == 7 ) && ( r.lb.get_dual() == -5 ) ,
+	  "intPoolSides 1: the dual values of the inner Block are " +
+	  std::to_string( r.r.get_dual() ) + " and " +
+	  std::to_string( r.lb.get_dual() ) + ", not 7 and -5" );
+
+  std::vector< double > g( 2 );
+  r.lbf->get_linearization_coefficients( g.data() , Block::INFRange , 0 );
+  const double a0 = r.lbf->get_linearization_constant( 0 );
+  expect( equal( g[ 0 ] , 1 ) && equal( g[ 1 ] , 0 ) && equal( a0 , 1 ) ,
+	  "intPoolSides 1: the moved entry has g = ( " +
+	  std::to_string( g[ 0 ] ) + " , " + std::to_string( g[ 1 ] ) +
+	  " ) and constant " + std::to_string( a0 ) +
+	  ", expected ( 1 , 0 ) and 1" );
+  expect( std::isnan( r.lbf->get_linearization_constant( 1 ) ) ,
+	  "intPoolSides 1: the deleted entry is still there" );
+  expect( equal( r.lbf->get_linearization_constant( 2 ) , 0 ) ,
+	  "intPoolSides 1: the entry that stays has changed" );
+  }
+
+ // with intPoolSides 1, a move and no deletion
+ {
+  SideRig r( "LagBFCfg-sides.txt" );
+  r.store( 0 , { -2 , 0 } );
+  r.store( 2 , { 0 , 0 } );
+  r.fake->get_Modification_list().clear();
+  r.r.set_rhs( 1 , eModBlck );
+
+  const auto is = issued( r );
+  expect( is.groups.empty() && ( is.alone.size() == 1 ) &&
+	  is_mod( is.alone[ 0 ] , C05FunctionMod::AllLinearizationChanged ,
+		  { 0 } ) ,
+	  "intPoolSides 1 with no deletion: not AllLinearizationChanged "
+	  "{ 0 } alone" );
+  expect( ( r.lbf->get_pool_moved() == 1 ) &&
+	  ( r.lbf->get_pool_purged() == 0 ) ,
+	  "intPoolSides 1 with no deletion: moved " +
+	  std::to_string( r.lbf->get_pool_moved() ) + " and purged " +
+	  std::to_string( r.lbf->get_pool_purged() ) + ", expected 1 and 0" );
+  }
+
+ // with intPoolSides 0, the deletion of all that the new side cuts off
+ {
+  SideRig r( "LagBFCfg-Box.txt" );
+  expect( r.lbf->get_int_par( LagBFunction::intPoolSides ) == 0 ,
+	  "LagBFCfg-Box.txt does not leave intPoolSides at 0" );
+  r.store( 0 , { -2 , 0 } );
+  r.store( 1 , { -2 , -2 } );
+  r.store( 2 , { 0 , 0 } );
+  r.fake->get_Modification_list().clear();
+  r.r.set_rhs( 1 , eModBlck );
+
+  const auto is = issued( r );
+  expect( is.groups.empty() && ( is.alone.size() == 1 ) &&
+	  is_mod( is.alone[ 0 ] , C05FunctionMod::GlobalPoolRemoved ,
+		  { 0 , 1 } , true ) ,
+	  "intPoolSides 0: not GlobalPoolRemoved { 0 , 1 } alone, with "
+	  "the infinite shift of a value that moves one way only" );
+  expect( ( r.lbf->get_pool_moved() == 0 ) &&
+	  ( r.lbf->get_pool_purged() == 2 ) ,
+	  "intPoolSides 0: moved " + std::to_string( r.lbf->get_pool_moved() )
+	  + " and purged " + std::to_string( r.lbf->get_pool_purged() ) +
+	  ", expected 0 and 2" );
+  }
+
+ std::cout << "global pool following the sides: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1130,6 +1625,216 @@ static void test_weight_change( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a BoxSolver that records the cutoffs it is given
+
+class CutOffBoxSolver : public BoxSolver {
+ public:
+
+ using BoxSolver::set_par;
+
+ void set_par( idx_type par , double value ) override {
+  if( par == dblUpCutOff )
+   up = value;
+  if( par == dblLwCutOff )
+   lw = value;
+  CDASolver::set_par( par , value );
+  }
+
+ double up = std::numeric_limits< double >::quiet_NaN();
+ double lw = std::numeric_limits< double >::quiet_NaN();
+ };
+
+/* The value of the LagBFunction is W v + y b, with v that of the inner
+ * Solver, W the weight of the Objective of the inner Block and y b the
+ * constant terms of the relaxed rows times the multipliers: a cutoff c of
+ * the LagBFunction is ( c - y b ) / W for the inner Solver, and it follows
+ * y b as y changes [see LagBFunction::set_par( idx_type , double )]. */
+
+static void test_cutoffs_with_constant_terms( void )
+{
+ Fixture f;
+ f.inner->unregister_Solvers( true );
+ auto is = new CutOffBoxSolver;
+ f.inner->register_Solver( is );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+ const double w = 2.5;
+ f.inner->set_objective_weight( w );
+
+ const double up = 10;
+ const double lw = -5;
+ f.lbf->set_par( Function::dblUpCutOff , up );
+ f.lbf->set_par( Function::dblLwCutOff , lw );
+
+ for( const std::vector< double > & yv : { std::vector< double >{ -1 , 1 } ,
+				   std::vector< double >{ 2 , 0.5 } } ) {
+  f.set_y( yv );
+  f.lbf->compute();
+  double yb = 0;
+  for( Index k = 0 ; k < yv.size() ; ++k )
+   yb += yv[ k ] * c_b[ k ];
+  expect( equal( is->up , ( up - yb ) / w ) , "the upper cutoff of the "
+	  "inner Solver is " + std::to_string( is->up ) + ", expected " +
+	  std::to_string( ( up - yb ) / w ) );
+  expect( equal( is->lw , ( lw - yb ) / w ) , "the lower cutoff of the "
+	  "inner Solver is " + std::to_string( is->lw ) + ", expected " +
+	  std::to_string( ( lw - yb ) / w ) );
+  }
+
+ std::cout << "cutoffs with constant terms: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that keeps the estimate, and records what compute() consumes
+
+class EstimateBoxSolver : public BoxSolver {
+ public:
+ void set_value_estimate( double lo , double up ) override {
+  pending = { lo , up };
+  }
+
+ int compute( bool changedvars = true ) override {
+  last = std::exchange( pending , std::make_pair( - Inf< double >() ,
+						  Inf< double >() ) );
+  ++calls;
+  return( BoxSolver::compute( changedvars ) );
+  }
+
+ std::pair< OFValue , OFValue > pending{ - Inf< double >() ,
+					 Inf< double >() };
+ std::pair< OFValue , OFValue > last{
+  std::numeric_limits< double >::quiet_NaN() ,
+  std::numeric_limits< double >::quiet_NaN() };
+ int calls = 0;
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The estimate [ lo , up ] given to the LagBFunction goes at once to its
+ * inner Solver as [ ( lo - y b ) / W , ( up - y b ) / W ], as the cutoffs
+ * do, and a second one replaces it; it serves the next compute() only, and
+ * the inner Solver is left with none after it [see
+ * LagBFunction::set_value_estimate()]. */
+
+static void test_value_estimate_forwarded( void )
+{
+ Fixture f;
+ f.inner->unregister_Solvers( true );
+ auto is = new EstimateBoxSolver;
+ f.inner->register_Solver( is );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+ const double w = 2.5;
+ f.inner->set_objective_weight( w );
+ const double inf = Inf< double >();
+
+ const std::vector< double > yv = { 2 , 0.5 };
+ f.set_y( yv );
+ double yb = 0;
+ for( Index k = 0 ; k < yv.size() ; ++k )
+  yb += yv[ k ] * c_b[ k ];
+
+ const double lo = -5;
+ const double up = 10;
+ f.lbf->set_value_estimate( lo + 1 , up + 1 );
+ f.lbf->set_value_estimate( lo , up );
+ expect( equal( is->pending.first , ( lo - yb ) / w ) &&
+	 equal( is->pending.second , ( up - yb ) / w ) ,
+	 "the inner Solver is given the estimate [ " +
+	 std::to_string( is->pending.first ) + " , " +
+	 std::to_string( is->pending.second ) + " ], expected [ " +
+	 std::to_string( ( lo - yb ) / w ) + " , " +
+	 std::to_string( ( up - yb ) / w ) + " ]" );
+ f.lbf->compute();
+ expect( equal( is->last.first , ( lo - yb ) / w ) &&
+	 equal( is->last.second , ( up - yb ) / w ) ,
+	 "the inner Solver has the estimate [ " +
+	 std::to_string( is->last.first ) + " , " +
+	 std::to_string( is->last.second ) + " ], expected [ " +
+	 std::to_string( ( lo - yb ) / w ) + " , " +
+	 std::to_string( ( up - yb ) / w ) + " ]" );
+
+ // one end infinite stays so
+ f.lbf->set_value_estimate( lo , inf );
+ f.lbf->compute();
+ expect( equal( is->last.first , ( lo - yb ) / w ) &&
+	 ( is->last.second == inf ) ,
+	 "the infinite upper end of the estimate does not stay so" );
+
+ // the next compute() gives the inner Solver no estimate
+ f.lbf->compute();
+ expect( ( is->last.first == - inf ) && ( is->last.second == inf ) ,
+	 "the estimate of the LagBFunction serves two compute()" );
+ expect( ( is->pending.first == - inf ) && ( is->pending.second == inf ) ,
+	 "the inner Solver has an estimate pending after compute()" );
+
+ std::cout << "value estimate forwarded: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The sizes of the pools: intLPMaxSz has to be positive, and intGPMaxSz not
+ * negative, as for any C05Function [see LagBFunction::set_par( idx_type ,
+ * int )]; a refused value changes nothing. Without an inner Solver nothing
+ * is known of the value: the lower estimate is - INF and the upper one
+ * + INF [see LagBFunction::get_upper_estimate()]. */
+
+static void test_pool_sizes_and_no_Solver_estimates( void )
+{
+ Fixture f;
+ f.lbf->set_par( C05Function::intGPMaxSz , 2 );
+ f.lbf->set_par( C05Function::intLPMaxSz , 3 );
+ for( int v : { 0 , -1 } ) {
+  bool thrown = false;
+  try { f.lbf->set_par( C05Function::intLPMaxSz , v ); }
+  catch( const std::invalid_argument & ) { thrown = true; }
+  expect( thrown && ( f.lbf->get_int_par( C05Function::intLPMaxSz ) == 3 ) ,
+	  "intLPMaxSz " + std::to_string( v ) + " is not refused" );
+  }
+ bool thrown = false;
+ try { f.lbf->set_par( C05Function::intGPMaxSz , -1 ); }
+ catch( const std::invalid_argument & ) { thrown = true; }
+ expect( thrown && ( f.lbf->get_int_par( C05Function::intGPMaxSz ) == 2 ) ,
+	 "intGPMaxSz -1 is not refused" );
+ f.lbf->set_par( C05Function::intGPMaxSz , 0 );
+ expect( f.lbf->get_int_par( C05Function::intGPMaxSz ) == 0 ,
+	 "intGPMaxSz 0 is not taken" );
+
+ f.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+ expect( f.lbf->get_lower_estimate() == - Inf< double >() ,
+	 "without an inner Solver the lower estimate is not - INF" );
+ expect( f.lbf->get_upper_estimate() == Inf< double >() ,
+	 "without an inner Solver the upper estimate is not + INF" );
+
+ std::cout << "pool sizes and estimates without a Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* A Lagrangian cost within the rounding of its own terms is written as 0:
+ * with y = ( 1 , 1 - 2^-51 ) the cost of x_1 is - 2 + y_0 + y_1 = - 2^-51,
+ * below 3 eps ( |c_1| + |y_0| + |y_1| ), which is a cancellation and not a
+ * cost, while the costs of x_0 and x_2 are written as they are. */
+
+static void test_cost_cancellation( void )
+{
+ Fixture f;
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+
+ const double y1 = 1 - std::ldexp( 1.0 , -51 );
+ f.set_y( { 1 , y1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+
+ const auto & cost = static_cast< LinearFunction * >(
+			      f.inner_obj->get_function() )->get_v_var();
+ expect( cost[ 1 ].second == 0 , "cost cancellation: the cost of x_1 is " +
+	 std::to_string( cost[ 1 ].second ) + ", expected exactly 0" );
+ expect( equal( cost[ 0 ].second , c_cost[ 0 ] + 1 ) ,
+	 "cost cancellation: the cost of x_0 is wrong" );
+ expect( equal( cost[ 2 ].second , c_cost[ 2 ] - 2 * y1 ) ,
+	 "cost cancellation: the cost of x_2 is wrong" );
+
+ std::cout << "cost cancellation: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The Modification of the inner Block handled after the inner Block has
  * changed further, as a Solver does that gives the inner Block back to its
  * father while it does not need it: a change of a cost, then a Variable
@@ -1189,33 +1894,107 @@ static void test_fixed_after_cost_change( void )
 
 /*--------------------------------------------------------------------------*/
 /* A Variable of the inner Block fixed and then no longer fixed, as a Solver
- * above does when it goes back up a tree: the unfixing grows the feasible
- * region of the inner Block, which takes away no linearization of the
- * global pool but changes the value of the LagBFunction all the same, and
- * the Solver above has to be told so with a C05FunctionMod of shift NaN. */
+ * above does when it goes down and back up a tree: the fixing shrinks the
+ * feasible region of the inner Block, deleting the linearization of the
+ * global pool whose point it cuts off, and the unfixing grows it, which
+ * takes away no linearization but changes the value of the LagBFunction all
+ * the same. If the inner Block is a minimization one, the Solver above has
+ * to be told that the value does not decrease with C05FunctionMod of shift
+ * +INF, and then that it does not increase with one of shift -INF; the
+ * other way round if it is a maximization one. */
 
-static void test_unfixing_told( void )
+static void test_unfixing_told( bool max )
 {
- Fixture f;
+ Fixture f( {} , max ? Objective::eMax : Objective::eMin );
+ f.lbf->set_par( C05Function::intGPMaxSz , 1 );
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  f.observe();
 
- ( *f.x )[ 0 ].set_value( 0 );
+ // true if the Solver has been told, only with C05FunctionMod of that shift
+ const auto told = [ &f ]( double shift ) {
+  bool any = false;
+  for( const auto & mod : f.fake->get_Modification_list() )
+   if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) ) {
+    if( cm->shift() != shift )
+     return( false );
+    any = true;
+    }
+  return( any );
+  };
+
+ // the linearization of the point at y = ( -3 , -1 ) in the global pool,
+ // whose x_0 is then fixed at the other end of its box
+ f.set_y( { -3 , -1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ assert( f.lbf->has_linearization() );
+ std::vector< double > g( f.lbf->get_num_active_var() );
+ f.lbf->get_linearization_coefficients( g.data() );
+ f.lbf->store_linearization( 0 , eNoMod );
+ assert( f.lbf->is_linearization_there( 0 ) );
+ f.fake->get_Modification_list().clear();
+
+ const std::string sense = max ? "maximization" : "minimization";
+ const std::string var = " of a Variable of the " + sense + " inner Block";
+ const double up = max ? -Inf< double >() : Inf< double >();
+ const double x0 = ( *f.x )[ 0 ].get_value();
+ ( *f.x )[ 0 ].set_value( x0 == c_lb[ 0 ] ? c_ub[ 0 ] : c_lb[ 0 ] );
  ( *f.x )[ 0 ].is_fixed( true );
+ expect( told( up ) , "the fixing" + var + " is not told with shift " +
+		       std::to_string( up ) );
+ expect( ! f.lbf->is_linearization_there( 0 ) ,
+	 "the fixing" + var + " does not delete the linearization it cuts" );
  f.fake->get_Modification_list().clear();
 
  ( *f.x )[ 0 ].is_fixed( false );
- bool told = false;
+ expect( told( -up ) , "the unfixing" + var + " is not told with shift " +
+			std::to_string( -up ) );
+
+ if( ! max )
+  check_at( f , { -3 , -1 } , { 0 , 1 } , "after the unfixing" );
+
+ std::cout << "Variable no longer fixed, " << sense << ": done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* With intNoSol the global pool holds no Solution to check, and a change
+ * that may shrink the feasible region of the inner Block, as the fixing of
+ * a Variable, deletes all of it: the Solver above has to be told so with a
+ * C05FunctionMod of type GlobalPoolRemoved and an empty which(), i.e., all
+ * the linearizations, and not with one of type NothingChanged, which would
+ * let it keep in its bundle the linearizations the pool no longer has. */
+
+static void test_no_solution_flush( void )
+{
+ Fixture f;
+ f.lbf->set_par( C05Function::intGPMaxSz , 1 );
+ f.lbf->set_par( LagBFunction::intNoSol , 1 );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+
+ f.set_y( { -3 , -1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ assert( f.lbf->has_linearization() );
+ std::vector< double > g( f.lbf->get_num_active_var() );
+ f.lbf->get_linearization_coefficients( g.data() );
+ f.lbf->store_linearization( 0 , eNoMod );
+ assert( f.lbf->is_linearization_there( 0 ) );
+ f.fake->get_Modification_list().clear();
+
+ ( *f.x )[ 0 ].set_value( c_lb[ 0 ] );
+ ( *f.x )[ 0 ].is_fixed( true );
+
+ bool all = false;
  for( const auto & mod : f.fake->get_Modification_list() )
   if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) )
-   if( std::isnan( cm->shift() ) )
-    told = true;
- expect( told , "the unfixing of a Variable of the inner Block is not told "
-	       "to the Solver" );
+   if( ( cm->type() == C05FunctionMod::GlobalPoolRemoved ) &&
+       cm->which().empty() )
+    all = true;
+ expect( ! f.lbf->is_linearization_there( 0 ) ,
+	 "with intNoSol the fixing of a Variable does not empty the pool" );
+ expect( all , "with intNoSol the emptied pool is not told with a "
+	 "GlobalPoolRemoved of all the linearizations" );
 
- check_at( f , { -3 , -1 } , { 0 , 1 } , "after the unfixing" );
-
- std::cout << "Variable no longer fixed: done" << std::endl;
+ std::cout << "intNoSol, the pool emptied: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1402,23 +2181,740 @@ static void test_quad_var_removal( int extmem , int quadmem , bool sbst )
 
 /*--------------------------------------------------------------------------*/
 
+/*--------------------------------------------------------------------------*/
+/* With more than 16 Lagrangian pairs is_active() reads the position of a
+ * multiplier in an index that the methods changing the pairs keep: after
+ * each of set_dual_pairs(), add_dual_pairs(), remove_variable() and
+ * remove_variables() (a Range, an ordered and an unordered Subset), both
+ * with an Observer and without, the position it gives for each multiplier
+ * is checked against the one found by looking through get_active_var(),
+ * also when the pairs go under 16 and over again. */
+
+static void test_is_active_index( bool observed )
+{
+ const Index m = 40;
+ std::vector< ColVariable > ym( m );  // outlives the Block of f
+ Fixture f;
+ f.outer->add_static_variable( ym , "ym" );
+
+ auto pair = [ & ]( Index k ) {
+  LinearFunction::v_coeff_pair cp;
+  for( Index j = 0 ; j < c_cost.size() ; ++j )
+   cp.push_back( { & ( *f.x )[ j ] , c_A[ k % 2 ][ j ] } );
+  return( LagBFunction::dual_pair( & ym[ k ] ,
+			 new LinearFunction( std::move( cp ) , c_b[ k % 2 ] ) ) );
+  };
+
+ const std::string who = observed ? " (with an Observer)" : "";
+ auto check = [ & ]( const std::string & when ) {
+  for( Index k = 0 ; k < m ; ++k ) {
+   Index pos = Inf< Index >();
+   for( Index i = 0 ; i < f.lbf->get_num_active_var() ; ++i )
+    if( f.lbf->get_active_var( i ) == & ym[ k ] ) {
+     pos = i;
+     break;
+     }
+   const Index got = f.lbf->is_active( & ym[ k ] );
+   if( got != pos ) {
+    expect( false , "is_active( ym[ " + std::to_string( k ) + " ] ) = " +
+	    std::to_string( got ) + " " + when + who + ", expected " +
+	    std::to_string( pos ) );
+    return;
+    }
+   }
+  };
+
+ v_dual_pair dp;
+ for( Index k = 0 ; k < 20 ; ++k )
+  dp.push_back( pair( k ) );
+ f.lbf->set_dual_pairs( std::move( dp ) );
+ if( observed )
+  f.observe();
+ check( "after set_dual_pairs()" );
+
+ dp.clear();
+ for( Index k = 20 ; k < m ; ++k )
+  dp.push_back( pair( k ) );
+ f.lbf->add_dual_pairs( std::move( dp ) );
+ check( "after add_dual_pairs()" );
+
+ f.lbf->remove_variable( 5 );
+ check( "after remove_variable( 5 )" );
+
+ f.lbf->remove_variables( Range( 3 , 10 ) );
+ check( "after remove_variables( Range( 3 , 10 ) )" );
+
+ f.lbf->remove_variables( Subset( { 0 , 7 , 8 , 20 } ) , true );
+ check( "after remove_variables() of an ordered Subset" );
+
+ f.lbf->remove_variables( Subset( { 15 , 1 , 12 } ) , false );
+ check( "after remove_variables() of an unordered Subset" );
+
+ // under 16 pairs and then over again
+ f.lbf->remove_variables( Range( 0 , 12 ) );
+ check( "after going under 16 pairs" );
+
+ dp.clear();
+ for( Index k : { 0 , 3 , 4 , 6 , 7 , 8 , 9 , 10 , 11 , 12 } )
+  dp.push_back( pair( k ) );
+ f.lbf->add_dual_pairs( std::move( dp ) );
+ check( "after going over 16 pairs again" );
+
+ f.lbf->remove_variables( Subset( { 2 , 9 } ) , true );
+ check( "after the last remove_variables()" );
+
+ std::cout << "is_active() with more than 16 pairs" << who << ": done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* intPushCostToOwner changed on a LagBFunction that has been compute()-d,
+ * whose Objective holds the Lagrangian costs, gives the same values and
+ * linearizations as one configured with it from the start. The inner Block
+ * has x_0 and a sub-Block with x_1 and x_2, each with its own Objective, so
+ * that the Lagrangian costs are written in two Objective with
+ * intPushCostToOwner 1 and in one with 0
+ * [see LagBFunction::set_par( idx_type , int )]. */
+
+struct Nested {
+ AbstractBlock * outer;
+ std::vector< ColVariable > * y;
+ AbstractBlock * inner;
+ AbstractBlock * sub;
+ std::vector< ColVariable > * x0;
+ std::vector< ColVariable > * x12;
+ std::vector< BoxConstraint > * box0;
+ std::vector< BoxConstraint > * box12;
+ FRealObjective * obj0;
+ FRealObjective * obj12;
+ LagBFunction * lbf;
+
+ explicit Nested( int push ) {
+  inner = new AbstractBlock();
+  x0 = new std::vector< ColVariable >( 1 );
+  inner->add_static_variable( *x0 , "x0" );
+  box0 = new std::vector< BoxConstraint >( 1 );
+  inner->add_static_constraint( *box0 , "box0" );
+  sub = new AbstractBlock( inner );
+  x12 = new std::vector< ColVariable >( 2 );
+  sub->add_static_variable( *x12 , "x12" );
+  box12 = new std::vector< BoxConstraint >( 2 );
+  sub->add_static_constraint( *box12 , "box12" );
+  inner->add_nested_Block( sub );
+
+  LinearFunction::v_coeff_pair cp0 , cp12;
+  for( Index j = 0 ; j < c_cost.size() ; ++j ) {
+   auto & bj = j ? ( *box12 )[ j - 1 ] : ( *box0 )[ 0 ];
+   bj.set_variable( & var( j ) , eNoMod );
+   bj.set_lhs( c_lb[ j ] , eNoMod );
+   bj.set_rhs( c_ub[ j ] , eNoMod );
+   ( j ? cp12 : cp0 ).push_back( { & var( j ) , c_cost[ j ] } );
+   }
+  obj0 = new FRealObjective( inner , new LinearFunction( std::move( cp0 ) ) );
+  obj0->set_sense( Objective::eMin , eNoMod );
+  inner->set_objective( obj0 , eNoMod );
+  obj12 = new FRealObjective( sub , new LinearFunction( std::move( cp12 ) ) );
+  obj12->set_sense( Objective::eMin , eNoMod );
+  sub->set_objective( obj12 , eNoMod );
+
+  outer = new AbstractBlock();
+  y = new std::vector< ColVariable >( c_A.size() );
+  outer->add_static_variable( *y , "y" );
+
+  // the choice is made before there is an inner Block, if asked so
+  lbf = new LagBFunction();
+  if( push >= 0 )
+   lbf->set_par( LagBFunction::intPushCostToOwner , push );
+  lbf->set_inner_block( inner );
+  inner->register_Solver( new BoxSolver() );
+
+  v_dual_pair dp;
+  for( Index i = 0 ; i < c_A.size() ; ++i ) {
+   LinearFunction::v_coeff_pair cp;
+   for( Index j = 0 ; j < c_cost.size() ; ++j )
+    cp.push_back( { & var( j ) , c_A[ i ][ j ] } );
+   dp.emplace_back( & ( *y )[ i ] ,
+		    new LinearFunction( std::move( cp ) , c_b[ i ] ) );
+   }
+  lbf->set_dual_pairs( std::move( dp ) );
+  }
+
+ ColVariable & var( Index j ) {
+  return( j ? ( *x12 )[ j - 1 ] : ( *x0 )[ 0 ] );
+  }
+
+ ~Nested() {
+  inner->unregister_Solvers( true );
+  delete lbf;  // and the inner Block, and sub with it
+  delete outer;
+  delete y;
+  delete obj12;
+  delete obj0;
+  delete box12;
+  delete box0;
+  delete x12;
+  delete x0;
+  }
+ };
+
+/// computes l( y ) and the last linearization at y, in val and g
+static void value_at( Nested & n , const std::vector< double > & yv ,
+		      double & val , std::vector< double > & g ,
+		      double & alpha )
+{
+ for( Index k = 0 ; k < yv.size() ; ++k )
+  ( *n.y )[ k ].set_value( yv[ k ] );
+ assert( n.lbf->compute() == Solver::kOK );
+ val = n.lbf->get_value();
+ g.assign( n.lbf->get_num_active_var() , 0 );
+ assert( n.lbf->has_linearization() );
+ n.lbf->get_linearization_coefficients( g.data() );
+ alpha = n.lbf->get_linearization_constant();
+ }
+
+static void test_switch_PushCostToOwner( void )
+{
+ const std::vector< std::vector< double > > ys = {
+  { -1 , 0.25 } , { 2 , 0.5 } , { -3 , -1 } , { 0.5 , 2 } };
+
+ // compares, at each y of ys, n with one configured with push from the start
+ auto compare = [ & ]( Nested & n , int push , const std::string & when ) {
+  Nested ref( push );
+  for( const auto & yv : ys ) {
+   double v , vr , a , ar;
+   std::vector< double > g , gr;
+   value_at( n , yv , v , g , a );
+   value_at( ref , yv , vr , gr , ar );
+   const double cf = closed_form( yv , { 0 , 1 } );
+   expect( equal( v , cf ) && equal( vr , cf ) , when + ": l( y ) = " +
+	   std::to_string( v ) + ", from the start " + std::to_string( vr ) +
+	   ", expected " + std::to_string( cf ) );
+   expect( equal( a , ar ) , when + ": the constant is " +
+	   std::to_string( a ) + ", from the start " + std::to_string( ar ) );
+   for( Index k = 0 ; k < g.size() ; ++k )
+    expect( equal( g[ k ] , gr[ k ] ) , when + ": g[ " +
+	    std::to_string( k ) + " ] = " + std::to_string( g[ k ] ) +
+	    ", from the start " + std::to_string( gr[ k ] ) );
+   }
+  };
+
+ for( int from : { 1 , 0 } ) {
+  Nested n( from );
+  double v , a;
+  std::vector< double > g;
+  value_at( n , { 1 , -1 } , v , g , a );  // the Lagrangian costs written
+  const auto to = 1 - from;
+  n.lbf->set_par( LagBFunction::intPushCostToOwner , to );
+  expect( n.lbf->get_int_par( LagBFunction::intPushCostToOwner ) == to ,
+	  "intPushCostToOwner not changed" );
+  compare( n , to , "intPushCostToOwner " + std::to_string( from ) +
+	   " -> " + std::to_string( to ) );
+  n.lbf->set_par( LagBFunction::intPushCostToOwner , from );
+  compare( n , from , "intPushCostToOwner " + std::to_string( from ) +
+	   " -> " + std::to_string( to ) + " -> " + std::to_string( from ) );
+  }
+
+ std::cout << "intPushCostToOwner changed after compute(): done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that records the parameters it is given
+
+class ParBoxSolver : public BoxSolver {
+ public:
+
+ using BoxSolver::set_par;
+
+ void set_par( idx_type par , int value ) override {
+  ints[ par ] = value;
+  BoxSolver::set_par( par , value );
+  }
+
+ void set_par( idx_type par , double value ) override {
+  dbls[ par ] = value;
+  BoxSolver::set_par( par , value );
+  }
+
+ std::map< idx_type , int > ints;
+ std::map< idx_type , double > dbls;
+ };
+
+/* The parameters of the inner Solver given to the LagBFunction are kept:
+ * a new inner Solver (here, a different intInnrSlvr) gets all those given
+ * before, by name or by index, and not only those given after the change;
+ * one given by index or by name before there is an inner Solver is kept and
+ * reaches it, and so is one given by name before a lazy BlockSolverConfig
+ * is applied, with an inner Solver that does not know it; and get_*_par()
+ * reads what has been given and not yet passed to the inner Solver [see
+ * LagBFunction::set_ComputeConfig()]. */
+
+static void test_parameters_new_Solver( void )
+{
+ Fixture f;
+ f.inner->unregister_Solvers( true );
+ auto s0 = new ParBoxSolver;
+ auto s1 = new ParBoxSolver;
+ f.inner->register_Solver( s0 );
+ f.inner->register_Solver( s1 );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.set_y( { -1 , 0.25 } );
+
+ const auto ipd = f.lbf->int_par_is( BoxSolver::intPDSol );
+ const auto dra = f.lbf->dbl_par_is( CDASolver::dblRAccDSol );
+ f.lbf->set_par( ThinComputeInterface::intMaxIter , 77 );
+ f.lbf->set_par( Function::dblRelAcc , 1e-3 );
+ f.lbf->set_par( ipd , 1 );
+ f.lbf->set_par( dra , 1e-4 );
+
+ // given and not yet passed: read from the LagBFunction
+ expect( f.lbf->get_int_par( ThinComputeInterface::intMaxIter ) == 77 ,
+	 "intMaxIter given and not passed reads " +
+	 std::to_string( f.lbf->get_int_par(
+				       ThinComputeInterface::intMaxIter ) ) );
+ expect( f.lbf->get_dbl_par( Function::dblRelAcc ) == 1e-3 ,
+	 "dblRelAcc given and not passed reads " +
+	 std::to_string( f.lbf->get_dbl_par( Function::dblRelAcc ) ) );
+ expect( f.lbf->get_dbl_par( dra ) == 1e-4 ,
+	 "dblRAccDSol given and not passed reads " +
+	 std::to_string( f.lbf->get_dbl_par( dra ) ) );
+
+ assert( f.lbf->compute() == Solver::kOK );
+
+ auto check = [ & ]( ParBoxSolver * s , int maxit ,
+		     const std::string & who ) {
+  expect( s->ints[ Solver::intMaxIter ] == maxit ,
+	  who + " has intMaxIter " +
+	  std::to_string( s->ints[ Solver::intMaxIter ] ) );
+  expect( s->ints[ BoxSolver::intPDSol ] == 1 ,
+	  who + " has intPDSol " +
+	  std::to_string( s->ints[ BoxSolver::intPDSol ] ) );
+  expect( s->dbls[ Solver::dblRelAcc ] == 1e-3 ,
+	  who + " has dblRelAcc " +
+	  std::to_string( s->dbls[ Solver::dblRelAcc ] ) );
+  expect( s->dbls[ CDASolver::dblRAccDSol ] == 1e-4 ,
+	  who + " has dblRAccDSol " +
+	  std::to_string( s->dbls[ CDASolver::dblRAccDSol ] ) );
+  };
+ check( s0 , 77 , "the first inner Solver" );
+
+ // a new inner Solver gets them all, with the value given last
+ f.lbf->set_par( ThinComputeInterface::intMaxIter , 88 );
+ f.lbf->set_par( LagBFunction::intInnrSlvr , 1 );
+ expect( f.lbf->get_int_par( ThinComputeInterface::intMaxIter ) == 88 ,
+	 "intMaxIter given and not passed to the new Solver reads " +
+	 std::to_string( f.lbf->get_int_par(
+				       ThinComputeInterface::intMaxIter ) ) );
+ assert( f.lbf->compute() == Solver::kOK );
+ check( s1 , 88 , "the new inner Solver" );
+ const double expected = closed_form( { -1 , 0.25 } , { 0 , 1 } );
+ expect( equal( f.lbf->get_value() , expected ) ,
+	 "with the new inner Solver l( y ) = " +
+	 std::to_string( f.lbf->get_value() ) + ", expected " +
+	 std::to_string( expected ) );
+
+ // given by index when there is no inner Solver, then the one of the
+ // BlockSolverConfig of LagBFCfg-Box.txt
+ Fixture h;
+ h.lbf->set_dual_pairs( v_dual_pair( { h.pair( 0 , 0 ) , h.pair( 1 , 1 ) } ) );
+ h.set_y( { -1 , 0.25 } );
+ h.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+ h.lbf->set_par( ipd , 1 );
+ h.lbf->set_par( dra , 2e-4 );
+ expect( h.lbf->get_int_par( ipd ) == 1 , "intPDSol given by index without "
+	 "an inner Solver reads " +
+	 std::to_string( h.lbf->get_int_par( ipd ) ) );
+ expect( h.lbf->get_dbl_par( dra ) == 2e-4 , "dblRAccDSol given by index "
+	 "without an inner Solver reads " +
+	 std::to_string( h.lbf->get_dbl_par( dra ) ) );
+ auto c = Configuration::deserialize( "LagBFCfg-Box.txt" );
+ auto cc = dynamic_cast< ComputeConfig * >( c );
+ if( ! cc ) {
+  expect( false , "LagBFCfg-Box.txt is not a ComputeConfig" );
+  delete c;
+  return;
+  }
+ h.lbf->set_ComputeConfig( cc );
+ delete cc;
+ assert( h.lbf->compute() == Solver::kOK );
+ const auto bs = h.inner->get_registered_solvers().back();
+ expect( bs->get_int_par( BoxSolver::intPDSol ) == 1 ,
+	 "intPDSol given by index without an inner Solver is lost" );
+
+ // given by name when there is no inner Solver, then the same: a relaxed
+ // ComputeConfig gives what the inner Solver knows and ignores the rest,
+ // one not relaxed with a name it does not know makes compute() throw
+ for( bool relaxed : { true , false } ) {
+  Fixture g;
+  g.lbf->set_dual_pairs( v_dual_pair( { g.pair( 0 , 0 ) ,
+					g.pair( 1 , 1 ) } ) );
+  g.set_y( { -1 , 0.25 } );
+  g.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+  for( const char * file : { relaxed ? "LagBFCfg-PDSol.txt" :
+			                "LagBFCfg-Bad.txt" ,
+			     "LagBFCfg-Box.txt" } ) {
+   auto gc = dynamic_cast< ComputeConfig * >(
+				      Configuration::deserialize( file ) );
+   if( ! gc ) {
+    expect( false , std::string( file ) + " is not a ComputeConfig" );
+    return;
+    }
+   g.lbf->set_ComputeConfig( gc );
+   delete gc;
+   }
+  bool thrown = false;
+  try {
+   const auto rc = g.lbf->compute();
+   expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+   }
+  catch( const std::invalid_argument & ) {
+   thrown = true;
+   }
+  expect( thrown != relaxed , relaxed ?
+	  "an unknown name of a relaxed ComputeConfig makes compute() throw" :
+	  "an unknown name of a ComputeConfig not relaxed is ignored" );
+  if( relaxed ) {
+   const auto gs = g.inner->get_registered_solvers().back();
+   expect( gs->get_int_par( BoxSolver::intPDSol ) == 1 ,
+	   "intPDSol given by name without an inner Solver is lost" );
+   }
+  }
+
+ // given by name while a lazy BlockSolverConfig is still to be applied,
+ // with an inner Solver that knows none of them: the names of the relaxed
+ // ComputeConfig are kept by the second one, whose unknown name makes the
+ // first compute() throw once the lazy one has given the BoxSolver
+ {
+  Fixture k;
+  k.lbf->set_dual_pairs( v_dual_pair( { k.pair( 0 , 0 ) ,
+					k.pair( 1 , 1 ) } ) );
+  k.set_y( { -1 , 0.25 } );
+  k.inner->unregister_Solvers( true );
+  k.inner->register_Solver( new FakeSolver );
+  auto lb = dynamic_cast< BlockSolverConfig * >(
+			      Configuration::deserialize( "LagBFBSCfg-Box.txt" ) );
+  if( ! lb ) {
+   expect( false , "LagBFBSCfg-Box.txt is not a BlockSolverConfig" );
+   return;
+   }
+  k.lbf->set_lazy_inner_BlockSolverConfig( lb );
+  for( const char * file : { "LagBFCfg-PDSol.txt" , "LagBFCfg-Bad.txt" } ) {
+   auto kc = dynamic_cast< ComputeConfig * >(
+				      Configuration::deserialize( file ) );
+   if( ! kc ) {
+    expect( false , std::string( file ) + " is not a ComputeConfig" );
+    return;
+    }
+   bool thrown = false;
+   try {
+    k.lbf->set_ComputeConfig( kc );
+    }
+   catch( const std::invalid_argument & ) {
+    thrown = true;
+    }
+   delete kc;
+   expect( ! thrown , std::string( file ) + " refused while a lazy "
+	   "BlockSolverConfig is still to be applied" );
+   }
+  bool thrown = false;
+  try {
+   (void) k.lbf->compute();
+   }
+  catch( const std::invalid_argument & ) {
+   thrown = true;
+   }
+  expect( thrown , "an unknown name of a ComputeConfig not relaxed given "
+	  "before a lazy BlockSolverConfig is ignored" );
+  const auto rc = k.lbf->compute();
+  expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+  const auto ks = k.inner->get_registered_solvers().back();
+  expect( ks->get_int_par( BoxSolver::intPDSol ) == 1 ,
+	  "intPDSol given by name before a lazy BlockSolverConfig is lost" );
+  }
+
+ std::cout << "parameters of a new inner Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that gives another name to the index of intPDSol
+
+class RenameBoxSolver : public BoxSolver {
+ public:
+
+ [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
+  const override {
+  static const std::string other( "intNotPDSol" );
+  return( idx == intPDSol ? other : BoxSolver::int_par_idx2str( idx ) );
+  }
+ };
+
+/// reads the log of any Solver [see Solver::set_log()]
+
+struct LogOf : public Solver {
+ static std::ostream * of( Solver * s ) {
+  return( s->*( & LogOf::f_log ) );
+  }
+ };
+
+/* A parameter of the inner Solver given by index while the BlockSolverConfig
+ * of set_lazy_inner_BlockSolverConfig() is still to be applied, with the
+ * inner Block that has a Solver which gives another name to the same index,
+ * is translated by the BoxSolver that the lazy BlockSolverConfig installs;
+ * the log given to set_inner_log() meanwhile does not reach the Solver that
+ * the inner Block has, but the BoxSolver at the first compute(), and then
+ * any new inner Solver. */
+
+static void test_lazy_index_and_log( void )
+{
+ Fixture k;
+ k.lbf->set_dual_pairs( v_dual_pair( { k.pair( 0 , 0 ) , k.pair( 1 , 1 ) } ) );
+ k.set_y( { -1 , 0.25 } );
+ k.inner->unregister_Solvers( true );
+ auto old = new RenameBoxSolver;
+ k.inner->register_Solver( old );
+ auto lb = dynamic_cast< BlockSolverConfig * >(
+			      Configuration::deserialize( "LagBFBSCfg-Box.txt" ) );
+ if( ! lb ) {
+  expect( false , "LagBFBSCfg-Box.txt is not a BlockSolverConfig" );
+  return;
+  }
+ k.lbf->set_lazy_inner_BlockSolverConfig( lb );
+
+ const auto ipd = k.lbf->int_par_is( BoxSolver::intPDSol );
+ k.lbf->set_par( ipd , 1 );
+ expect( k.lbf->get_int_par( ipd ) == 1 , "intPDSol given by index before "
+	 "a lazy BlockSolverConfig reads " +
+	 std::to_string( k.lbf->get_int_par( ipd ) ) );
+
+ std::ostringstream log;
+ k.lbf->set_inner_log( & log );
+ expect( LogOf::of( old ) == nullptr , "the log given before a lazy "
+	 "BlockSolverConfig reaches the Solver the inner Block has" );
+
+ auto rc = k.lbf->compute();
+ expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+ const auto ks = k.inner->get_registered_solvers().back();
+ expect( ks != old , "the lazy BlockSolverConfig installs no Solver" );
+ expect( ks->get_int_par( BoxSolver::intPDSol ) == 1 ,
+	 "intPDSol given by index before a lazy BlockSolverConfig is "
+	 "translated by the Solver the inner Block has" );
+ expect( LogOf::of( ks ) == & log , "the log given before a lazy "
+	 "BlockSolverConfig does not reach the Solver that it installs" );
+ expect( LogOf::of( old ) == nullptr , "the log given before a lazy "
+	 "BlockSolverConfig reaches the Solver the inner Block has" );
+
+ // a new inner Solver gets it too, and nullptr makes both mum
+ k.lbf->set_par( LagBFunction::intInnrSlvr , 0 );
+ rc = k.lbf->compute();
+ expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+ expect( LogOf::of( old ) == & log ,
+	 "the log does not reach a new inner Solver" );
+ k.lbf->set_inner_log( nullptr );
+ expect( LogOf::of( old ) == nullptr ,
+	 "a nullptr log does not reach the inner Solver" );
+
+ std::cout << "parameters and log before a lazy BlockSolverConfig: done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that records the cutoffs and the accuracy it is given
+
+class AccBoxSolver : public BoxSolver {
+ public:
+
+ using BoxSolver::set_par;
+
+ void set_par( idx_type par , double value ) override {
+  if( par == dblUpCutOff )
+   up = value;
+  if( par == dblLwCutOff )
+   lw = value;
+  if( par == dblAbsAcc )
+   acc = value;
+  CDASolver::set_par( par , value );
+  }
+
+ double up = std::numeric_limits< double >::quiet_NaN();
+ double lw = std::numeric_limits< double >::quiet_NaN();
+ double acc = std::numeric_limits< double >::quiet_NaN();
+ };
+
+/* The cutoffs and the absolute accuracy reach the inner Solver in its
+ * scale, the accuracy divided by W [see LagBFunction::set_par( idx_type ,
+ * double )]; a NaN given after a value gives the inner Solver back no
+ * cutoff (+ INF above, - INF below) and no absolute accuracy (+ INF). A
+ * negative W, for which the two cutoffs would be swapped, is refused by
+ * Block::set_objective_weight(). */
+
+static void test_cutoffs_and_nan( void )
+{
+ for( double w : { 2.5 } ) {
+  Fixture f;
+  f.inner->unregister_Solvers( true );
+  auto is = new AccBoxSolver;
+  f.inner->register_Solver( is );
+  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) ,
+					f.pair( 1 , 1 ) } ) );
+  f.observe();
+  f.inner->set_objective_weight( w );
+  const std::string ws = " with W = " + std::to_string( w );
+
+  const double up = 10;
+  const double lw = -5;
+  const double acc = 0.5;
+  f.lbf->set_par( Function::dblUpCutOff , up );
+  f.lbf->set_par( Function::dblLwCutOff , lw );
+  f.lbf->set_par( Function::dblAbsAcc , acc );
+
+  const std::vector< double > yv = { -1 , 1 };
+  f.set_y( yv );
+  f.lbf->compute();
+  double yb = 0;
+  for( Index k = 0 ; k < yv.size() ; ++k )
+   yb += yv[ k ] * c_b[ k ];
+  const double iup = ( ( w > 0 ? up : lw ) - yb ) / w;
+  const double ilw = ( ( w > 0 ? lw : up ) - yb ) / w;
+  expect( equal( is->up , iup ) , "the upper cutoff of the inner Solver is "
+	  + std::to_string( is->up ) + ", expected " + std::to_string( iup ) +
+	  ws );
+  expect( equal( is->lw , ilw ) , "the lower cutoff of the inner Solver is "
+	  + std::to_string( is->lw ) + ", expected " + std::to_string( ilw ) +
+	  ws );
+  expect( equal( is->acc , acc / std::abs( w ) ) , "the absolute accuracy "
+	  "of the inner Solver is " + std::to_string( is->acc ) +
+	  ", expected " + std::to_string( acc / std::abs( w ) ) + ws );
+
+  const double NaN = std::numeric_limits< double >::quiet_NaN();
+  f.lbf->set_par( Function::dblUpCutOff , NaN );
+  f.lbf->set_par( Function::dblLwCutOff , NaN );
+  f.lbf->set_par( Function::dblAbsAcc , NaN );
+  f.lbf->compute();
+  expect( ( is->up == Inf< double >() ) && ( is->lw == - Inf< double >() ) ,
+	  "after NaN the cutoffs of the inner Solver are " +
+	  std::to_string( is->lw ) + " and " + std::to_string( is->up ) + ws );
+  expect( is->acc == Inf< double >() , "after NaN the absolute accuracy of "
+	  "the inner Solver is " + std::to_string( is->acc ) + ws );
+  }
+
+ std::cout << "cutoffs and accuracy after NaN: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The inner Block has a dynamic group of three ColVariable, with values 10,
+ * 20 and 30 when a linearization is stored in the global pool; then the
+ * first one is removed, and the second of those left after it (the one
+ * with 30). The removals are issued alone (how 0), both inside a channel
+ * (how 1), or the first inside a channel nested in the one of the second
+ * (how 2), so that the LagBFunction receives them as two Modification, as
+ * one GroupModification, or as one GroupModification inside another. In
+ * all cases the linearization stays in the pool, and its Solution, written
+ * back in the inner Block, gives 20 to the only Variable left: one that has
+ * not followed the removals in the order they were issued would give it
+ * 10 or 30, or it would not be there. */
+
+static void test_pool_follows_removed_variables( int how )
+{
+ const std::string where = std::string( "dynamic Variable removed " ) +
+  ( how == 0 ? "alone" : how == 1 ? "in a channel" : "in a nested channel" );
+
+ std::list< ColVariable > d( 3 );  // outlives the Block of f
+ Fixture f;
+ f.inner->add_dynamic_variable( d , "d" );
+ f.lbf->set_par( LagBFunction::intPoolExtMem , 1 );
+ f.lbf->set_par( C05Function::intGPMaxSz , 1 );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+
+ check_at( f , { -3 , -1 } , { 0 , 1 } , where + ", before" );
+ double v = 10;
+ for( auto & dj : d ) {
+  dj.set_value( v );
+  v += 10;
+  }
+ f.lbf->store_linearization( 0 , eNoMod );
+ assert( f.lbf->is_linearization_there( 0 ) );
+
+ bool thrown = false;
+ try {
+  if( how == 0 ) {
+   f.inner->remove_dynamic_variables( d , Subset( { 0 } ) );
+   f.inner->remove_dynamic_variables( d , Subset( { 1 } ) );
+   }
+  else {
+   const auto chnl = f.inner->open_channel();
+   const auto par = Observer::make_par( eModBlck , chnl );
+   if( how == 2 )
+    f.inner->open_channel( chnl );
+   f.inner->remove_dynamic_variables( d , Subset( { 0 } ) , false , par );
+   if( how == 2 )
+    f.inner->close_channel( chnl );
+   f.inner->remove_dynamic_variables( d , Subset( { 1 } ) , false , par );
+   f.inner->close_channel( chnl );
+   }
+  }
+ catch( const std::exception & e ) {
+  thrown = true;
+  std::cout << e.what() << std::endl;
+  }
+ expect( ! thrown , where + ": the removal throws" );
+ assert( d.size() == 1 );
+
+ expect( f.lbf->is_linearization_there( 0 ) ,
+	 where + ": the linearization is deleted" );
+ if( f.lbf->is_linearization_there( 0 ) ) {
+  // another point, then the linearization of the pool, which writes its
+  // Solution in the inner Block
+  check_at( f , { 2 , 0.5 } , { 0 , 1 } , where + ", after" );
+  d.front().set_value( -1 );
+  double g[ 2 ];
+  f.lbf->get_linearization_coefficients( g , Block::INFRange , 0 );
+  expect( equal( d.front().get_value() , 20 ) , where + ": the Variable "
+	  "left has " + std::to_string( d.front().get_value() ) +
+	  " in the Solution of the pool, expected 20" );
+  }
+
+ std::cout << where << ": done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( int argc , char ** argv )
 {
+ test_is_active_index( false );
+ test_is_active_index( true );
  test_empty_dual_pairs();
  test_add_then_remove_all();
  test_set_dual_pairs_twice();
  test_values_and_kinks();
  test_state_copy();
+ for( bool full : { false , true } )
+  for( bool move : { false , true } )
+   test_state_pool_Mods( full , move );
  test_stopped_inner_Solver();
  test_no_inner_Solver();
+ test_default_LPMaxSz();
  test_columns_set_dual_pairs();
  test_columns_set_dual_pairs_twice();
  test_columns_remove_all();
  test_columns_remove_some();
  test_columns_edge_cases();
  test_weight_change();
+ test_cutoffs_with_constant_terms();
+ test_value_estimate_forwarded();
+ test_cutoffs_and_nan();
+ test_switch_PushCostToOwner();
+ test_parameters_new_Solver();
+ test_lazy_index_and_log();
+ test_pool_sizes_and_no_Solver_estimates();
  test_fixed_after_cost_change();
- test_unfixing_told();
+ test_unfixing_told( false );
+ test_unfixing_told( true );
+ test_no_solution_flush();
+ test_cost_cancellation();
+ for( int how : { 0 , 1 , 2 } )
+  test_pool_follows_removed_variables( how );
+ test_pool_follows_sides();
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );

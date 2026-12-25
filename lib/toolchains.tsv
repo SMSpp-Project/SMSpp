@@ -1,0 +1,46 @@
+###############################################################################
+#                                toolchains.tsv                               #
+#                                                                             #
+# The toolchains with which INSTALL.sh, INSTALL.ps1 and the installers of the #
+# modules (tools/install_*.sh and .ps1) build SMS++ and its dependencies, one #
+# per record, which they read by tc_field and tc_cmake_args (Get-TcField and  #
+# Get-TcCmakeArgs) of their helpers: what changes from a toolchain to another #
+# is a field here, and the packages of each dependency for the manager of     #
+# the toolchain are the records of packages.tsv. The fields of a record are   #
+# separated by blanks ("-" for an empty one), and a record goes on in the     #
+# next line when it ends with "\":                                            #
+#                                                                             #
+#   key        the name of the toolchain, the value of --toolchain            #
+#              (-toolchain) and of SMSPP_TOOLCHAIN                            #
+#   os         the system it runs on: linux, macos or windows; the first      #
+#              record of a system is its default                              #
+#   manager    the package manager of the libraries, a column of packages.tsv #
+#              ("-" on Linux: that of the distribution, apt on Debian, Ubuntu #
+#              and their derivatives)                                         #
+#   cc, cxx    the C and the C++ compiler given to CMake and to the           #
+#              installers of the modules ("-": the default of CMake, i.e.,    #
+#              with the generator of Visual Studio, its compiler)             #
+#   generator  the generator of CMake ("-": its default; vs: that of the      #
+#              Visual Studio that INSTALL.ps1 finds or installs)              #
+#   modules    whether the C++20 modules of SMS++ are built: auto, as the     #
+#              check of SMS++/cmake/CheckModule.cmake says, or off            #
+#   bootstrap  what the script does before installing anything else: xcode,   #
+#              the Command Line Tools of Xcode; vs, the Visual Studio, or its #
+#              Build Tools, with the C++ tools                                #
+#   tools      the records of packages.tsv (of role tool) that are installed  #
+#              first, i.e., the compilers and the programs of the build       #
+###############################################################################
+
+# key       os       manager  cc   cxx  generator  modules  bootstrap  tools
+
+# GCC, up to 15 at least, builds the C++20 modules but not the units that
+# import them
+gcc         linux    -        gcc  g++  -          off      -          \
+    gcc,cmake,git,curl
+# the Clang of Xcode has no clang-scan-deps, which the C++20 modules need
+appleclang  macos    brew     -    -    -          off      xcode      \
+    bash,cmake,git
+# no C++20 modules with MSVC, which stops with an internal error (C1001) on
+# their interfaces, while the small one of the check builds
+msvc        windows  vcpkg    -    -    vs         off      vs         \
+    git,wget,cmake

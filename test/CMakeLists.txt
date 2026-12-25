@@ -38,6 +38,18 @@ smspp_install(AbstractBlock_test)
 add_test(NAME AbstractBlock_test
          COMMAND AbstractBlock_test)
 
+add_executable(BlockLock_test tests_BlockLock.cpp)
+target_link_libraries(BlockLock_test PRIVATE SMS++::SMS++)
+smspp_install(BlockLock_test)
+add_test(NAME BlockLock_test
+         COMMAND BlockLock_test)
+
+add_executable(Concurrency_test tests_Concurrency.cpp)
+target_link_libraries(Concurrency_test PRIVATE SMS++::SMS++)
+smspp_install(Concurrency_test)
+add_test(NAME Concurrency_test
+         COMMAND Concurrency_test)
+
 add_executable(AbstractPath_test tests_AbstractPath.cpp)
 target_link_libraries(AbstractPath_test PRIVATE SMS++::SMS++)
 smspp_install(AbstractPath_test)
@@ -85,6 +97,12 @@ target_link_libraries(Constraint_unit_test PRIVATE SMS++::SMS++)
 smspp_install(Constraint_unit_test)
 add_test(NAME Constraint_unit_test
          COMMAND Constraint_unit_test)
+
+add_executable(ConeConstraint_unit_test tests_ConeConstraint.cpp)
+target_link_libraries(ConeConstraint_unit_test PRIVATE SMS++::SMS++)
+smspp_install(ConeConstraint_unit_test)
+add_test(NAME ConeConstraint_unit_test
+         COMMAND ConeConstraint_unit_test)
 
 add_executable(LinearConstraint_unit_test tests_LinearConstraint.cpp)
 target_link_libraries(LinearConstraint_unit_test PRIVATE SMS++::SMS++)
@@ -179,12 +197,86 @@ smspp_install(NetCDF_test)
 add_test(NAME NetCDF_test
          COMMAND NetCDF_test)
 
+# whether the core is a static library [see the tests below]
+get_target_property(_type SMS++::SMS++ TYPE)
+if (_type STREQUAL "STATIC_LIBRARY")
+    set(_static TRUE)
+else ()
+    set(_static FALSE)
+endif ()
+
+# The directory of the plugins of the build tree is read by a program of the
+# tree and not by one of an installed core [see PluginBuildDir.cmake].
+add_executable(PluginBuildDir_probe tests_PluginBuildDir.cpp)
+target_link_libraries(PluginBuildDir_probe PRIVATE SMS++::SMS++)
+smspp_install(PluginBuildDir_probe)
+if (NOT CMAKE_CROSSCOMPILING)
+    # the paths by which the dependencies are found, for the builds of the
+    # test, in a file of initial cache entries
+    set(_init "${CMAKE_CURRENT_BINARY_DIR}/PluginBuildDir-init.cmake")
+    file(WRITE "${_init}" "")
+    foreach (_var CMAKE_PREFIX_PATH BOOST_ROOT Eigen3_ROOT netCDF_ROOT
+             netCDFCxx_ROOT)
+        if (${_var})
+            file(APPEND "${_init}"
+                 "set(${_var} [[${${_var}}]] CACHE STRING \"\")\n")
+        endif ()
+    endforeach ()
+    add_test(NAME PluginBuildDir_test
+             COMMAND ${CMAKE_COMMAND}
+             -DPROBE=$<TARGET_FILE:PluginBuildDir_probe>
+             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests_PluginBuildDir.cpp
+             -DCLASSMAP_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests_ClassMap.cpp
+             -DSTATIC=${_static}
+             -DCORE=${PROJECT_BINARY_DIR}
+             -DPLUGIN_DIR=${SMSpp_PLUGIN_DIR}
+             -DCONFIG=$<CONFIG>
+             -DGENERATOR=${CMAKE_GENERATOR}
+             -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
+             -DCXX=${CMAKE_CXX_COMPILER}
+             "-DCXXFLAGS=${CMAKE_CXX_FLAGS}"
+             "-DLDFLAGS=${CMAKE_EXE_LINKER_FLAGS}"
+             -DINIT=${_init}
+             -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+             -DMAKE=${CMAKE_MAKE_PROGRAM}
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/PluginBuildDir.cmake)
+    set_tests_properties(PluginBuildDir_test PROPERTIES TIMEOUT 3600)
+endif ()
+
+# A class of a module that is not there gives the line that says how to get
+# it [see ClassMap.cmake].
+add_executable(ClassMap_probe tests_ClassMap.cpp)
+target_link_libraries(ClassMap_probe PRIVATE SMS++::SMS++)
+smspp_install(ClassMap_probe)
+file(REAL_PATH "${CMAKE_BINARY_DIR}" _tree)
+add_test(NAME ClassMap_test
+         COMMAND ${CMAKE_COMMAND}
+         -DPROBE=$<TARGET_FILE:ClassMap_probe>
+         -DTREE=${_tree}
+         -DSTATIC=${_static}
+         -DUMBRELLA=$<NOT:$<BOOL:${PROJECT_IS_TOP_LEVEL}>>
+         -DCONFIG=$<CONFIG>
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/ClassMap.cmake)
+unset(_type)
+unset(_static)
+unset(_tree)
+
 if (SMSpp_BUILD_MODULE)
     add_executable(Module_test tests_Module.cpp)
     target_link_libraries(Module_test PRIVATE SMS++::SMS++_module)
     smspp_install(Module_test)
     add_test(NAME Module_test
              COMMAND Module_test)
+endif ()
+
+# ----- the label of the tests of the core ---------------------------------- #
+# The label lets the umbrella select the tests of the core with
+# `ctest -L SMS++` (see tests/cmake/TestLabels.cmake in the umbrella for the
+# system tests that exercise it).
+get_property(_tests DIRECTORY PROPERTY TESTS)
+if (_tests)
+    set_tests_properties(${_tests} PROPERTIES LABELS "${modName}")
 endif ()
 
 # --------------------------------------------------------------------------- #

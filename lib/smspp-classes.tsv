@@ -1,0 +1,353 @@
+###############################################################################
+#                              smspp-classes.tsv                              #
+#                                                                             #
+# The map of the classes of the modules of SMS++, by which the core says,     #
+# when its factories do not hold a class, which module has it and how to get  #
+# it [see SMSpp_resolve_class() in SMSFactory.h]. Written by                  #
+# packaging/gen_class_map.py of the umbrella out of the sources of the        #
+# modules, which also checks it: do not edit it. A record is a line, which    #
+# goes on in the next one when it ends with "\", with the fields separated    #
+# by blanks ("-" for an empty one, "," between the items of a list):          #
+#                                                                             #
+#   class      the name of the class, as the factories normalise it           #
+#   module     the module that has it, i.e., its option BUILD_<module>        #
+#   target     the CMake target of its library (a plugin, with the shared     #
+#              libraries)                                                     #
+#   acronym    the acronym of the packages of the module (libsmspp-<acronym>) #
+#              [see packaging/modules.py], - if it has no package             #
+#   needs      the modules that the module needs                              #
+#   externals  the dependencies that the class needs, by the names of         #
+#              packages.tsv                                                   #
+#   access     private if the repository of the module is not public          #
+###############################################################################
+ACNetworkBlock UCBlock UCBlock ucblock - - -
+ACNetworkBlockSolution UCBlock UCBlock ucblock - - -
+ACNetworkData UCBlock UCBlock ucblock - - -
+BDMinQuadSolver BDMinQuadSolver BDMinQuadSolver - - - private
+BatteryUnitBlock UCBlock UCBlock ucblock - - -
+BatteryUnitBlockSolution UCBlock UCBlock ucblock - - -
+BatteryUnitDPSolver UCBlock UCBlock ucblock - - -
+BendersDecompositionSolver BendersDecompositionSolver \
+    BendersDecompositionSolver bds - - -
+BinaryKnapsackBlock BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+BinaryKnapsackBlockChange BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+BinaryKnapsackBlockRngdChange BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+BinaryKnapsackBlockSbstChange BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+BinaryKnapsackSolution BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+BranchAndXSolver BranchAndXSolver BranchAndXSolver bnx - - -
+BundleSolver BundleSolver BundleSolver bundle MILPSolver - -
+BundleSolverML BundleSolver BundleSolverML bundle MILPSolver torch -
+BundleSolverState BundleSolver BundleSolver bundle MILPSolver - -
+COMBOBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+CPXMILPSolver MILPSolver CPXMILPSolver milp - cplex -
+CSPBlock CSPBlock CSPBlock csp - - -
+CSPBlockChange CSPBlock CSPBlock csp - - -
+CSSCScenarioReductionSolver ScenarioReductionSolver ScenarioReductionSolver \
+    srs TwoStageStochasticBlock - -
+CaDiCaLSATSolver SATBlock CaDiCaLSATSolver sat - cadical -
+CapacitatedFacilityLocationBlock CapacitatedFacilityLocationBlock \
+    CapacitatedFacilityLocationBlock cflb MCFBlock,BinaryKnapsackBlock - -
+CapacitatedFacilityLocationSolution CapacitatedFacilityLocationBlock \
+    CapacitatedFacilityLocationBlock cflb MCFBlock,BinaryKnapsackBlock - -
+ClarabelMILPSolver MILPSolver ClarabelMILPSolver milp - clarabel -
+ColorTV SubGradSolver SubGradSolver subgrad - - -
+ConstellationBlock SatellitesBlock SatellitesBlock satellites - - -
+ConversionUnitBlock UCBlock UCBlock ucblock - - -
+ConversionUnitBlockSolution UCBlock UCBlock ucblock - - -
+CoreDPBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+DAQPMILPSolver MILPSolver DAQPMILPSolver milp - daqp -
+DCNetworkBlock UCBlock UCBlock ucblock - - -
+DCNetworkBlockSolution UCBlock UCBlock ucblock - - -
+DCNetworkData UCBlock UCBlock ucblock - - -
+DCRSolution SingleFlowDCRBlock SingleFlowDCRBlock sfdcr - - -
+DPBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+DesignNetworkBlock UCBlock UCBlock ucblock - - -
+DesignNetworkBlockSolution UCBlock UCBlock ucblock - - -
+DiscreteConstellationBlock SatellitesBlock SatellitesBlock satellites - - -
+DiscreteSatelliteBlock SatellitesBlock SatellitesBlock satellites - - -
+DiscreteSatelliteSolution SatellitesBlock SatellitesBlock satellites - - -
+DiscreteSatelliteSolver SatellitesBlock SatellitesBlock satellites - - -
+DiscreteScenarioSet StochasticBlock StochasticBlock stochastic - - -
+ECNetworkBlock UCBlock UCBlock ucblock - - -
+ECNetworkBlockSolution UCBlock UCBlock ucblock - - -
+ECNetworkData UCBlock UCBlock ucblock - - -
+FASTQPAMILPSolver MILPSolver MILPSolver milp - - -
+FASTQPARelaxationSolver MILPSolver MILPSolver milp - - -
+FASTQPARelaxationSolverState MILPSolver MILPSolver milp - - -
+FakeCDASolver LagrangianDualSolver LagrangianDualSolver lds MILPSolver - -
+FastDownwardSolver PlanningBlock PlanningBlock - MCFBlock - -
+FlatZincCSPSolver CSPBlock CSPBlock csp - - -
+FrankWolfeSolver FrankWolfeSolver FrankWolfeSolver frankwolfe - - -
+FumeroTV SubGradSolver SubGradSolver subgrad - - -
+GRBMILPSolver MILPSolver GRBMILPSolver milp - gurobi -
+GeneralizedAssignmentBlock GeneralizedAssignmentBlock \
+    GeneralizedAssignmentBlock gab BinaryKnapsackBlock - -
+GreedyRelaxationBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock \
+    bkb - - -
+HPIPMMILPSolver MILPSolver HPIPMMILPSolver milp - hpipm -
+HQPBlock HQPBlock HQPBlock hqp - - -
+HQPDAQPSolver HQPBlock HQPDAQPSolver hqp - daqp -
+HQPDistBlock HQPBlock HQPBlock hqp - - -
+HQPSolver HQPBlock HQPBlock hqp - - -
+HQPStageSolver HQPBlock HQPBlock hqp - - -
+HiGHSMILPSolver MILPSolver HiGHSMILPSolver milp - highs -
+HydroSystemUnitBlock UCBlock UCBlock ucblock - - -
+HydroSystemUnitBlockSolution UCBlock UCBlock ucblock - - -
+HydroUnitBlock UCBlock UCBlock ucblock - - -
+HydroUnitBlockSolution UCBlock UCBlock ucblock - - -
+IndependentMultiStageScenarioGenerator StochasticBlock StochasticBlock \
+    stochastic - - -
+IntegralityBarrierSolver FrankWolfeSolver FrankWolfeSolver frankwolfe - - -
+IntermittentUnitBlock UCBlock UCBlock ucblock - - -
+IntermittentUnitBlockSolution UCBlock UCBlock ucblock - - -
+InvestmentBlock InvestmentBlock InvestmentBlock investment - - -
+InvestmentBlockSolution InvestmentBlock InvestmentBlock investment - - -
+InvestmentFunction InvestmentBlock InvestmentBlock investment - - -
+InvestmentFunctionState InvestmentBlock InvestmentBlock investment - - -
+LIBLINEARSolver SVMBlock LIBLINEARSolver svm - liblinear -
+LIBSVMSolver SVMBlock LIBSVMSolver svm - libsvm -
+LagrangianChange LagrangianDualSolver LagrangianDualSolver lds MILPSolver - -
+LagrangianDualRelaxationSolver LagrangianDualSolver LagrangianDualSolver lds \
+    MILPSolver - -
+LagrangianDualRelaxationSolverML LagrangianDualSolver LagrangianDualSolverML \
+    lds MILPSolver torch -
+LagrangianDualSolver LagrangianDualSolver LagrangianDualSolver lds MILPSolver \
+    - -
+LukFiBlock LukFiBlock LukFiBlock lukfi - - -
+MCFBlock MCFBlock MCFBlock mcf - - -
+MCFLemonSolverCapacityScaling<MCFListDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,int,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<MCFListDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,int,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCapacityScaling<SmartDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,int,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<MCFListDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,int,int> MCFLemonSolver MCFLemonSolver \
+    mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCostScaling<SmartDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,int,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<MCFListDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,int,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverCycleCanceling<SmartDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,int,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<MCFListDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,double,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,double,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,double,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,int,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,int,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,int,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,long,double> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,long,int> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFLemonSolverNetworkSimplex<SmartDigraph,long,long> MCFLemonSolver \
+    MCFLemonSolver mcflemon MCFBlock ablemon -
+MCFSolution MCFBlock MCFBlock mcf - - -
+MCFSolver<MCFCplex> MCFClassSolver MCFCplexSolver mcfclass MCFBlock cplex -
+MCFSolver<MCFSimplex> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
+MCFSolver<RelaxIV> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
+MCFSolver<SPTree> MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
+MCFSolverState MCFClassSolver MCFClassSolver mcfclass MCFBlock - -
+MILPRelaxationChange MILPSolver MILPSolver milp - - -
+MILPSolver MILPSolver MILPSolver milp - - -
+MILPSolverState MILPSolver MILPSolver milp - - -
+MMCFBlock MMCFBlock MMCFBlock mmcf MCFBlock,BinaryKnapsackBlock - -
+MMCFMaxMinSolver MMCFBlock MMCFBlock mmcf MCFBlock,BinaryKnapsackBlock - -
+MMCFNetworkDesignBlock MMCFBlock MMCFBlock mmcf MCFBlock,BinaryKnapsackBlock \
+    - -
+MOSEKMILPSolver MILPSolver MOSEKMILPSolver milp - mosek -
+MiniSATSolver SATBlock MiniSATSolver sat - minisat -
+MultiFlowDCRBlock SingleFlowDCRBlock SingleFlowDCRBlock sfdcr - - -
+MultiKnapsackAssignBlock MultiKnapsackAssignBlock MultiKnapsackAssignBlock \
+    mkab BinaryKnapsackBlock - -
+MultiStageDiscreteScenarioSet StochasticBlock StochasticBlock stochastic - - -
+MultiStageStochasticBlock MultiStageStochasticBlock MultiStageStochasticBlock \
+    mssb TwoStageStochasticBlock - -
+MultiTargetBlock SatellitesBlock SatellitesBlock satellites - - -
+MultiTargetBlockv2 SatellitesBlock SatellitesBlock satellites - - -
+MultiTargetSolution SatellitesBlock SatellitesBlock satellites - - -
+NetworkBlockSolution UCBlock UCBlock ucblock - - -
+NetworkData UCBlock UCBlock ucblock - - -
+NuclearUnitBlock UCBlock UCBlock ucblock - - -
+NuclearUnitBlockSolution UCBlock UCBlock ucblock - - -
+NuclearUnitDPSolver UCBlock UCBlock ucblock - - -
+NuclearUnitExtDPSolver UCBlock UCBlock ucblock - - -
+OSQPMILPSolver MILPSolver OSQPMILPSolver milp - osqp -
+OTSNetworkBlock UCBlock UCBlock ucblock - - -
+OTSNetworkData UCBlock UCBlock ucblock - - -
+PERMONMILPSolver MILPSolver PERMONMILPSolver milp - permon -
+PIPSMILPSolver MILPSolver PIPSMILPSolver milp - pips -
+PIQPMILPSolver MILPSolver PIQPMILPSolver milp - piqp -
+ParallelBundleSolver BundleSolver BundleSolver bundle MILPSolver - -
+ParallelSDDPSolver SDDPBlock SDDPBlock sddp StochasticBlock stopt -
+PlanningBlock PlanningBlock PlanningBlock - MCFBlock - -
+PlanningBlockChange PlanningBlock PlanningBlock - MCFBlock - -
+PlanningRelaxationSolver PlanningBlock PlanningBlock - MCFBlock - -
+PlanningSearchSolver PlanningBlock PlanningBlock - MCFBlock - -
+PlanningStepChange PlanningBlock PlanningBlock - MCFBlock - -
+Polyak SubGradSolver SubGradSolver subgrad - - -
+PrimalProximalHeur LagrangianDualSolver LagrangianDualSolver lds MILPSolver - -
+ProxQPMILPSolver MILPSolver ProxQPMILPSolver milp - proxsuite -
+QPMADMILPSolver MILPSolver QPMADMILPSolver milp - qpmad -
+QPOASESMILPSolver MILPSolver QPOASESMILPSolver milp - qpoases -
+QuadProgMILPSolver MILPSolver QuadProgMILPSolver milp - quadprog -
+RECORDBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+RepairGeneralizedAssignmentSolver GeneralizedAssignmentBlock \
+    GeneralizedAssignmentBlock gab BinaryKnapsackBlock - -
+SATBlock SATBlock SATBlock sat - - -
+SATBlockChange SATBlock SATBlock sat - - -
+SCIPMILPSolver MILPSolver SCIPMILPSolver milp - scip -
+SDDPBlock SDDPBlock SDDPBlock sddp StochasticBlock stopt -
+SDDPBlockSolution SDDPBlock SDDPBlock sddp StochasticBlock stopt -
+SDDPGreedySolver SDDPBlock SDDPBlock sddp StochasticBlock stopt -
+SDDPSimulationSolver SDDPBlock SDDPBlock sddp StochasticBlock stopt -
+SDDPSolver SDDPBlock SDDPBlock sddp StochasticBlock stopt -
+SDDPSolverState SDDPBlock SDDPBlock sddp StochasticBlock stopt -
+SMOSolver SVMBlock SVMBlock svm - - -
+SVCBlock SVMBlock SVMBlock svm - - -
+SVMBlockSolution SVMBlock SVMBlock svm - - -
+SVRBlock SVMBlock SVMBlock svm - - -
+SatelliteBlock SatellitesBlock SatellitesBlock satellites - - -
+SatelliteSolution SatellitesBlock SatellitesBlock satellites - - -
+SatelliteSolver SatellitesBlock SatellitesBlock satellites - - -
+ScenarioReductionBlock StochasticBlock StochasticBlock stochastic - - -
+ScenarioReductionSolver ScenarioReductionSolver ScenarioReductionSolver srs \
+    TwoStageStochasticBlock - -
+SingleFlowDCRBendersSolver SingleFlowDCRBlock SingleFlowDCRBlock sfdcr - - -
+SingleFlowDCRBlock SingleFlowDCRBlock SingleFlowDCRBlock sfdcr - - -
+SingleTargetBlock SatellitesBlock SatellitesBlock satellites - - -
+SingleTargetSolution SatellitesBlock SatellitesBlock satellites - - -
+SlackUnitBlock UCBlock UCBlock ucblock - - -
+StochasticBlock StochasticBlock StochasticBlock stochastic - - -
+SubGradSolver SubGradSolver SubGradSolver subgrad - - -
+TableCSPSolver CSPBlock CSPBlock csp - - -
+ThermalUnitBlock UCBlock UCBlock ucblock - - -
+ThermalUnitBlockSolution UCBlock UCBlock ucblock - - -
+ThermalUnitDPSolver UCBlock UCBlock ucblock - - -
+ThermalUnitExtDPSolver UCBlock UCBlock ucblock - - -
+TwoStageStochasticBlock TwoStageStochasticBlock TwoStageStochasticBlock tssb \
+    StochasticBlock - -
+TwoStageStochasticBlockSolution TwoStageStochasticBlock \
+    TwoStageStochasticBlock tssb StochasticBlock - -
+UCBlock UCBlock UCBlock ucblock - - -
+UCBlockSolution UCBlock UCBlock ucblock - - -
+UnitBlock UCBlock UCBlock ucblock - - -
+UnitBlockSolution UCBlock UCBlock ucblock - - -
+Volume SubGradSolver SubGradSolver subgrad - - -

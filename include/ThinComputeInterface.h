@@ -424,8 +424,15 @@ class ThinComputeInterface
   * control of these aspects can define their own specific algorithmic
   * parameters, but the concept of "maximum allowed amount of computational
   * resources" (as governed by a simple int) should be general enough as to
-  * warrant a parameter in the base class. The default is 0, which means that
-  * compute() must only use the thread/task that is calling it. Note that
+  * warrant a parameter in the base class. The value 1 means that compute()
+  * must only use the thread/task that is calling it, a value k > 1 that it
+  * may use at most k of them (the calling one included), and 0 that it may
+  * use as many as it sees fit, up to all the cores available, which is up
+  * to the :ThinComputeInterface to decide [see max_thread()]; this is the
+  * convention of the solvers of MILP (CPLEX, Gurobi, HiGHS, MOSEK) and of
+  * OpenMP. The default is 1, i.e., a sequential compute(), unless the
+  * :ThinComputeInterface says otherwise (say, a :MILPSolver whose default
+  * is that of the solver it wraps). Note that
   * this does not prevent the caller to call compute() in an asynchronous
   * way, see e.g. compute_async() for an example, but in this case the
   * responsibility of spawning (and then controlling) the new task is on
@@ -1276,7 +1283,7 @@ class ThinComputeInterface
   *
   *     auto f = MyThinComputeInterface.compute_async( ... );
   *     f.wait();
-  *     int res = f.get;
+  *     int res = f.get();
   *
   * This is not really a significant contribution (it is not even virtual),
   * and by no means the only way to make an asynchronous call to compute();
@@ -1288,6 +1295,58 @@ class ThinComputeInterface
 		      & ThinComputeInterface::compute , this , changedvars )
 	  );
   }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the next compute() an estimate [ lo , up ] of what it computes
+ /** Tells the object that the value v that the next call to compute() is
+  * going to compute satisfies
+  *
+  *     \f[ lo \leq v \leq up \f]
+  *
+  * where v is, for a Solver, the optimal value of the Objective of its
+  * Block (in its sense, the constant included, +INF for an unfeasible
+  * minimization and -INF for an unfeasible maximization), and for a
+  * Function its value at the current value of its active Variable. The
+  * bounds are valid up to the tolerances of the caller; \p lo = -INF and
+  * \p up = +INF mean that nothing is known, which is what an object that
+  * is not given an estimate has to assume.
+  *
+  * For a minimization, \p up says that a solution with value at most \p up
+  * exists, and therefore that any solution worse than it can be discarded
+  * (a cutoff that keeps the optimum), while \p lo says that no solution has
+  * a value below it, and therefore that a solution that reaches it is
+  * optimal (a global lower bound); for a maximization the roles are
+  * exchanged.
+  *
+  * The estimate is only valid for the next call to compute(), which
+  * consumes it: the one after that knows nothing unless it is given a new
+  * one. It differs from the cutoffs that Solver and Function have among
+  * their parameters (dblUpCutOff and dblLwCutOff), which say what the
+  * caller is interested in, remain until changed and may change the answer
+  * (say, a status kCutOff): the estimate is information on the answer, and
+  * using a valid one never changes the answer. The caller is responsible
+  * for its validity, as it is for that of the bounds of a Block [see
+  * Block::get_valid_lower_bound()]; yet, an object that uses it in a way
+  * that a wrong estimate would leave with no answer at all (say, a cutoff
+  * that leaves no solution) has to detect it and compute again without
+  * it.
+  *
+  * The object can use the estimate as it sees fit (a cutoff, an initial
+  * bound, the level of a level method, a target), or ignore it. The method
+  * of the base class does the latter, and so does any :ThinComputeInterface
+  * that does not redefine it, which therefore keeps nothing. One that uses
+  * the estimate keeps only the end of it that it uses, until its next
+  * compute(), and a :Function that computes via a Solver gives it to that
+  * Solver at once, in its units, keeping nothing.
+  *
+  * This concept is somewhat slanted towards :ThinComputeInterface whose
+  * compute() is expected to produce a single real-valued outcome, such as
+  * a real-valued function or a single-objective optimization problem.
+  * Although :ThinComputeInterface can be more general than that, these are
+  * important enough as to warrant this special treatment. */
+
+ virtual void set_value_estimate( double lo = - Inf< double >() ,
+				  double up = Inf< double >() ) {}
 
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
@@ -1434,6 +1493,20 @@ class ThinComputeInterface
   * "?" in place of what is missing. */
 
  virtual void print_parameters( std::ostream & os ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// the number of threads that a value of intMaxThread allows
+ /** Returns the number of threads (the calling one included) that the value
+  * \p value of intMaxThread allows: \p value itself if positive, and all
+  * the cores available [see std::thread::hardware_concurrency()] if 0 (or
+  * negative), at least 1 in any case. A :ThinComputeInterface may then use
+  * fewer, e.g., no more than the independent tasks it has. */
+
+ [[nodiscard]] static int max_thread( int value ) {
+  if( value > 0 )
+   return( value );
+  return( std::max( 1 , int( std::thread::hardware_concurrency() ) ) );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// get the default value of an int parameter
@@ -2960,11 +3033,12 @@ class State {
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically the .cpp file of the
-  *   :ThinComputeInterface the State of which is represented. If the name
-  *   of the class contains any parentheses, then one must enclose the name
-  *   of the class in parentheses and instead add the line
+  *   :ThinComputeInterface the State of which is represented. If the class is
+  *   an instantiation of a template, then one must instead add the line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyState< int > one could
@@ -3132,7 +3206,7 @@ class State {
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :State will be added to the factory. Actually, since
   * State::private_name() is pure virtual, this ensures that it is not
@@ -3291,7 +3365,7 @@ class State {
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :State class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of

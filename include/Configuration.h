@@ -127,10 +127,12 @@ class Configuration
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically that :Configuration .cpp file. If
-  *   the name of the class contains any parentheses, then one must enclose
-  *   the name of the class in parentheses and instead add the line
+  *   the class is an instantiation of a template, then one must instead add
+  *   the line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyConfiguration< int > one
@@ -364,7 +366,7 @@ class Configuration
   * - Either the character '*' is the first one that is found after any
   *   whitespace and comment, after which two cases arise:
   *
-  *   = The characters immediately following '*' a nonempty string, which
+  *   = The characters immediately following '*' form a nonempty string, which
   *     means that '*' is not immediately followed by a whitespace (note that
   *     comments are *not* skipped here): then, the string is used as the
   *     filename of deserialize( string ), which opens it and reads the
@@ -407,7 +409,7 @@ class Configuration
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Configuration will be added to the factory. Actually, since
   * Configuration::private_name() is pure virtual, this ensures that it is not
@@ -453,13 +455,16 @@ class Configuration
   * "*file.txt +" [see deserialize( std::istream & )], this Configuration
   * being the one read out of the file, and changes it by that body, which
   * only says what differs from the file. A :Configuration that supports the
-  * override reads a body of the same form as that of its load(), and takes
-  * each entry of it as one to replace or to add, all the others being kept;
-  * those of the core that do are ComputeConfig, whose entries are the
-  * parameters, and SimpleConfiguration< std::map< std::string ,
-  * Configuration * > >, the "meta"-configuration, whose entries are the
-  * classes. The base class does not support it, and throws
-  * std::invalid_argument. */
+  * override reads a body of the same form as that of its load(), or a form
+  * that says how many entries it has, and takes each entry of it as one to
+  * replace or to add, all the others being kept; those of the core that do
+  * are ComputeConfig, whose entries are the parameters,
+  * SimpleConfiguration< std::map< std::string , Configuration * > >, the
+  * "meta"-configuration, whose entries are the classes, and BlockConfig,
+  * whose entries are its slots [see BlockConfig::merge_overrides()]. The
+  * base class does not support it, and throws std::invalid_argument; an
+  * exception thrown while reading a file by deserialize( const std::string
+  * & ) is caught there, and the result is nullptr. */
 
  virtual void merge_overrides( [[maybe_unused]] std::istream & input ) {
   throw( std::invalid_argument(
@@ -724,7 +729,7 @@ class Configuration
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Configuration class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of
@@ -1061,13 +1066,19 @@ class SimpleConfiguration : public Configuration
 
 /*--------------------------------------------------------------------------*/
  /// change this meta-configuration by the body of a differential override
- /** As Configuration::merge_overrides(), which refuses the override, but
-  * for SimpleConfiguration< std::map< std::string , Configuration * > >:
+ /** For a generic T this is Configuration::merge_overrides(), which refuses
+  * the override. The specialization for SimpleConfiguration< std::map<
+  * std::string , Configuration * > >, the "meta"-configuration, accepts it:
   * its body is that of load(), the number of entries and then each key with
   * its Configuration, and each entry replaces the one of the same key (the
   * Configuration of which is deleted) or is added, the others being kept;
   * hence, a "meta"-configuration that differs from another in some classes
-  * is written as the other one followed by those classes alone. */
+  * is written as the other one followed by those classes alone. Unlike in
+  * load(), which empties the map with a count of 0 and otherwise adds the
+  * entries to those already there, a count of 0 changes nothing, and a
+  * count larger than the entries given is refused at the end of the stream;
+  * inside another Configuration the count must be exact, since the token
+  * that follows the body would be read as a key. */
 
  void merge_overrides( std::istream & input ) override {
   Configuration::merge_overrides( input );
@@ -1406,6 +1417,12 @@ void SimpleConfiguration< std::map< std::string , Configuration * >
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
                           >::clear( void );
+
+/// the number of entries, then each key with its Configuration
+/** A negative or unreadable number of entries and a key without its
+ * Configuration throw std::invalid_argument, a key given twice keeps the
+ * last value (the previous one being deleted), and a number of entries
+ * larger than those in the stream is tolerated at its end. */
 
 template<>
 void SimpleConfiguration< std::map< std::string , Configuration * >
