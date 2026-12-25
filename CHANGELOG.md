@@ -1002,31 +1002,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their address rather than by their place, which a sub-`Block` added in
   front shifted
 
-- The active locks on the queue of the `Modification` of a `Solver` and on
-  the names of the channels of the `Observer` are given back also when an
-  operation under them throws: a `std::bad_alloc` of the `push_back()` in
-  `Solver::add_Modification()`, or of the `insert()` in
-  `Observer::release_channel_name()`, left the flag set, and every later
-  call spun forever
 - `Block::unlock()` gives back only the sub-`Block` that the `lock()` has
   locked: a sub-`Block` that the owner had locked already, and that the
   `lock()` of the father had skipped, was unlocked with the father, so that
   its owner lost it
 
-- `Block::lock()` and `Block::read_lock()` allocate what they need before
-  they take anything: `lock()` the flags of `lock_sub_block()` (which takes
-  them from its caller) before it owns the `Block`, `read_lock()` the record
-  of its thread in the map of the readers before the access to the map,
-  giving the access back and trying again when it finds that it needs one,
-  so that a `std::bad_alloc` cannot leave the `Block` taken, nor the others
-  spinning on the access to the map
-
-- `Block::unlock()` forgets the thread of the owner: the one of a former
-  owner stayed recorded, and a `lock()` or `read_lock()` from that thread,
-  in the instant between the ownership taken by a new owner (of another
-  thread) and its thread recorded, failed as if the `Block` were owned in
-  its own thread, rather than waiting, which with a pool of threads that
-  take turns on the same `Block` could happen at any time
 - The mutex of a `Block`, on which the would-be owners sleep, is a
   `std::binary_semaphore` rather than a `std::mutex`: it is taken by the
   first `lock()` or `read_lock()` and given back by `unlock()`, which is
