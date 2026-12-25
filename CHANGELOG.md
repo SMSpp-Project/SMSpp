@@ -662,6 +662,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `C05SumFunction::compute()`, when it computes the members together and
+  one of them throws (the one it runs itself or one run on another thread),
+  rethrows the exception only after every member that has been started has
+  ended: before, it returned while the others were still computing their
+  Block, which a future of a pool (as those of the member runner of
+  `ParallelBundleSolver`) does not wait for when destroyed;
+  `tests_C05SumFunction` checks both cases
+
+- `Observer::release_channel_name()` gives back the active lock on the names
+  of the channels by a scoped guard, so that a `std::bad_alloc` of the
+  `insert()` it does under the lock no longer leaves the lock taken and
+  every later call spinning forever
+
 - the dual `MasterProblemBlock` under `kLevel` with lambda fixed to 1 [see
   `is_lambda_fixed()`] is the proximal one with the t of `set_t()`, the
   quadratic term of z being - t / 2 || z ||^2 instead of - 1 / 2 || z ||^2

@@ -519,6 +519,11 @@ class C05SumFunction : public C05Function , public Observer
 /*--------------------------------------------------------------------------*/
 
  /// computes all the members, and returns the first status that is not kOK
+ /** Computes all the members, and returns the first status that is not
+  * kOK. When the members are computed together and one of them throws,
+  * the exception is rethrown only after every member that has been started
+  * has ended, so that none of them is still working on its Block when the
+  * caller gets it. */
  int compute( bool changedvars = true ) override;
 
  [[nodiscard]] FunctionValue get_value( void ) override;

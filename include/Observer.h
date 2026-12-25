@@ -701,43 +701,38 @@ class Observer {
  /// release an existing channel name to be available again
 
  static void release_channel_name( ChnlName chnl ) {
-  // try to acquire lock, spin on failure
-  while( f_ch_lock.test_and_set( std::memory_order_acquire ) )
-   ;
+  // the lock is given back however this ends, std::bad_alloc of the insert()
+  // below included, which would otherwise leave every later call spinning
+  struct Held {
+   Held( void ) {
+    // try to acquire lock, spin on failure
+    while( f_ch_lock.test_and_set( std::memory_order_acquire ) )
+     ;
+    }
+   ~Held() { f_ch_lock.clear( std::memory_order_release ); }
+   } held;
 
-  if( chnl >= f_next_chnl ) {
-   f_ch_lock.clear( std::memory_order_release );
+  if( chnl >= f_next_chnl )
    throw( std::invalid_argument( "Observer: wrong channel name" ) );
-   }
-  
+
   if( chnl == f_next_chnl - 1 ) {
    --f_next_chnl;
    #ifndef NDEBUG
-    if( ! f_next_chnl ) {
-     f_ch_lock.clear( std::memory_order_release );
+    if( ! f_next_chnl )
      throw( std::logic_error( "Observer: error in channels management" ) );
-     }
    #endif
-   if( v_free_chnl.empty() ) {
-    f_ch_lock.clear( std::memory_order_release );
-    return;
-    }
    for( auto rit = v_free_chnl.rbegin() ;
 	( rit != v_free_chnl.rend() ) && ( *rit == f_next_chnl - 1 ) ; ) {
     rit = decltype( rit )( v_free_chnl.erase( std::next( rit ).base() ) );
     --f_next_chnl;
     #ifndef NDEBUG
-     if( ! f_next_chnl ) {
-      f_ch_lock.clear( std::memory_order_release );
+     if( ! f_next_chnl )
       throw( std::logic_error( "Observer: error in channels management" ) );
-      }
     #endif
     }
    }
   else
    v_free_chnl.insert( chnl );
-  
-  f_ch_lock.clear( std::memory_order_release );  // release lock
   }
 
 /** @} ---------------------------------------------------------------------*/

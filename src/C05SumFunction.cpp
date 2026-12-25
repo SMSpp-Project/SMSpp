@@ -29,6 +29,8 @@
 
 #include <cmath>
 
+#include <exception>
+
 #include <future>
 
 #include <limits>
@@ -917,26 +919,51 @@ int C05SumFunction::compute_parallel( bool changedvars ,
 
   std::vector< std::future< int > > running;
   running.reserve( to - from - 1 );
-  for( Index h = from ; h < to ; ++h ) {
-   for( const auto & [ par , value ] : f_abs_par )
-    v_members[ h ]->set_par( par , value * shares[ h ] );
-   v_members[ h ]->set_par( intMaxThread , 1 );
-   ++f_member_evals;
-   if( h == from )
-    continue;
-   running.push_back( f_run_member
-                      ? f_run_member( v_members[ h ] , changedvars )
-                      : v_members[ h ]->compute_async( changedvars ) );
+  std::exception_ptr excp;  // the first exception, thrown once all are in
+  int first = kUnEval;
+  try {
+   for( Index h = from ; h < to ; ++h ) {
+    for( const auto & [ par , value ] : f_abs_par )
+     v_members[ h ]->set_par( par , value * shares[ h ] );
+    v_members[ h ]->set_par( intMaxThread , 1 );
+    ++f_member_evals;
+    if( h == from )
+     continue;
+    running.push_back( f_run_member
+                       ? f_run_member( v_members[ h ] , changedvars )
+                       : v_members[ h ]->compute_async( changedvars ) );
+    }
+
+   first = v_members[ from ]->compute( changedvars );
+   }
+  catch( ... ) {
+   excp = std::current_exception();
    }
 
-  const int first = v_members[ from ]->compute( changedvars );
-
-  // whatever happens, every member that has been started is waited for:
-  // returning while one of them is still writing its own Block would leave
-  // the group reading a value that is being changed under it
+  // whatever happens, every member that has been started is waited for,
+  // even when one of them, or the one run here, has thrown: returning while
+  // one of them is still writing its own Block would leave the group, and
+  // its caller, reading a value that is being changed under it (the future
+  // of a task in a pool does not wait for it when destroyed)
   int bad = kOK;
-  for( Index h = from ; h < to ; ++h ) {
-   const int s = ( h == from ) ? first : running[ h - from - 1 ].get();
+  for( Index h = from ; h < from + 1 + running.size() ; ++h ) {
+   int s;
+   if( h == from ) {
+    if( excp )
+     continue;
+    s = first;
+    }
+   else
+    try {
+     s = running[ h - from - 1 ].get();
+     }
+    catch( ... ) {
+     if( ! excp )
+      excp = std::current_exception();
+     continue;
+     }
+   if( excp )
+    continue;
    if( ( s <= kUnEval ) ||
        ( ( s >= kError ) && ( s != Solver::kLowPrecision ) ) )
     bad = s;
@@ -947,6 +974,8 @@ int C05SumFunction::compute_parallel( bool changedvars ,
    v_last[ h ] = v_members[ h ]->get_value();
    }
 
+  if( excp )         // so does an exception, rethrown once everybody is in
+   std::rethrow_exception( excp );
   if( bad != kOK )   // an error ends it all, but only once everybody is in
    return( bad );
   }

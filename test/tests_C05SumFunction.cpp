@@ -15,10 +15,12 @@
  * linearization are the sums of those of the members, a member with no
  * Variable included, the share of an absolute accuracy that each member is
  * given, proportional or equal, and what the sum does not allow is
- * rejected. Last, the global pools of the members are shared with somebody
+ * rejected. Then, the global pools of the members are shared with somebody
  * else, as those of the components of a Block with more than one Solver
  * are: the sum keeps to its own entries, and two sums on the same members
- * can be destroyed in either order.
+ * can be destroyed in either order. Last, a member that throws while the
+ * members are computed together is given to the caller only after the
+ * others have ended.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -38,10 +40,14 @@
 #include "LinearFunction.h"
 #include "PolyhedralFunction.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <memory>
+#include <thread>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -369,6 +375,76 @@ static void test_accuracy_shares( void )
  sum.set_equal_shares( false );
  assert( sum.compute( true ) == Function::kOK );
  assert( big.f_abs > 9 * small.f_abs );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a PolyhedralFunction whose compute() takes some time, and may throw
+
+class Slow : public PolyhedralFunction
+{
+ public:
+
+ using PolyhedralFunction::PolyhedralFunction;
+
+ int compute( bool changedvars = true ) override {
+  std::this_thread::sleep_for( std::chrono::milliseconds( f_ms ) );
+  if( f_throw )
+   throw( std::runtime_error( "Slow::compute: as asked" ) );
+  const int r = PolyhedralFunction::compute( changedvars );
+  f_done = true;
+  return( r );
+  }
+
+ int f_ms = 2;                     ///< how long compute() takes
+ bool f_throw = false;             ///< whether compute() throws
+ std::atomic< bool > f_done{ false };  ///< whether compute() has ended
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The members computed together, on threads given by a runner as a pool
+ * would: when one of them throws, the one run by the caller or one run on
+ * another thread, the exception reaches the caller only after the member
+ * that is still running has ended, i.e., no member is left working on its
+ * Block once compute() has returned. */
+
+static void test_exception_waits_for_all( void )
+{
+ for( Index thrower = 0 ; thrower < 2 ; ++thrower ) {
+  std::vector< ColVariable > x( 1 );
+  Slow a( { & x[ 0 ] } , { { 1 } } , { 0 } );
+  Slow b( { & x[ 0 ] } , { { 2 } } , { 0 } );
+  Slow c( { & x[ 0 ] } , { { 3 } } , { 0 } );
+
+  std::vector< std::thread > threads;
+  C05SumFunction sum( { & a , & b , & c } , false );
+  sum.set_members_at_once( 3 );
+  sum.set_member_runner( [ & threads ]( ThinComputeInterface * f ,
+					bool cv ) {
+   std::packaged_task< int() > task( [ f , cv ]() {
+				      return( f->compute( cv ) ); } );
+   auto fut = task.get_future();
+   threads.emplace_back( std::move( task ) );
+   return( fut );
+   } );
+
+  // the first compute() is one member at a time, and it says what they cost
+  assert( sum.compute( true ) == Function::kOK );
+  for( auto & t : threads )
+   t.join();
+  threads.clear();
+
+  // now a (thrower 0, run by the caller) or b (thrower 1, on a thread of
+  // the runner) throws at once, while c takes much longer
+  ( thrower ? b : a ).f_throw = true;
+  c.f_ms = 200;
+  c.f_done = false;
+  assert( throws< std::runtime_error >( [ & sum ]() {
+   sum.compute( true ); } ) );
+  assert( c.f_done );     // c has ended before the exception got here
+
+  for( auto & t : threads )
+   t.join();
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -830,6 +906,7 @@ int main( void )
  test_accuracy_shares();
  test_what_is_not_allowed();
  test_shared_pools();
+ test_exception_waits_for_all();
 
  std::cout << "All tests passed!!" << std::endl;
 
