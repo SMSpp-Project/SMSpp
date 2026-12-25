@@ -637,8 +637,9 @@ class Solver : public ThinComputeInterface
   * spellings work here. As new_Solver(), it loads the plugin that registers
   * the :Solver if the program is not linked to it, and a plugin that cannot
   * be loaded does not hold it [see SMSpp_load_plugin()]. A :Solver that
-  * opens an external library when it is used, and has told the factory how
-  * to know whether that library is there, is held only if it is [see
+  * has told the factory how to know whether it can be used, e.g., whether
+  * the external library that it opens when it is used, or the license of
+  * that library, is there, is held only if it can [see
   * SMSpp_set_usable()].
   *
   * @param classname The name of the :Solver class asked about. */

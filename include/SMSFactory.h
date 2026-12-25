@@ -364,8 +364,10 @@ SMSpp_library_function SMSpp_library_symbol( const void * library ,
 /// tells the factories how to know whether a class can be used
 /** A class in a factory may wrap an external library that it opens only
  * when it is used [see SMSpp_load_library()], and that may not be there,
- * in which case constructing the class throws: its static_initialization()
- * gives here the function that tells whether the library is there, which
+ * in which case constructing the class throws, or one whose license may
+ * not be there, in which case the class may be constructed but cannot
+ * solve: its static_initialization() gives here the function that tells
+ * whether the library, and its license, are there, which
  * Solver::has_Solver() calls, so that whoever looks for a class that it
  * can use (e.g., the first one of a configuration that is there) passes
  * over this one. A class that gives none is usable when it is in the
