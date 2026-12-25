@@ -1230,6 +1230,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `insert()` it does under the lock no longer leaves the lock taken and
   every later call spinning forever
 
+- `BoxSolver` keeps the sense of the Objective in a `signed char`, whose -1
+  says that it is still to be computed: in a `char`, which is unsigned on
+  arm64, -1 was 255, the sense was never computed and every Block was
+  maximized, so that the bounds of the box of a minimization were wrong
+
 - the dual `MasterProblemBlock` under `kLevel` with lambda fixed to 1 [see
   `is_lambda_fixed()`] is the proximal one with the t of `set_t()`, the
   quadratic term of z being - t / 2 || z ||^2 instead of - 1 / 2 || z ||^2

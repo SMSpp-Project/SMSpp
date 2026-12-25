@@ -562,7 +562,7 @@ public:
 
  bool f_feas;       ///< if a feasible solution exists (and is loaded)
 
- char f_sense;
+ signed char f_sense;
  ///< 1 if the Objective is max, 0 if it is min, -1 if it has to be computed
 
  Function * f_altobj;  ///< a possible alternative Function for the Objective
