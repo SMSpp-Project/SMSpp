@@ -4191,13 +4191,19 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 
  if( const auto wmod = memo_cast< const BlockWeightMod * >( mod ) ) {
   if( wmod->which() & BlockWeightMod::eObjective ) {
+   // the father of each Block is the one among whose nested Block it is, as
+   // in set_inner_block(), not its get_f_Block(), which a Solver of the
+   // father may have changed meanwhile, e.g., by moving its sub-Block under
+   // a Block of its own while it computes
    const auto old_w = v_ObjW;
-   for( Index h = 0 ; h < v_BlockBFS.size() ; ++h ) {
-    double w = v_BlockBFS[ h ]->get_objective_weight();
-    if( h )  // the father comes before in the BFS
-     w *= v_ObjW[ Block2Idx.at( v_BlockBFS[ h ]->get_f_Block() ) ];
-    v_ObjW[ h ] = w;
-    }
+   if( ! v_BlockBFS.empty() )
+    v_ObjW[ 0 ] = v_BlockBFS[ 0 ]->get_objective_weight();
+   for( Index h = 0 ; h < v_BlockBFS.size() ; ++h )
+    for( auto son : v_BlockBFS[ h ]->get_nested_Blocks() ) {
+     const auto it = Block2Idx.find( son );
+     if( it != Block2Idx.end() )  // the father comes before in the BFS
+      v_ObjW[ it->second ] = v_ObjW[ h ] * son->get_objective_weight();
+     }
    f_dirty_Lc = ! LagPairs.empty();
 
    // the constants of the global pool follow the weights, the entries

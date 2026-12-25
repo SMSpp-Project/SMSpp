@@ -833,6 +833,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagBFunction` with `intPushCostToOwner` 1 computes the weights of the
+  `Objective`s of the `Block`s of its inner `Block` again, after a
+  `BlockWeightMod`, along the sub-`Block`s of each one, as in
+  `set_inner_block()`, rather than along `get_f_Block()`, which a `Solver`
+  of the inner `Block` may have changed meanwhile: a change of a weight
+  threw `std::out_of_range` while a `LagrangianDualSolver` inside the one
+  of the `LagBFunction` computed, holding its components under
+  `LagBFunction`s of its own, and while a `BendersDecompositionSolver` of
+  the inner `Block` had its subproblems under its `BendersBFunction`s,
+  i.e., also in between two `compute()`
+
 - `smspp_copy_runtime()` copies, with the DLLs of a program built against
   an installed core, the map of the classes of the installation into the
   subdirectory `smspp` of the directory of the program, where the copy of
