@@ -2601,8 +2601,9 @@ void BendersBFunction::configure_inner_Block( const ComputeConfig * scfg ,
    if( ! config ) {
     if( ! scfg->diff() )
      // A BlockSolverConfig for the inner Block was not provided. The Solver
-     // of the inner Block (and their sub-Block, recursively) are unregistered
-     // and deleted.
+     // that this BendersBFunction has registered in the inner Block (and in
+     // its sub-Block) are unregistered and deleted, any other one is left
+     // alone [see unconfigure_inner_Block_Solver()].
      set_default_inner_Block_BlockSolverConfig();
    }
    else if( auto bsc = dynamic_cast< BlockSolverConfig * >( config ) ) {
