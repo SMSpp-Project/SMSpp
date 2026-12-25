@@ -51,6 +51,9 @@ scipopt       url  https://www.scipopt.org/download/release
 gurobi-pkg    url  https://packages.gurobi.com
 mosek-stable  url  https://download.mosek.com/stable
 minizinc-dl   url  {gh}/MiniZinc/MiniZincIDE/releases/download
+# the base of MSYS2, which INSTALL.ps1 unpacks where MSYS2 is not there
+msys2-dl      url  {gh}/msys2/msys2-installer/releases/download
+msys2         url  {msys2-dl}/nightly-x86_64/msys2-base-x86_64-latest.sfx.exe
 
 # --- the build, the vcpkg registry and the recipes ---------------------------
 # FastFlow has one release, of 2020: the build follows its master

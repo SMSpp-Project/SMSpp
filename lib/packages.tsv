@@ -29,7 +29,9 @@
 #              is not available, and then its option is implied. aur is the   #
 #              package of Arch or of the AUR that the PKGBUILDs of the AUR    #
 #              depend on; msys2 is a name without the prefix                  #
-#              $MINGW_PACKAGE_PREFIX; brew names a cask as cask:<name>;       #
+#              $MINGW_PACKAGE_PREFIX, or msys:<name> for a package of the     #
+#              environment MSYS (e.g., make); brew names a cask as            #
+#              cask:<name>;                                                   #
 #              choco gives the programs (roles tool and build)                #
 #              of the toolchains whose manager is vcpkg, which installs no    #
 #              program, with the arguments of its installer, if any, in       #
@@ -47,11 +49,19 @@
 # name        role  apt  aur  msys2  brew  choco  vcpkg  modules  dir  windir
 
 # --- the programs of the build -----------------------------------------------
-gcc           tool  build-essential  -  -  -  -  -  -  -  -
-clang         tool  clang  -  -  -  -  -  -  -  -
-cmake         tool  cmake,cmake-curses-gui  -  -  cmake \
+gcc           tool  build-essential  -  gcc  -  -  -  -  -  -
+clang         tool  clang,clang-tools,libomp-dev  -  clang  -  -  -  -  -  -
+ninja         tool  ninja-build  -  ninja  ninja  -  -  -  -  -
+# the clang-scan-deps of the C++20 modules and the OpenMP of LLVM, which
+# the Clang of MSYS2 has in packages of their own
+clang-extra   tool  -  -  clang-tools-extra  -  -  -  -  -  -
+openmp-llvm   tool  -  -  llvm-openmp  -  -  -  -  -  -
+# make and pkg-config, which MSYS2 does not have by default
+make          tool  -  -  msys:make  -  -  -  -  -  -
+pkgconf       tool  -  -  pkgconf  -  -  -  -  -  -
+cmake         tool  cmake,cmake-curses-gui  -  cmake  cmake \
     cmake[ADD_CMAKE_TO_PATH=System]  -  -  -  -
-git           tool  git  -  -  git  git  -  -  -  -
+git           tool  git  -  msys:git  git  git  -  -  -  -
 curl          tool  curl  -  -  +  -  -  -  -  -
 bash          tool  +  -  -  bash  -  -  -  -  -
 wget          tool  -  -  -  -  wget  -  -  -  -
@@ -77,42 +87,49 @@ msmpi         core  +  +  +  +  -  msmpi  -  -  -
 # --- the other dependencies --------------------------------------------------
 cplex         dep   @cplex  -  -  @cplex  -  @cplex  -  -  -
 torch         dep   @torch  -  -  @torch  -  @torch  -  -  -
-gurobi        dep   @MILPSolver/milp_backends:gurobi  -  - \
-    @MILPSolver/milp_backends:gurobi  - \
+gurobi        dep   @MILPSolver/milp_backends:gurobi  - \
+    @MILPSolver/milp_backends:gurobi  @MILPSolver/milp_backends:gurobi  - \
     @MILPSolver/milp_backends:gurobi  -  gurobi  gurobi
-mosek         dep   @MILPSolver/milp_backends:mosek  -  - \
-    @MILPSolver/milp_backends:mosek  - \
+mosek         dep   @MILPSolver/milp_backends:mosek  - \
+    @MILPSolver/milp_backends:mosek  @MILPSolver/milp_backends:mosek  - \
     @MILPSolver/milp_backends:mosek  -  mosek  %ProgramFiles%\Mosek
-scip          dep   @MILPSolver/milp_backends:scip  scip  - \
-    @MILPSolver/milp_backends:scip  - \
+scip          dep   @MILPSolver/milp_backends:scip  scip \
+    @MILPSolver/milp_backends:scip  @MILPSolver/milp_backends:scip  - \
     @MILPSolver/milp_backends:scip  -  scip  %ProgramFiles%\SCIPOptSuite
 highs         dep   @MILPSolver/milp_backends:highs  highs  highs \
     @MILPSolver/milp_backends:highs  -  highs  -  HiGHS  -
-daqp          dep   @MILPSolver/milp_backends:daqp  -  - \
-    @MILPSolver/milp_backends:daqp  -  daqp  -  daqp  -
-qpoases       dep   @MILPSolver/milp_backends:qpoases  -  - \
-    @MILPSolver/milp_backends:qpoases  -  qpoases  -  qpOASES  -
-proxsuite     dep   @MILPSolver/milp_backends:proxsuite  -  - \
-    @MILPSolver/milp_backends:proxsuite  -  proxsuite  -  proxsuite  -
-piqp          dep   @MILPSolver/milp_backends:piqp  -  - \
-    @MILPSolver/milp_backends:piqp  -  piqp  -  piqp  -
+daqp          dep   @MILPSolver/milp_backends:daqp  - \
+    @MILPSolver/milp_backends:daqp  @MILPSolver/milp_backends:daqp  -  daqp \
+    -  daqp  -
+qpoases       dep   @MILPSolver/milp_backends:qpoases  - \
+    @MILPSolver/milp_backends:qpoases  @MILPSolver/milp_backends:qpoases  - \
+    qpoases  -  qpOASES  -
+proxsuite     dep   @MILPSolver/milp_backends:proxsuite  - \
+    @MILPSolver/milp_backends:proxsuite  @MILPSolver/milp_backends:proxsuite \
+    -  proxsuite  -  proxsuite  -
+piqp          dep   @MILPSolver/milp_backends:piqp  - \
+    @MILPSolver/milp_backends:piqp  @MILPSolver/milp_backends:piqp  -  piqp \
+    -  piqp  -
 # the static library of the osqp package of Arch, which MILPSolver prefers,
 # is made of slim LTO objects, which a build without LTO cannot link
-osqp          dep   @MILPSolver/milp_backends:osqp  -  - \
-    @MILPSolver/milp_backends:osqp  -  osqp  -  osqp  -
-qpmad         dep   @MILPSolver/milp_backends:qpmad  -  - \
-    @MILPSolver/milp_backends:qpmad  -  qpmad  -  qpmad  -
+osqp          dep   @MILPSolver/milp_backends:osqp  - \
+    @MILPSolver/milp_backends:osqp  @MILPSolver/milp_backends:osqp  -  osqp \
+    -  osqp  -
+qpmad         dep   @MILPSolver/milp_backends:qpmad  - \
+    @MILPSolver/milp_backends:qpmad  @MILPSolver/milp_backends:qpmad  - \
+    qpmad  -  qpmad  -
 hpipm         dep   @MILPSolver/milp_backends:hpipm  -  - \
     @MILPSolver/milp_backends:hpipm  -  -  -  hpipm  -
 # PETSc, which PERMON needs, is large and is built from its sources
 permon        opt   @MILPSolver/milp_backends:permon  -  - \
     @MILPSolver/milp_backends:permon  -  -  -  permon  -
 # under the GPL, so that a MILPSolver built with it is too
-quadprog      dep   @MILPSolver/milp_backends:quadprog  -  - \
-    @MILPSolver/milp_backends:quadprog  -  quadprog  -  quadprog  -
+quadprog      dep   @MILPSolver/milp_backends:quadprog  - \
+    @MILPSolver/milp_backends:quadprog  @MILPSolver/milp_backends:quadprog  - \
+    quadprog  -  quadprog  -
 # its C interface is built with the Rust toolchain (cargo)
-clarabel      dep   @MILPSolver/milp_backends:clarabel  -  - \
-    @MILPSolver/milp_backends:clarabel  - \
+clarabel      dep   @MILPSolver/milp_backends:clarabel  - \
+    @MILPSolver/milp_backends:clarabel  @MILPSolver/milp_backends:clarabel  - \
     @MILPSolver/milp_backends:clarabel  -  clarabel  clarabel
 pips          dep   @MILPSolver/milp_backends:pips  -  - \
     @MILPSolver/milp_backends:pips  -  -  -  pips-ipmpp  -
@@ -121,19 +138,20 @@ cadical       dep   @SATBlock/sat_solvers:cadical  cadical  - \
 minisat       dep   @SATBlock/sat_solvers:minisat  minisat  - \
     @SATBlock/sat_solvers:minisat  -  minisat-master-keying  -  minisat  -
 # RECORD uses POSIX clocks and 128-bit integers, which MSVC does not have
-record        dep   @BinaryKnapsackBlock/record  -  - \
-    @BinaryKnapsackBlock/record  -  -  -  record  -
+record        dep   @BinaryKnapsackBlock/record  - \
+    @BinaryKnapsackBlock/record  @BinaryKnapsackBlock/record  -  -  -  record \
+    -
 stopt         dep   @SDDPBlock/stopt  stopt  -  @SDDPBlock/stopt  -  stopt \
     SDDPBlock  StOpt  -
-ablemon       dep   @MCFLemonSolver/ablemon  ablemon  - \
+ablemon       dep   @MCFLemonSolver/ablemon  ablemon  @MCFLemonSolver/ablemon \
     @MCFLemonSolver/ablemon  -  ablemon  MCFLemonSolver  abLEMON  -
 libsvm        dep   libsvm-dev  libsvm  -  libsvm  -  libsvm  -  -  -
 liblinear     dep   liblinear-dev  liblinear  -  liblinear  -  liblinear \
     -  -  -
 # the bundle of MiniZinc, which the FlatZincCSPSolver of CSPBlock runs
-flatzinc      dep   @CSPBlock/flatzinc_backends  -  - \
-    @CSPBlock/flatzinc_backends  -  @CSPBlock/flatzinc_backends  - \
-    minizinc  minizinc
+flatzinc      dep   @CSPBlock/flatzinc_backends  - \
+    @CSPBlock/flatzinc_backends  @CSPBlock/flatzinc_backends  - \
+    @CSPBlock/flatzinc_backends  -  minizinc  minizinc
 # the planner that the FastDownwardSolver of PlanningBlock runs, which
 # builds its LP heuristics if it finds CPLEX, installed before it
 fastdownward  dep   @PlanningBlock/fast_downward  -  - \
@@ -154,7 +172,7 @@ mumps         build  libmumps-dev  -  -  -  -  -  -  -  -
 # bzip2, which unpacks the archive of MOSEK
 bzip2         build  bzip2  -  -  +  -  -  -  -  -
 # cargo, which builds the C interface of Clarabel
-rust          build  cargo  -  -  rust  rust-ms  -  -  -  -
+rust          build  cargo  -  rust  rust  rust-ms  -  -  -  -
 # the packages of CaDiCaL and MiniSat, where there are, before their build
 libcadical    build  libcadical-dev  -  -  cadical  -  -  -  -  -
 libminisat    build  -  -  -  minisat  -  -  -  -  -

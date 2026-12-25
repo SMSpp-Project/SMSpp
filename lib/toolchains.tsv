@@ -21,12 +21,17 @@
 #              installers of the modules ("-": the default of CMake, i.e.,    #
 #              with the generator of Visual Studio, its compiler)             #
 #   generator  the generator of CMake ("-": its default; vs: that of the      #
-#              Visual Studio that INSTALL.ps1 finds or installs)              #
+#              Visual Studio that INSTALL.ps1 finds or installs, and          #
+#              vs:<toolset> with the toolset <toolset>, e.g., ClangCL)        #
 #   modules    whether the C++20 modules of SMS++ are built: auto, as the     #
 #              check of SMS++/cmake/CheckModule.cmake says, or off            #
 #   bootstrap  what the script does before installing anything else: xcode,   #
 #              the Command Line Tools of Xcode; vs, the Visual Studio, or its #
-#              Build Tools, with the C++ tools                                #
+#              Build Tools, with the C++ tools; msys2, MSYS2 (by INSTALL.ps1, #
+#              which then runs INSTALL.sh in its shell) and its packages      #
+#              brought up to date; vsclang, the Clang of that Visual Studio   #
+#              and its toolset ClangCL; wsl, the command of INSTALL.sh that   #
+#              installs SMS++ in the distribution of WSL, printed             #
 #   tools      the records of packages.tsv (of role tool) that are installed  #
 #              first, i.e., the compilers and the programs of the build       #
 ###############################################################################
@@ -37,6 +42,10 @@
 # import them
 gcc         linux    -        gcc  g++  -          off      -          \
     gcc,cmake,git,curl
+# Clang on the libstdc++ of GCC, by Ninja, with the clang-scan-deps of
+# clang-tools that the C++20 modules need, and the OpenMP of LLVM
+clang       linux    -        clang  clang++  Ninja  auto     -          \
+    gcc,clang,ninja,cmake,git,curl
 # the Clang of Xcode has no clang-scan-deps, which the C++20 modules need
 appleclang  macos    brew     -    -    -          off      xcode      \
     bash,cmake,git
@@ -44,3 +53,21 @@ appleclang  macos    brew     -    -    -          off      xcode      \
 # their interfaces, while the small one of the check builds
 msvc        windows  vcpkg    -    -    vs         off      vs         \
     git,wget,cmake
+# the Clang of Visual Studio (clang-cl), by its toolset ClangCL, on the ports
+# of vcpkg, which MSVC builds and whose ABI clang-cl shares
+clang-cl    windows  vcpkg    -    -    vs:ClangCL  off     vs,vsclang \
+    git,wget,cmake
+# the GCC of the environment UCRT64 of MSYS2, the one that MSYS2
+# recommends, by Ninja, on the packages of MSYS2: INSTALL.ps1 installs MSYS2
+# where it is not there, and hands over to INSTALL.sh in a shell of the
+# environment, where INSTALL.sh also runs by itself
+ucrt64      windows  msys2    gcc  g++  Ninja      off      msys2      \
+    gcc,ninja,cmake,make,git,pkgconf
+# the Clang of the environment CLANG64 of MSYS2, on its libc++, with the
+# clang-scan-deps of clang-tools-extra and its OpenMP
+clang64     windows  msys2    clang  clang++  Ninja  auto   msys2      \
+    clang,clang-extra,openmp-llvm,ninja,cmake,make,git,pkgconf
+# the distribution of the Windows Subsystem for Linux, where SMS++ installs
+# as on Linux: INSTALL.ps1 prints the command to run there, and builds
+# nothing
+wsl         windows  -        -    -    -          off      wsl        -
