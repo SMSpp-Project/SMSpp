@@ -143,7 +143,8 @@ double BoxSolver::objective_weight( const Objective * obj ) const
 
 int BoxSolver::compute( bool changedvars )
 {
- lock();  // lock the mutex: this is done again inside MILPSolver::compute,
+ // lock the mutex, given back however this ends, the exceptions included
+ std::lock_guard< BoxSolver > held( *this );
 
  if( ! f_Block ) {    // no Block
   f_state = kError;   // that's an error
@@ -297,7 +298,6 @@ int BoxSolver::compute( bool changedvars )
   }
 
  Return_state:
- unlock();  // unlock the mutex
  return( f_state );
 
  }  // end( BoxSolver::compute )

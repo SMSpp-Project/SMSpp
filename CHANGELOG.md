@@ -673,12 +673,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The active locks on the queue of the `Modification` of a `Solver` and on
-  the names of the channels of the `Observer` are given back also when an
-  operation under them throws: a `std::bad_alloc` of the `push_back()` in
-  `Solver::add_Modification()`, or of the `insert()` in
-  `Observer::release_channel_name()`, left the flag set, and every later
-  call spun forever
+- The active lock on the queue of the `Modification` of a `Solver` is
+  given back also when an operation under it throws: a `std::bad_alloc` of
+  the `push_back()` in `Solver::add_Modification()` left the flag set, and
+  every later call spun forever
+
+- `BoxSolver::compute()` holds the mutex of the `Solver` by a
+  `std::lock_guard`, so that the exceptions it throws (an `Objective` with
+  no sense, a group of `Variable` that are not `ColVariable`, an
+  alternative `Objective` of a type it does not support) no longer leave
+  the `Solver` locked; `Misc_unit_test` checks it, and that
+  `get_Solution()` of `Solver` and `CDASolver` neither unlocks a `Block`
+  that it has not locked nor takes one from its owner
 
 - `Block::lock()` and `Block::read_lock()` allocate what they need before
   they take anything: `lock()` the flags of `lock_sub_block()` (which takes

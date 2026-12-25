@@ -7,13 +7,16 @@
  * GroupChange, BoxSolver, UpdateSolver, R3BSolver (also on the LP dual of
  * an AbstractBlock), and what the base Solver class does by itself
  * (registration to a Block, the queue of Modification, the tables of the
- * parameters, the log file), together with the set_par() and get_*_par()
- * that a class of the core which redefines some of them has to keep.
+ * parameters, the log file, the lock of the Block in get_Solution()),
+ * together with the set_par() and get_*_par() that a class of the core
+ * which redefines some of them has to keep.
  *
  * BoxSolver is taken over box LPs and separable box QPs whose optimum is
  * known in closed form, in both senses, and over the two cases where there
  * is no optimum, a box that is empty and a cost pushing towards an infinite
- * bound, against what the Solver interface says has to be answered then.
+ * bound, against what the Solver interface says has to be answered then,
+ * and over a Block with no sense, whose compute() throws and leaves the
+ * Solver unlocked.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -62,6 +65,7 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -1626,6 +1630,120 @@ static void test_Solver_log_file( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A compute() of BoxSolver that throws (here, on a Block whose Objective
+ * has no sense) gives back the mutex of the Solver, which another thread
+ * can then take. */
+
+static void test_BoxSolver_throw_unlocks( void )
+{
+ auto block = block_with_x( 1 );
+ auto slv = new BoxSolver();
+ block->register_Solver( slv );
+
+ expect( throws< std::invalid_argument >( [ & ]() { slv->compute(); } ) ,
+	 "BoxSolver::compute() of a Block with no sense does not throw" );
+ bool taken = false;
+ std::thread probe( [ & ]() {
+  taken = slv->try_lock();
+  if( taken )
+   slv->unlock();
+  } );
+ probe.join();
+ expect( taken , "BoxSolver::compute() that throws leaves the Solver "
+	 "locked" );
+
+ block->unregister_Solver( slv );
+ delete slv;
+ delete block;
+ std::cout << "BoxSolver that throws: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a Solver (or CDASolver) whose solution is x[ 0 ] = 1, and no dual
+
+template< class Base >
+class LockProbe : public Base {
+ public:
+ int compute( bool changedvars = true ) override { return( Base::kOK ); }
+
+ void get_var_solution( Configuration * solc = nullptr ) override {
+  x_of( Base::f_Block )[ 0 ].set_value( 1 );
+  }
+
+ void get_dual_solution( Configuration * solc = nullptr ) { }
+
+ [[nodiscard]] const std::string & private_name( void ) const override {
+  static const std::string name( "LockProbe" );
+  return( name );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/* get_Solution() of Solver and CDASolver locks the Block only if it is not
+ * the owner already, and then gives it back: a Block that the Solver owns
+ * stays owned by it, and a Block that another entity of the same thread
+ * owns, which lock() cannot take, makes it throw std::runtime_error and is
+ * left to that entity, instead of being unlock()-ed by a non-owner. */
+
+template< class Probe >
+static void check_get_Solution_lock( const std::string & what )
+{
+ auto block = block_with_x( 1 );
+ auto slv = new Probe();
+ block->register_Solver( slv );
+
+ // free: locked and given back
+ auto sol = slv->get_Solution();
+ expect( sol && equal( x_of( block )[ 0 ].get_value() , 1 ) ,
+	 what + "::get_Solution() of a free Block gives no solution" );
+ delete sol;
+ int other = 0;
+ expect( block->lock( & other ) ,
+	 what + "::get_Solution() leaves a free Block locked" );
+ block->unlock( & other );
+
+ // owned by the Solver: still owned afterwards
+ assert( block->lock( slv->id() ) );
+ sol = slv->get_Solution();
+ expect( sol , what + "::get_Solution() of an owned Block gives no solution" );
+ delete sol;
+ expect( block->is_owned_by( slv->id() ) ,
+	 what + "::get_Solution() unlocks a Block that its Solver owned" );
+ block->unlock( slv->id() );
+
+ // owned by another entity of this thread: lock() fails
+ assert( block->lock( & other ) );
+ bool refused = false;
+ try {
+  delete slv->get_Solution();
+  }
+ catch( std::runtime_error & ) {
+  refused = true;
+  }
+ catch( std::logic_error & e ) {
+  expect( false , what + "::get_Solution() unlocks a Block it does not "
+	  "own: " + e.what() );
+  }
+ expect( refused , what + "::get_Solution() of a Block it cannot lock "
+	 "does not throw std::runtime_error" );
+ expect( block->is_owned_by( & other ) ,
+	 what + "::get_Solution() takes the Block from its owner" );
+ if( block->is_owned_by( & other ) )
+  block->unlock( & other );
+
+ block->unregister_Solver( slv );
+ delete slv;
+ delete block;
+ }
+
+static void test_get_Solution_lock( void )
+{
+ check_get_Solution_lock< LockProbe< Solver > >( "Solver" );
+ check_get_Solution_lock< LockProbe< CDASolver > >( "CDASolver" );
+ std::cout << "get_Solution() and the lock of the Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1648,6 +1766,8 @@ int main( int argc , char ** argv )
  test_Solver_parameters();
  test_parameter_overloads();
  test_Solver_log_file();
+ test_get_Solution_lock();
+ test_BoxSolver_throw_unlocks();
 
  while( ! given.empty() )
   given.pop_back();
