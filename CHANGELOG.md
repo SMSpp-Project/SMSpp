@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FakeSolver::scoped_lock_Modification_list()`, which returns a
+  `FlagLock` on the list of the `Modification`, given back however its
+  scope is left, also by an exception, in place of the pair
+  `lock_Modification_list()` / `unlock_Modification_list()`, which stays
+
+- `Solver::mod_back()` and `Solver::mods_after()`, protected: the first
+  marks the back of the queue of the `Modification`, the second gives, in
+  one step under the active lock of the queue, those that came after the
+  mark, all of them when an `NBModification` has cleared the queue since
+
+- `FilenamePrefix`, in `SMSTypedefs.h`: a prefix of file names that any
+  thread sets and reads, the reference that `get()` returns staying valid
+  and unchanged after a later `set()`
+
 - `FlagLock`, a scoped active lock on a `std::atomic_flag`, which clears it
   by `unlock()` or however the scope is left, also by an exception
 
@@ -701,6 +715,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- The prefixes of the file names of `Block`, `Configuration`, `Solution`
+  and `State` (`set_filename_prefix()` / `get_filename_prefix()`) are held
+  by a `FilenamePrefix`, so that a thread may set one while others read
+  it: the `std::string` was assigned while other threads could be reading
+  it, and the reference returned by `get_filename_prefix()` changed under
+  them; `Concurrency_test` checks it
+
+- The core takes the list of a `FakeSolver` by the scoped
+  `scoped_lock_Modification_list()`: the lock taken by
+  `lock_Modification_list()` stayed set if an exception left the stretch
+  before `unlock_Modification_list()`; `Concurrency_test` checks that the
+  scoped lock is given back by an exception
 
 - `LagBFunction::put_State()` tells the `Observer` that the linearizations
   of the old global pool are gone, by a `C05FunctionMod` of type

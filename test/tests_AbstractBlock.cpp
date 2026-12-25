@@ -1215,12 +1215,11 @@ class WeightListener : public FakeSolver {
  /// the which() of the BlockWeightMod received, in order
  std::vector< int > received( void ) {
   std::vector< int > w;
-  lock_Modification_list();
+  auto lck = scoped_lock_Modification_list();
   for( auto & mod : get_Modification_list() )
    if( auto bwm = std::dynamic_pointer_cast< BlockWeightMod >( mod ) )
     w.push_back( bwm->which() );
   get_Modification_list().clear();
-  unlock_Modification_list();
   return( w );
   }
  };

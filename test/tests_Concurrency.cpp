@@ -1,0 +1,245 @@
+/*--------------------------------------------------------------------------*/
+/*----------------------- File tests_Concurrency.cpp -----------------------*/
+/*--------------------------------------------------------------------------*/
+/** @file
+ * Unit tests for the pieces of the core that more threads share: the scoped
+ * lock of the list of Modification of a FakeSolver, which is given back also
+ * when an exception leaves its scope; the Modification that came to a
+ * Solver after a mark [see Solver::mods_after()], which are all of the queue
+ * when an NBModification has cleared it, also if as many Modification as
+ * there were before have come after it; the prefix of the file names [see
+ * FilenamePrefix], set by a thread while another one reads it. The threads
+ * are ordered by std::latch, so that each interleaving is the one wanted.
+ *
+ * \author Donato Meoli \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
+ *
+ * \copyright &copy; by Donato Meoli
+ */
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------ INCLUDES ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#include "AbstractBlock.h"
+#include "Configuration.h"
+#include "FakeSolver.h"
+#include "Solution.h"
+
+#include <iostream>
+#include <latch>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+// last, so that the headers above are read as the library was compiled
+#include "TestAssert.h"
+
+/*--------------------------------------------------------------------------*/
+/*-------------------------------- USING -----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+using namespace SMSpp_di_unipi_it;
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------- CLASSES ----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+/// a Modification that only stands in the queue
+
+class PlainMod : public Modification {
+ public:
+  [[nodiscard]] Block * get_Block( void ) const override {
+   return( nullptr );
+   }
+
+  void print( std::ostream & output ) const override {
+   output << "PlainMod";
+   }
+ };
+
+/*--------------------------------------------------------------------------*/
+/// a FakeSolver showing its active lock and the queue after a mark
+
+class ProbeSolver : public FakeSolver {
+ public:
+  /// whether the active lock of the queue is free, left as it was
+  bool queue_free( void ) {
+   if( f_mod_lock.test_and_set( std::memory_order_acquire ) )
+    return( false );
+   f_mod_lock.clear( std::memory_order_release );
+   return( true );
+   }
+
+  using Solver::mod_back;
+  using Solver::mods_after;
+ };
+
+/*--------------------------------------------------------------------------*/
+/*------------------------------ FUNCTIONS ---------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+static sp_Mod plain( void ) { return( std::make_shared< PlainMod >() ); }
+
+/*--------------------------------------------------------------------------*/
+/// the scoped lock of the list of a FakeSolver is given back by an exception
+
+static bool scoped_lock_on_throw( void )
+{
+ ProbeSolver fs;
+ try {
+  auto lck = fs.scoped_lock_Modification_list();
+  if( fs.queue_free() )
+   return( false );
+  throw( std::runtime_error( "out of the scope" ) );
+  }
+ catch( const std::runtime_error & ) {}
+
+ if( ! fs.queue_free() )
+  return( false );
+
+ // the queue takes a Modification, which needs the lock
+ auto mod = plain();
+ fs.add_Modification( mod );
+ auto lck = fs.scoped_lock_Modification_list();
+ return( fs.get_Modification_list().size() == 1 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the Modification after a mark, with the queue changed by another thread:
+/// \p clear says whether it sends an NBModification first
+
+static bool after_the_mark( bool clear )
+{
+ AbstractBlock block;
+ ProbeSolver fs;
+
+ // two old Modification, the second one being the mark
+ for( int i = 0 ; i < 2 ; ++i ) {
+  auto mod = plain();
+  fs.add_Modification( mod );
+  }
+ const auto mark = fs.mod_back();
+
+ // another thread adds, between the mark and the reading, an NBModification
+ // (which clears the queue) and as many Modification as were there before,
+ // or just one Modification
+ std::vector< sp_Mod > sent;
+ std::latch marked( 1 ) , added( 1 );
+ std::thread other( [ & ] {
+  marked.wait();
+  if( clear )
+   sent.push_back( std::make_shared< NBModification >( & block ) );
+  for( int i = 0 ; i < ( clear ? 2 : 1 ) ; ++i )
+   sent.push_back( plain() );
+  for( auto & mod : sent )
+   fs.add_Modification( mod );
+  added.count_down();
+  } );
+
+ marked.count_down();
+ added.wait();
+ other.join();
+
+ return( fs.mods_after( mark ) == sent );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the Modification after the mark of an empty queue are all of them
+
+static bool after_an_empty_mark( void )
+{
+ ProbeSolver fs;
+ const auto mark = fs.mod_back();
+ if( mark )
+  return( false );
+ std::vector< sp_Mod > sent{ plain() , plain() };
+ for( auto & mod : sent )
+  fs.add_Modification( mod );
+ return( fs.mods_after( mark ) == sent );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the reference to a prefix stays valid and unchanged after a set(), and a
+/// value set again is the one kept the first time
+
+static bool prefix_reference( void )
+{
+ FilenamePrefix p;
+ const auto & empty = p.get();
+ if( ! empty.empty() )
+  return( false );
+ p.set( "a/" );
+ const auto & a = p.get();
+ p.set( "b/" );
+ if( ( ! empty.empty() ) || ( a != "a/" ) || ( p.get() != "b/" ) )
+  return( false );
+ p.set( "a/" );
+ return( & p.get() == & a );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the prefixes of Block, Configuration, Solution and State, set by a
+/// thread while this one reads them: each read gives a value that was set
+
+static bool prefix_set_while_read( void )
+{
+ auto set_all = []( const std::string & v ) {
+  Block::set_filename_prefix( std::string( v ) );
+  Configuration::set_filename_prefix( std::string( v ) );
+  Solution::set_filename_prefix( std::string( v ) );
+  State::set_filename_prefix( std::string( v ) );
+  };
+ auto valid = []( const std::string & v ) {
+  return( v.empty() || ( v == "dir_one/" ) || ( v == "dir_two/" ) );
+  };
+
+ const int rounds = 2000;
+ std::latch start( 2 );
+ std::thread setter( [ & ] {
+  start.arrive_and_wait();
+  for( int i = 0 ; i < rounds ; ++i )
+   set_all( ( i % 2 ) ? "dir_two/" : "dir_one/" );
+  } );
+
+ bool ok = true;
+ start.arrive_and_wait();
+ for( int i = 0 ; i < rounds ; ++i ) {
+  const auto & b = Block::get_filename_prefix();
+  const auto & c = Configuration::get_filename_prefix();
+  const auto & s = Solution::get_filename_prefix();
+  const auto & t = State::get_filename_prefix();
+  ok = ok && valid( b ) && valid( c ) && valid( s ) && valid( t );
+  }
+ setter.join();
+
+ // after the join the last value is the one read, and "" is set back
+ ok = ok && ( Block::get_filename_prefix() == "dir_two/" ) &&
+      ( State::get_filename_prefix() == "dir_two/" );
+ set_all( "" );
+ return( ok && Configuration::get_filename_prefix().empty() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*--------------------------------- MAIN -----------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+int main( void )
+{
+ assert( scoped_lock_on_throw() );
+ assert( after_the_mark( true ) );
+ assert( after_the_mark( false ) );
+ assert( after_an_empty_mark() );
+ assert( prefix_reference() );
+ assert( prefix_set_while_read() );
+
+ std::cout << "All tests passed!!" << std::endl;
+
+ return( 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
+/*-------------------- End File tests_Concurrency.cpp ----------------------*/
+/*--------------------------------------------------------------------------*/

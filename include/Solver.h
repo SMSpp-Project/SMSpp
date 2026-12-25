@@ -2400,6 +2400,39 @@ class Solver : public ThinComputeInterface
   v_mod.clear();  // clear all Modification
   }
 
+/*--------------------------------------------------------------------------*/
+ /// returns the back sp_Mod on the Modification queue, nullptr if empty
+ /** The returned sp_Mod marks the point of the queue up to which the
+  * Modification are old: mods_after() gives those that came after it. */
+
+ sp_Mod mod_back( void ) {
+  FlagLock lck( f_mod_lock );
+  return( v_mod.empty() ? sp_Mod() : v_mod.back() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// returns the sp_Mod of the queue that came after \p mark
+ /** Returns, in order and without removing them, the sp_Mod of the queue
+  * that came after \p mark, as returned by an earlier mod_back(): those
+  * after it if it is still in the queue, all of them if it is not (an
+  * NBModification has cleared the queue since, see add_Modification()) or
+  * if it is nullptr (the queue was empty). The queue is read in one step
+  * under its active lock, so that the answer is right whatever the other
+  * threads have added or cleared in between, which a count of the queue
+  * taken at two moments is not: an NBModification followed by as many
+  * Modification as were there before leaves the length as it was. This
+  * assumes that, between the two calls, nothing but add_Modification()
+  * and push_back() changes the queue, as is the case while the Solver is
+  * in compute() and is the only one removing from it. */
+
+ std::vector< sp_Mod > mods_after( const sp_Mod & mark ) {
+  FlagLock lck( f_mod_lock );
+  auto it = mark ? std::find( v_mod.begin() , v_mod.end() , mark )
+                 : v_mod.end();
+  it = ( it == v_mod.end() ) ? v_mod.begin() : std::next( it );
+  return( std::vector< sp_Mod >( it , v_mod.end() ) );
+  }
+
 /** @} ---------------------------------------------------------------------*/
 /** @name Protected methods for handling static fields
  *

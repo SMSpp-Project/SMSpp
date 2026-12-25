@@ -1075,20 +1075,22 @@ State * State::new_State( const netCDF::NcGroup & group )
 
 /*--------------------------------------------------------------------------*/
 
-std::string & state_filename_prefix()
+// the prefix, set and read from any thread [see FilenamePrefix]
+
+static FilenamePrefix & state_filename_prefix( void )
 {
- static std::string prefix;
+ static FilenamePrefix prefix;
  return( prefix );
  }
 
 void State::set_filename_prefix( std::string && prefix )
 {
- state_filename_prefix() = std::move( prefix );
+ state_filename_prefix().set( std::move( prefix ) );
  }
 
 const std::string & State::get_filename_prefix()
 {
- return( state_filename_prefix() );
+ return( state_filename_prefix().get() );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -19,8 +19,8 @@
 ##############################################################################
 
 # module name
-NAME = AbstractBlock_test BlockLock_test AbstractPath_test ColVariable_test \
-	ReducedCost_test Configuration_unit_test Group_test \
+NAME = AbstractBlock_test BlockLock_test Concurrency_test AbstractPath_test \
+	ColVariable_test ReducedCost_test Configuration_unit_test Group_test \
 	BlockModification_unit_test Objective_unit_test Constraint_unit_test \
 	ConeConstraint_unit_test LinearConstraint_unit_test C05SumFunction_test \
 	Function_test LinearFunction_test DQuadFunction_test QuadFunction_test \
@@ -95,6 +95,9 @@ $(DIR)/AbstractBlock_test: $(MOBJ) $(DIR)/tests_AbstractBlock.o
 
 $(DIR)/BlockLock_test: $(MOBJ) $(DIR)/tests_BlockLock.o
 	$(CC) -o $@ $(DIR)/tests_BlockLock.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/Concurrency_test: $(MOBJ) $(DIR)/tests_Concurrency.o
+	$(CC) -o $@ $(DIR)/tests_Concurrency.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/AbstractPath_test: $(MOBJ) $(DIR)/tests_AbstractPath.o
 	$(CC) -o $@ $(DIR)/tests_AbstractPath.o $(MOBJ) $(MLIB) $(SW)
@@ -182,6 +185,9 @@ $(DIR)/tests_AbstractBlock.o: $(DIR)/tests_AbstractBlock.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_BlockLock.o: $(DIR)/tests_BlockLock.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/tests_Concurrency.o: $(DIR)/tests_Concurrency.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_AbstractPath.o: $(DIR)/tests_AbstractPath.cpp $(MH)

@@ -352,6 +352,8 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::smspp_terminate;
 
  // SMSTypedefs.h
+ using SMSpp_di_unipi_it::FilenamePrefix;
+ using SMSpp_di_unipi_it::FlagLock;
  using SMSpp_di_unipi_it::Inf;
  using SMSpp_di_unipi_it::KD_Vec_List_p_Const;
  using SMSpp_di_unipi_it::KD_Vec_List_p_Var;

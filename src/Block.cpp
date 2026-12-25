@@ -1243,20 +1243,22 @@ Block::MF_qry_dbl2_map & Block::queries_dbl2_factory( void )
 
 /*--------------------------------------------------------------------------*/
 
-std::string & block_filename_prefix( void )
+// the prefix, set and read from any thread [see FilenamePrefix]
+
+static FilenamePrefix & block_filename_prefix( void )
 {
- static std::string prefix;
+ static FilenamePrefix prefix;
  return( prefix );
  }
 
 void Block::set_filename_prefix( std::string && prefix )
 {
- block_filename_prefix() = std::move( prefix );
+ block_filename_prefix().set( std::move( prefix ) );
  }
 
 const std::string & Block::get_filename_prefix( void )
 {
- return( block_filename_prefix() );
+ return( block_filename_prefix().get() );
  }
 
 /*--------------------------------------------------------------------------*/

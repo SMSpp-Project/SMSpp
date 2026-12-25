@@ -372,6 +372,47 @@ class FlagLock {
   bool f_held = true;         ///< true until the flag is cleared
  };
 
+/*--------------------------------------------------------------------------*/
+/// a global prefix of file names, set and read from any thread
+/** The prefix that Block, Configuration, Solution and State put before the
+ * name of the files they read and write [see Block::set_filename_prefix()]
+ * is held here. Each value set is kept, in a std::list that never shrinks
+ * and holds each value once, and the current one is published by an atomic
+ * pointer, so that the reference that get() returns stays valid and
+ * unchanged also if set() is called afterwards, from any thread; set() takes
+ * a std::mutex, get() takes nothing. The values set during a run are few, so
+ * that keeping them all costs nothing. */
+
+class FilenamePrefix {
+ public:
+  FilenamePrefix( void ) = default;
+
+  FilenamePrefix( const FilenamePrefix & ) = delete;
+  FilenamePrefix & operator=( const FilenamePrefix & ) = delete;
+
+  /// makes \p prefix the current prefix
+  void set( std::string && prefix ) {
+   std::lock_guard< std::mutex > guard( f_mutex );
+   auto it = std::find( v_values.begin() , v_values.end() , prefix );
+   if( it == v_values.end() ) {
+    v_values.push_back( std::move( prefix ) );
+    it = std::prev( v_values.end() );
+    }
+   p_current.store( & *it , std::memory_order_release );
+   }
+
+  /// the current prefix, valid for the whole life of the object
+  [[nodiscard]] const std::string & get( void ) const {
+   return( *p_current.load( std::memory_order_acquire ) );
+   }
+
+ private:
+  std::mutex f_mutex;                         ///< taken by set()
+  std::list< std::string > v_values{ "" };    ///< all the values set
+  std::atomic< const std::string * > p_current{ & v_values.front() };
+  ///< the current value, one of v_values
+ };
+
 } // end( namespace SMS_di_unipi_it )
 
 /*--------------------------------------------------------------------------*/

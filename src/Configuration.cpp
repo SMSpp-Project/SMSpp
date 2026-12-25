@@ -954,20 +954,22 @@ void SimpleConfiguration< std::map< std::string , Configuration * >
 
 /*--------------------------------------------------------------------------*/
 
-std::string & config_filename_prefix( void )
+// the prefix, set and read from any thread [see FilenamePrefix]
+
+static FilenamePrefix & config_filename_prefix( void )
 {
- static std::string prefix;
+ static FilenamePrefix prefix;
  return( prefix );
  }
 
 void Configuration::set_filename_prefix( std::string && prefix )
 {
- config_filename_prefix() = std::move( prefix );
+ config_filename_prefix().set( std::move( prefix ) );
  }
 
 const std::string & Configuration::get_filename_prefix( void )
 {
- return( config_filename_prefix() );
+ return( config_filename_prefix().get() );
  }
 
 /*--------------------------------------------------------------------------*/

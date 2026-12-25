@@ -281,20 +281,22 @@ Solution * Solution::new_Solution( const netCDF::NcGroup & group )
 
 /*--------------------------------------------------------------------------*/
 
-std::string & solution_filename_prefix( void )
+// the prefix, set and read from any thread [see FilenamePrefix]
+
+static FilenamePrefix & solution_filename_prefix( void )
 {
- static std::string prefix;
+ static FilenamePrefix prefix;
  return( prefix );
  }
 
 void Solution::set_filename_prefix( std::string && prefix )
 {
- solution_filename_prefix() = std::move( prefix );
+ solution_filename_prefix().set( std::move( prefix ) );
  }
 
 const std::string & Solution::get_filename_prefix( void )
 {
- return( solution_filename_prefix() );
+ return( solution_filename_prefix().get() );
  }
 
 /*--------------------------------------------------------------------------*/

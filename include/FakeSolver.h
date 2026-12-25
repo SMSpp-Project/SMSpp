@@ -105,12 +105,31 @@ class FakeSolver : public Solver {
   * once it has done with the Modification whatever she wants to.
   *
   * Because this is done externally, methods are provided to expose the
-  * internal atomic flag that is supposed to protect the list. */
+  * internal atomic flag that is supposed to protect the list: the scoped
+  * lock of scoped_lock_Modification_list() is the one to use, since it is
+  * given back however its scope is left, also by an exception. */
 
  Lst_sp_Mod & get_Modification_list() { return( v_mod ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// a scoped lock of the list of Modification
+ /** Returns a FlagLock holding the active lock of the list of Modification,
+  * which is given back when the FlagLock is destroyed or its unlock() is
+  * called, also if an exception leaves its scope:
+  *
+  *     auto lck = fs.scoped_lock_Modification_list();
+  *     for( auto & mod : fs.get_Modification_list() ) ...
+  *     fs.get_Modification_list().clear(); */
+
+ [[nodiscard]] FlagLock scoped_lock_Modification_list( void ) {
+  return( FlagLock( f_mod_lock ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// ensure that the list of Modification is locked, only return when it is
+ /** The lock has to be given back by unlock_Modification_list() on every
+  * way out, an exception included: scoped_lock_Modification_list() does
+  * that by itself. */
 
  void lock_Modification_list() {
   // try to acquire lock, spin on failure
