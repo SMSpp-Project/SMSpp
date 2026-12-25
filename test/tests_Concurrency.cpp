@@ -8,8 +8,12 @@
  * Solver after a mark [see Solver::mods_after()], which are all of the queue
  * when an NBModification has cleared it, also if as many Modification as
  * there were before have come after it; the prefix of the file names [see
- * FilenamePrefix], set by a thread while another one reads it. The threads
- * are ordered by std::latch, so that each interleaving is the one wanted.
+ * FilenamePrefix], set by a thread while another one reads it; the Solver
+ * registered and unregistered with a Block, and whether anyone listens to
+ * it, changed by a thread while another one issues Modification of a son
+ * of the Block [see Block::register_Solver()]. The threads are ordered by
+ * std::latch, so that each interleaving is the one wanted, but where many
+ * rounds run at once, and then only what any interleaving gives is checked.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -223,6 +227,97 @@ static bool prefix_set_while_read( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the number of the Modification in the queue of \p fs
+
+static std::size_t queued( ProbeSolver & fs )
+{
+ auto lck = fs.scoped_lock_Modification_list();
+ return( fs.get_Modification_list().size() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a Solver registered with a Block by another thread gets the Modification
+/// that this thread then issues in a son, and none once unregistered
+
+static bool register_by_another_thread( void )
+{
+ AbstractBlock father;
+ auto son = new AbstractBlock( & father );
+ father.add_nested_Block( son );
+ ProbeSolver fs;
+
+ std::latch registered( 1 ) , issued( 1 ) , unregistered( 1 );
+ std::thread other( [ & ] {
+  father.register_Solver( & fs );
+  registered.count_down();
+  issued.wait();
+  father.unregister_Solver( & fs );
+  unregistered.count_down();
+  } );
+
+ registered.wait();
+ bool ok = son->anyone_there();
+ son->add_Modification( plain() );
+ ok = ok && ( queued( fs ) == 1 );
+ issued.count_down();
+
+ unregistered.wait();
+ other.join();
+ const auto before = queued( fs );
+ ok = ok && ( ! son->anyone_there() );
+ son->add_Modification( plain() );
+ return( ok && ( queued( fs ) == before ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a thread registers and unregisters a Solver with a Block, or tells a
+/// son of it that someone listens from above and then that no one does,
+/// many times, while this one issues Modification of the son: no
+/// Modification is passed more than once, and at the end no one listens
+
+static bool register_while_issued( bool toggle )
+{
+ AbstractBlock father;
+ auto son = new AbstractBlock( & father );
+ father.add_nested_Block( son );
+ ProbeSolver fs;
+ if( toggle )
+  son->register_Solver( & fs );
+
+ const int rounds = 2000;
+ std::latch start( 2 );
+ std::thread other( [ & ] {
+  start.arrive_and_wait();
+  for( int i = 0 ; i < rounds ; ++i )
+   if( toggle ) {
+    son->anyone_there( true );
+    son->anyone_there( false );
+    }
+   else {
+    father.register_Solver( & fs , i % 2 );
+    father.unregister_Solver( & fs );
+    }
+  } );
+
+ start.arrive_and_wait();
+ for( int i = 0 ; i < rounds ; ++i ) {
+  son->add_Modification( plain() );
+  ( void ) son->concerned();
+  }
+ other.join();
+
+ bool ok = ( queued( fs ) <= std::size_t( rounds ) ) &&
+           father.get_registered_solvers().empty();
+ if( toggle ) {
+  // the Solver of the son gets all of them, the son stays listened to
+  ok = ok && ( queued( fs ) == std::size_t( rounds ) ) &&
+       son->anyone_there();
+  son->unregister_Solver( & fs );
+  }
+ return( ok && ( ! son->anyone_there() ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -234,6 +329,9 @@ int main( void )
  assert( after_an_empty_mark() );
  assert( prefix_reference() );
  assert( prefix_set_while_read() );
+ assert( register_by_another_thread() );
+ assert( register_while_issued( false ) );
+ assert( register_while_issued( true ) );
 
  std::cout << "All tests passed!!" << std::endl;
 

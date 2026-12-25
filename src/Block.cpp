@@ -709,19 +709,21 @@ bool Block::is_sol_optimal( Solution * sol , Configuration * optc )
 
 void Block::anyone_there( bool isthere )
 {
+ // the flag and the sons change under the lock of the registered Solver,
+ // so that a Solver registered meanwhile sees them [see register_Solver()]
+ std::scoped_lock lck( f_Solver_mutex );
+
  if( isthere ) {              // somebody is listening to father now
-  if( f_at )                  // it was already so
+  if( f_at.exchange( true ) ) // it was already so (now I know it anyway)
    return;                    // nothing changes
-  f_at = true;                // now I know it
   if( ! v_Solver.empty() )    // but my sons don't care because there
    return;                    // was already someone listening to me
   for( auto el : v_Block )    // now someone is listening to all my sons
    el->anyone_there( true );
   }
  else {                       // nobody is listening to father now
-  if( ! f_at )                // it was already so
+  if( ! f_at.exchange( false ) )  // it was already so (now I know it)
    return;                    // nothing changes
-  f_at = false;               // now I know it
   if( ! v_Solver.empty() )    // but my sons don't care because there
    return;                    // is still someone listening to me
   for( auto el : v_Block )    // now no one is listening to all my sons
@@ -734,8 +736,11 @@ void Block::anyone_there( bool isthere )
 Modification::ModConcern Block::concerned( void ) const
 {
  Modification::ModConcern c = concerned_by();
- for( auto slvr : v_Solver )
-  c |= slvr->concerned_by();
+ if( f_any_Solver.load( std::memory_order_acquire ) ) {
+  std::scoped_lock lck( f_Solver_mutex );
+  for( auto slvr : v_Solver )
+   c |= slvr->concerned_by();
+  }
  if( f_Block )
   c |= f_Block->concerned();
  return( c );
@@ -755,9 +760,12 @@ bool Block::variable_ops_taken_whole( void ) const
 
  if( ! whole( concerned_by() ) )
   return( false );
- for( auto slvr : v_Solver )
-  if( ! whole( slvr->concerned_by() ) )
-   return( false );
+ if( f_any_Solver.load( std::memory_order_acquire ) ) {
+  std::scoped_lock lck( f_Solver_mutex );
+  for( auto slvr : v_Solver )
+   if( ! whole( slvr->concerned_by() ) )
+    return( false );
+  }
  return( f_Block ? f_Block->variable_ops_taken_whole() : true );
 
  }  // end( Block::variable_ops_taken_whole )
@@ -845,8 +853,11 @@ void Block::add_Modification( sp_Mod mod , ChnlName chnl )
   f_Block->add_Modification( mod , chnl );    // pass it above (on chnl)
 
  // the Solver, if any, that read the kind of the Modification are passed
- // it as well [see Solver::concerned_by()]
- if( ! v_Solver.empty() ) {
+ // it as well [see Solver::concerned_by()], under the lock of the list, so
+ // that a Solver unregistered meanwhile by another thread is not passed it
+ // once out of the list [see register_Solver()]
+ if( f_any_Solver.load( std::memory_order_acquire ) ) {
+  std::scoped_lock lck( f_Solver_mutex );
   for( Solver * slv : v_Solver )
    if( mod->is_of_concern_to( slv->concerned_by() ) )
     slv->add_Modification( mod );

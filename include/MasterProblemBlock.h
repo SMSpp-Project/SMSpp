@@ -127,6 +127,18 @@
  * it only manipulates the MP at the Block/Modification level and triggers
  * compute() on the [MILP]Solver attached to the MasterProblemBlock.
  *
+ * The MasterProblemBlock is not locked while its tree changes (the easy
+ * inner Block and the Block of the hard components that configure() and
+ * clear() add and remove, the hosted Block of set_hosted_Block()): all this
+ * is done by the thread of the algorithm that owns it, which is also the
+ * only one that runs the Solver attached to it, between two of its
+ * compute(); a lock() would also take the inner and the hosted Block,
+ * which that algorithm may hold already. What other threads may do at the
+ * same time is to issue Modification of the inner and of the hosted Block,
+ * which reach the MasterProblemBlock through their father, and to register
+ * Solver with them: whether anyone listens to them is safe to change while
+ * they do [see Block::register_Solver()].
+ *
  * For the underlying theory and notation, the reader is referred to:
  *
  *  A. Frangioni, E. Gorgone "Generalized Bundle Methods for Sum-Functions

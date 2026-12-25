@@ -2059,6 +2059,7 @@ class BendersBFunction : public C05Function , public Block {
 
  [[nodiscard]] Modification::ModConcern concerned( void ) const override {
   auto c = concerned_by();
+  std::scoped_lock lck( f_Solver_mutex );
   for( auto slvr : v_Solver )
    c |= slvr->concerned_by();
   return( c );

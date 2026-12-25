@@ -1345,7 +1345,7 @@ class PolyhedralFunctionBlock : public AbstractBlock
   // someone is listening if the PolyhedralFunctionBlock has any Solver
   // directly attached, or it has a father Block and the father says so
 
-  if( ( ! v_Solver.empty() ) ||
+  if( f_any_Solver.load( std::memory_order_acquire ) ||
       ( get_f_Block() && get_f_Block()->anyone_there_for( *mod ) ) )
    AbstractBlock::add_Modification( mod , chnl );
   }

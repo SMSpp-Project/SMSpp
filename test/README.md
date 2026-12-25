@@ -37,7 +37,9 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   `std::latch`: the scoped lock of the list of a `FakeSolver`, given back
   when an exception leaves its scope; `Solver::mods_after()`, which gives
   all the queue when an `NBModification` has cleared it after the mark;
-  the prefixes of the file names, set by a thread while another reads them.
+  the prefixes of the file names, set by a thread while another reads them;
+  the `Solver`s registered with a `Block`, and whether anyone listens to
+  it, changed by a thread while another issues `Modification`s of a son.
 - `ColVariable_test` covers `Variable` and `ColVariable`.
 - `ReducedCost_test` covers `reduced_cost()`, on dual values written by hand
   from a known optimal dual solution: a linear program, as a minimization

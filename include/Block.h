@@ -5862,10 +5862,13 @@ class Block : public Observer {
  /// returns true if there is any Solver "listening to this Block"
  /** Returns true if there is any Solver "listening to this Block", which
   * means either registered to this Bock or registered to any ancestor
-  * (father, father of father, ...) of this Block. */
+  * (father, father of father, ...) of this Block. It may be called while
+  * other threads register or unregister Solver with the Block or with its
+  * ancestors [see register_Solver()]. */
 
  bool anyone_there( void ) const override {
-  return( f_at || ( ! v_Solver.empty() ) );
+  return( f_at.load( std::memory_order_acquire ) ||
+          f_any_Solver.load( std::memory_order_acquire ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6046,7 +6049,9 @@ class Block : public Observer {
 
  /// reading the list of (pointers to) currently registered Solvers
  /** Method for reading the list of (pointers to) the Solvers currently
-  * registered with the Block. */
+  * registered with the Block. The list is read without the lock that
+  * protects it [see register_Solver()], hence not while other threads
+  * register or unregister Solver with the Block. */
 
  c_Lst_Solver & get_registered_solvers( void ) const { return( v_Solver ); }
 
@@ -6060,29 +6065,42 @@ class Block : public Observer {
   *
   * By default the new Solver (pointer) is pushed to the back of the list of
   * registered Solver, unless \p tofront is set to true, in which case it is
-  * pushed to the front. */
+  * pushed to the front.
+  *
+  * The list of the registered Solver is changed under a lock of its own,
+  * under which the sons are also told whether anyone is listening to them
+  * and add_Modification() passes the Modification to the Solver; hence
+  * Solver can be registered and unregistered while other threads issue
+  * Modification of the Block. Solver::set_Block() is called outside that
+  * lock. */
 
  virtual void register_Solver( Solver * newSolver , bool tofront = false ) {
   if( ! newSolver )
    throw( std::invalid_argument( "registering nullptr Solver" ) );
 
-  if( v_Solver.empty() ) {    // this is the first Solver listening to me
-   if( ! f_at ) {             // and no one was listening from above already
-    for( auto el : v_Block )  // now someone is listening to all my sons
-     el->anyone_there( true );
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   if( v_Solver.empty() ) {    // this is the first Solver listening to me
+    if( ! f_at ) {             // and no one was listening from above already
+     for( auto el : v_Block )  // now someone is listening to all my sons
+      el->anyone_there( true );
+     }
     }
-   }
-  else {                      // there are other Solver listening to me
-   auto it = find( v_Solver.begin(), v_Solver.end(), newSolver );
-   if( it != v_Solver.end() )  // the Solver is already there
-    return;                    // silently return
+   else {                      // there are other Solver listening to me
+    auto it = find( v_Solver.begin(), v_Solver.end(), newSolver );
+    if( it != v_Solver.end() )  // the Solver is already there
+     return;                    // silently return
+    }
    }
 
   newSolver->set_Block( this );
+
+  std::scoped_lock lck( f_Solver_mutex );
   if( tofront )
    v_Solver.push_front( newSolver );
   else
    v_Solver.push_back( newSolver );
+  f_any_Solver.store( true , std::memory_order_release );
 
   // set_Block() may have had sub-Block constructed (say, by generating the
   // abstract representation), and those know nothing yet
@@ -6094,26 +6112,28 @@ class Block : public Observer {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// removing all Solver from the set of those currently registered
  /** Clear all the list of registered Solver in one blow. If \p deleteold is
-  * true, then the Solver are also deleted. */
+  * true, then the Solver are also deleted, once out of the list, so that
+  * no other thread passes them a Modification any longer [see
+  * register_Solver()]. */
 
  virtual void unregister_Solvers( bool deleteold = true ) {
-  if( v_Solver.empty() )  // no registered Solver
-   return;                // nothing to do
+  Lst_Solver old;
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   if( v_Solver.empty() )  // no registered Solver
+    return;                // nothing to do
+   old = v_Solver;
+   }
+
+  for( auto slvr : old )
+   slvr->set_Block( nullptr );
+
+  for( auto slvr : old )
+   erase_Solver( slvr );
 
   if( deleteold )
-   for( auto slvr : v_Solver ) {
-    slvr->set_Block( nullptr );
+   for( auto slvr : old )
     delete slvr;
-   }
-  else
-   for( auto slvr : v_Solver )
-    slvr->set_Block( nullptr );
-
-  v_Solver.clear();
-
-  if( ! f_at )                 // nobody is listening from above
-   for( auto el : v_Block )    // now no one is listening to all my sons
-    el->anyone_there( false );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6123,28 +6143,22 @@ class Block : public Observer {
   * nothing is done (and no warning is issued); otherwise the vector of
   * registered Solver is shortened by one, and the remaining solvers (if any)
   * are shifted in the obvious way. If \p deleteold is true, then the
-  * Solver is also deleted. Note that the Block calls
+  * Solver is also deleted, once out of the list [see unregister_Solvers()].
+  * Note that the Block calls
   * Solver::set_Block( nullptr ) to the Solver that is un-registered, which is
   * why the converse is not done (see Solver.h). Note that the method is
   * virtual because derived classes may have to do more. */
 
  virtual void unregister_Solver( Solver * oldSolver ,
                                  bool deleteold = false ) {
-  auto it = find( v_Solver.begin() , v_Solver.end() , oldSolver );
-  if( it == v_Solver.end() )  // the Solver is not there
-   return;                    // silently return
-
-  oldSolver->set_Block( nullptr );
-  if( deleteold )
-   delete oldSolver;
-  v_Solver.erase( it );
-
-  if( v_Solver.empty() && ( ! f_at ) ) {
-   // this was the last solver listening to me, and nobody is listening
-   // from above
-   for( auto el : v_Block )    // now no one is listening to all my sons
-    el->anyone_there( false );
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   auto it = find( v_Solver.begin() , v_Solver.end() , oldSolver );
+   if( it == v_Solver.end() )  // the Solver is not there
+    return;                    // silently return
    }
+
+  guts_of_unregister_Solver( oldSolver , deleteold );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -6171,7 +6185,7 @@ class Block : public Observer {
  virtual void unregister_Solver( c_Lst_Solver_it it ,
                                  bool deleteold = false ) {
   // cast away const-ness and call the protected version
-  unregister_Solver( v_Solver.erase( it , it ) , deleteold );
+  guts_of_unregister_Solver( *it , deleteold );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -8317,16 +8331,40 @@ class Block : public Observer {
 
  virtual void unregister_Solver( Lst_Solver_it it ,
                                  bool deleteold = false ) {
-  ( *it )->set_Block( nullptr );  // unregister the Block in the Solver
-  if( deleteold )
-   delete *it;
-  v_Solver.erase( it );  // erase the solver from its position in the list
+  guts_of_unregister_Solver( *it , deleteold );
+  }
 
-  if( v_Solver.empty() && ( ! f_at ) ) {
-   // this was the last solver listening to me, and nobody is listening
-   // from above
-   for( auto el : v_Block )    // now no one is listening to all my sons
-    el->anyone_there( false );
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// unregisters a Solver that is in the list, deleting it if so asked
+
+ void guts_of_unregister_Solver( Solver * oldSolver , bool deleteold ) {
+  oldSolver->set_Block( nullptr );  // unregister the Block in the Solver
+  erase_Solver( oldSolver );
+  if( deleteold )
+   delete oldSolver;
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// takes a Solver out of the list of the registered ones, under the lock
+ /** Takes \p oldSolver out of v_Solver under f_Solver_mutex, and tells the
+  * sons that no one is listening to them any longer if it was the last
+  * Solver and no one is listening from above; nothing is done if
+  * \p oldSolver is not there. */
+
+ void erase_Solver( Solver * oldSolver ) {
+  std::scoped_lock lck( f_Solver_mutex );
+  auto it = find( v_Solver.begin() , v_Solver.end() , oldSolver );
+  if( it == v_Solver.end() )
+   return;
+  v_Solver.erase( it );
+
+  if( v_Solver.empty() ) {
+   f_any_Solver.store( false , std::memory_order_release );
+   if( ! f_at )
+    // this was the last solver listening to me, and nobody is listening
+    // from above
+    for( auto el : v_Block )    // now no one is listening to all my sons
+     el->anyone_there( false );
    }
   }
 
@@ -8335,10 +8373,14 @@ class Block : public Observer {
 
  virtual void replace_Solver( Solver * newSolver , Lst_Solver_it it ,
                               bool deleteold = false ) {
-  ( *it )->set_Block( nullptr );
+  auto oldSolver = *it;
+  oldSolver->set_Block( nullptr );
+  {
+   std::scoped_lock lck( f_Solver_mutex );
+   ( *it ) = newSolver;
+   }
   if( deleteold )
-   delete *it;
-  ( *it ) = newSolver;
+   delete oldSolver;
   newSolver->set_Block( this );
   }
 
@@ -8483,7 +8525,19 @@ class Block : public Observer {
  Lst_Solver v_Solver;
  ///< list of pointers to the registered Solvers with this Block
 
- bool f_at;  ///< true if there is any Solver "listening" to this Block
+ std::atomic< bool > f_at;
+ ///< true if there is any Solver "listening" to an ancestor of this Block
+
+ std::atomic< bool > f_any_Solver = false;
+ ///< true if v_Solver is not empty, read without f_Solver_mutex
+
+ mutable std::mutex f_Solver_mutex;
+ ///< the lock of v_Solver
+ /** v_Solver is changed, and read by add_Modification() and concerned(),
+  * under this lock, and so are the calls of anyone_there( bool ) that a
+  * change of the registered Solver makes to the sons. It is only ever taken
+  * from a Block to its sons, never upwards, and the only methods of a
+  * Solver called under it are add_Modification() and concerned_by(). */
 
  std::string f_name;            ///< the string name of the Block
 

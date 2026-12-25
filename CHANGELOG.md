@@ -730,6 +730,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BlockSolverConfig` is applied then, as the ones of
   `LagrangianDualSolver`; `LagBFunction_unit_test` checks it
 
+- The `Solver`s registered with a `Block` (`v_Solver`), and whether
+  anyone listens to it from above (`f_at`, now a `std::atomic< bool >`),
+  can be changed by a thread while others issue `Modification`s of the
+  `Block` or of its sons: `register_Solver()`, `unregister_Solver()`,
+  `unregister_Solvers()` and `replace_Solver()` change the list under a
+  mutex of the `Block`, which `add_Modification()` and `concerned()` take
+  to read it, and `anyone_there()` reads two atomic flags; before, the
+  list and the flag were read with no lock while other threads, as those
+  of `BendersDecompositionSolver` and the `anyone_there( false / true )`
+  of `MasterProblemBlock` on the inner `Block` it shares, wrote them. A
+  `Solver` that is unregistered and deleted is now deleted once out of the
+  list, so that no other thread passes it a `Modification` any longer;
+  `Concurrency_test` checks it
+
 - The prefixes of the file names of `Block`, `Configuration`, `Solution`
   and `State` (`set_filename_prefix()` / `get_filename_prefix()`) are held
   by a `FilenamePrefix`, so that a thread may set one while others read
