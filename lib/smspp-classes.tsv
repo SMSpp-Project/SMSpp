@@ -80,7 +80,8 @@ FASTQPAMILPSolver MILPSolver MILPSolver milp - - -
 FASTQPARelaxationSolver MILPSolver MILPSolver milp - - -
 FASTQPARelaxationSolverState MILPSolver MILPSolver milp - - -
 FakeCDASolver LagrangianDualSolver LagrangianDualSolver lds MILPSolver - -
-FastDownwardSolver PlanningBlock PlanningBlock - MCFBlock fastdownward:run -
+FastDownwardSolver PlanningBlock PlanningBlock planning MCFBlock \
+    fastdownward:run -
 FlatZincCSPSolver CSPBlock CSPBlock csp - flatzinc:run -
 FrankWolfeSolver FrankWolfeSolver FrankWolfeSolver frankwolfe - - -
 FumeroTV SubGradSolver SubGradSolver subgrad - - -
@@ -302,11 +303,11 @@ PIPSMILPSolver MILPSolver PIPSMILPSolver milp - pips -
 PIQPMILPSolver MILPSolver PIQPMILPSolver milp - piqp -
 ParallelBundleSolver BundleSolver BundleSolver bundle MILPSolver - -
 ParallelSDDPSolver SDDPBlock SDDPBlock sddp StochasticBlock stopt -
-PlanningBlock PlanningBlock PlanningBlock - MCFBlock - -
-PlanningBlockChange PlanningBlock PlanningBlock - MCFBlock - -
-PlanningRelaxationSolver PlanningBlock PlanningBlock - MCFBlock - -
-PlanningSearchSolver PlanningBlock PlanningBlock - MCFBlock - -
-PlanningStepChange PlanningBlock PlanningBlock - MCFBlock - -
+PlanningBlock PlanningBlock PlanningBlock planning MCFBlock - -
+PlanningBlockChange PlanningBlock PlanningBlock planning MCFBlock - -
+PlanningRelaxationSolver PlanningBlock PlanningBlock planning MCFBlock - -
+PlanningSearchSolver PlanningBlock PlanningBlock planning MCFBlock - -
+PlanningStepChange PlanningBlock PlanningBlock planning MCFBlock - -
 Polyak SubGradSolver SubGradSolver subgrad - - -
 PrimalProximalHeur LagrangianDualSolver LagrangianDualSolver lds MILPSolver - -
 ProxQPMILPSolver MILPSolver ProxQPMILPSolver milp - proxsuite -
