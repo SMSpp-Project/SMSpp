@@ -833,6 +833,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `smspp_copy_runtime()` copies, with the DLLs of a program built against
+  an installed core, the map of the classes of the installation into the
+  subdirectory `smspp` of the directory of the program, where the copy of
+  the core looks for it: on Windows, `SMSpp_resolve_class()` found no map,
+  which is in `<libdir>/smspp`, for a program with the core copied next to
+  it, and said nothing on a class of a module that is not there
+  (`PluginBuildDir_test`).
+
 - The core built alone as a DLL (`BUILD_SHARED_LIBS`, out of the umbrella)
   exports all its symbols (`CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS`, as the
   umbrella sets it), so that MSVC writes its import library `SMS++.lib`:

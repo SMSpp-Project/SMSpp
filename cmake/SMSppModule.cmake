@@ -19,8 +19,9 @@
 #     directory and of those below it link whole the static libraries they    #
 #     link, for the same reason;                                              #
 #   - smspp_copy_runtime(<target>) copies next to <target> the DLLs it needs, #
-#     where there are any, and makes a program depend on smspp_plugins, the   #
-#     target that builds all the plugins;                                     #
+#     where there are any (with the map of the classes of an installed core,  #
+#     in smspp), and makes a program depend on smspp_plugins, the target that #
+#     builds all the plugins;                                                 #
 #   - smspp_plugin(<target> [EXPORT <set>]) makes the shared library <target> #
 #     a plugin, which a program loads when it asks the factory for one of     #
 #     its classes, and SMSpp_PLUGIN_DIR is where the build tree has them;     #
@@ -234,9 +235,15 @@ function(smspp_copy_runtime target)
     endif ()
     set(_dlls $<TARGET_RUNTIME_DLLS:${target}>)
     set(_script ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SMSppCopyRuntime.cmake)
+    # the map of the classes of an installed core goes with its DLL, which
+    # reads it in the subdirectory smspp of its own directory
+    set(_map "")
+    if (SMSpp_CLASS_MAP AND (EXISTS "${SMSpp_CLASS_MAP}"))
+        set(_map "-DSMSpp_MAP=${SMSpp_CLASS_MAP};")
+    endif ()
     add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "$<$<BOOL:${_dlls}>:${CMAKE_COMMAND};\
--DSMSpp_FILES=$<JOIN:${_dlls},?>;\
+-DSMSpp_FILES=$<JOIN:${_dlls},?>;${_map}\
 -DSMSpp_DESTINATION=$<TARGET_FILE_DIR:${target}>;-P;${_script}>"
             COMMAND_EXPAND_LISTS
             VERBATIM)

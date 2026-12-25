@@ -10,7 +10,9 @@
 # - the probe built from SOURCE against the core installed from CORE into a   #
 #   directory out of the tree, as a package recipe does, which does not;      #
 #   there, the one built from CLASSMAP_SOURCE says that the core is the       #
-#   package of conda only if a record of conda-meta lists its library;        #
+#   package of conda only if a record of conda-meta lists its library, and,   #
+#   on Windows, reads the map of the classes next to a copy of the core that  #
+#   smspp_copy_runtime() puts next to it;                                     #
 # - the probe built against the core of SOURCE_ROOT configured in             #
 #   <root>/build with prefix <root>, built and installed, as INSTALL.sh does, #
 #   which reads the table of <root>/build, and refuses it where others may    #
@@ -89,7 +91,9 @@ list(APPEND _gen "-DCMAKE_CXX_COMPILER=${CXX}" "-DCMAKE_BUILD_TYPE=${CONFIG}"
      "-DCMAKE_SHARED_LINKER_FLAGS=${LDFLAGS}")
 
 # builds in dir the probe against the core installed in prefix, and gives
-# its program in the variable out (from the source given after it, if any)
+# its program in the variable out (from the source given after it, if any);
+# on Windows, with a copy of the core next to it if _copy is set
+set(_copy OFF)
 function(_build_probe prefix dir out)
     set(_src "${SOURCE}")
     if (ARGN)
@@ -102,11 +106,12 @@ find_package(SMS++ REQUIRED)
 add_executable(probe \"${_src}\")
 target_link_libraries(probe PRIVATE SMS++::SMS++)
 smspp_keep_modules()
-if (NOT WIN32)
+if (NOT WIN32 OR ${_copy})
     smspp_copy_runtime(probe)
 endif ()
 ")
-    if (CMAKE_HOST_WIN32)
+    set(ENV{PATH} "${_path}")
+    if (CMAKE_HOST_WIN32 AND (NOT _copy))
         file(TO_NATIVE_PATH "${prefix}/bin" _core)
         set(ENV{PATH} "${_core};${_path}")
     endif ()
@@ -163,6 +168,15 @@ if (NOT STATIC)
     file(WRITE "${_meta}/libsmspp-0-0.json"
          "{ \"name\": \"libsmspp\", \"files\": [ ${_files} ] }\n")
     _conda("which the package of conda does not have")
+    # on Windows, a program with a copy of the core next to it reads the
+    # map that smspp_copy_runtime() copies with it
+    if (CMAKE_HOST_WIN32)
+        set(_copy ON)
+        _build_probe("${_work}/prefix" "${_work}/classmap-copy" _exe
+                     "${CLASSMAP_SOURCE}")
+        set(_copy OFF)
+        _conda("which this SMS\\+\\+ does not have")
+    endif ()
 endif ()
 
 # the layout of INSTALL.sh: the tree in the prefix, which holds the probe
