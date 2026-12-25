@@ -673,6 +673,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagBFunction::put_State()` tells the `Observer` that the linearizations
+  of the old global pool are gone, by a `C05FunctionMod` of type
+  `GlobalPoolRemoved` and an empty `which()`, when the pool had any, and
+  not when it was empty, as it did: a `BundleSolver` given back a `State`
+  was told only of the additions, and kept in its bundle the
+  linearizations of the pool that the `State` had replaced;
+  `LagBFunction_unit_test` checks it
+
 - `test/makefile`, which builds with the makefiles the unit tests of the
   core that `test/CMakeLists.txt` builds, each from its `tests_*.cpp` (the
   folder had only `makefile-Module` and `ClassFactory/makefile`)

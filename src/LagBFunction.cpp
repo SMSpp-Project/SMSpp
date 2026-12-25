@@ -1901,7 +1901,7 @@ void LagBFunction::put_State( const State & state )
  // copy the important linearization information
  zLC = s.zLC;
 
- bool gpempty = ( f_max_glob > 0 );
+ bool gpempty = ( f_max_glob == 0 );
  Subset Addd;
 
  // first void the current global pool
@@ -2005,7 +2005,7 @@ void LagBFunction::put_State( State && state )
  // move the important linearization information
  zLC = std::move( s.zLC );
 
- bool gpempty = ( f_max_glob > 0 );
+ bool gpempty = ( f_max_glob == 0 );
  Subset Addd;
 
  // first void the current global pool

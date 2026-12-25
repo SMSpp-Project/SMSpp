@@ -2857,10 +2857,18 @@ class LagBFunction : public C05Function , public Block
  State * get_State( void ) const override;
 
 /*--------------------------------------------------------------------------*/
+ /// puts back the global pool of the State in place of the current one
+ /** The global pool of the given LagBFunctionState replaces the current
+  * one. If there is an Observer, a C05FunctionMod of type GlobalPoolRemoved
+  * and an empty which() (all the linearizations) is issued if the current
+  * global pool had any linearization, followed by one of type
+  * GlobalPoolAdded with the names of those that the State brings in, if
+  * any. */
 
  void put_State( const State & state ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// as put_State( const State & ), moving what the State owns
 
  void put_State( State && state ) override;
 

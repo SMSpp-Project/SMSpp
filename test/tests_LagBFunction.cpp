@@ -14,8 +14,9 @@
  * against it. The tests go over what happens to the Lagrangian term when it
  * is empty, when it is removed all at once and then given again, and when
  * it is set twice, over the Modification that these changes issue, over the
- * points where the minimizer is not unique, and over the copy of the global
- * pool that a State holds.
+ * points where the minimizer is not unique, over the copy of the global
+ * pool that a State holds, and over the Modification that put_State()
+ * issues when it replaces a global pool that is full or empty.
  *
  * A LagBFunction with intInnrSlvr -1 is checked not to use the Solver the
  * inner Block has, and to take as inner Solver the first one that the
@@ -581,6 +582,84 @@ static void test_state_copy( void )
   }
 
  std::cout << "State copy of the global pool: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* put_State() of a State holding one linearization, the global pool having
+ * one (full) or none: with an Observer, the linearizations of the old pool
+ * are told gone by a C05FunctionMod of type GlobalPoolRemoved and an empty
+ * which() if the pool had any, and not otherwise, before the one of type
+ * GlobalPoolAdded of those the State brings in; checked for both
+ * put_State(), with a const and a moved State. */
+
+static void test_state_pool_Mods( bool full , bool move )
+{
+ const std::string who = std::string( full ? " (full pool" : " (empty pool" )
+                         + ( move ? ", moved State)" : ")" );
+ Fixture f;
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.lbf->set_par( C05Function::intGPMaxSz , 2 );
+ f.observe();
+
+ f.set_y( { 2 , 0.5 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ assert( f.lbf->has_linearization() );
+ double g[ 2 ];          // read from the Solver: the one to be stored
+ f.lbf->get_linearization_coefficients( g );
+ f.lbf->store_linearization( 0 , eNoMod );
+ auto state = f.lbf->get_State();
+ assert( state );
+
+ if( full ) {           // another linearization in the place of the first
+  f.set_y( { -3 , -1 } );
+  assert( f.lbf->compute() == Solver::kOK );
+  assert( f.lbf->has_linearization() );
+  f.lbf->get_linearization_coefficients( g );
+  f.lbf->store_linearization( 1 , eNoMod );
+  f.lbf->delete_linearization( 0 , eNoMod );
+  assert( f.lbf->is_linearization_there( 1 ) );
+  }
+ else
+  f.lbf->delete_linearization( 0 , eNoMod );
+
+ f.fake->get_Modification_list().clear();
+ if( move )
+  f.lbf->put_State( std::move( *state ) );
+ else
+  f.lbf->put_State( *state );
+ delete state;
+
+ int removed = -1;      // position of the GlobalPoolRemoved of all
+ int added = -1;        // position of the GlobalPoolAdded of { 0 }
+ int pos = 0;
+ for( const auto & mod : f.fake->get_Modification_list() ) {
+  if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) ) {
+   if( ( cm->type() == C05FunctionMod::GlobalPoolRemoved ) &&
+       cm->which().empty() && ( removed < 0 ) )
+    removed = pos;
+   if( ( cm->type() == C05FunctionMod::GlobalPoolAdded ) &&
+       ( cm->which() == Subset( { 0 } ) ) && ( added < 0 ) )
+    added = pos;
+   }
+  ++pos;
+  }
+
+ expect( f.lbf->is_linearization_there( 0 ) &&
+         ( ! f.lbf->is_linearization_there( 1 ) ) ,
+	 "put_State() does not give back the global pool of the State" + who );
+ if( full )
+  expect( removed >= 0 , "put_State() does not tell that the linearizations "
+	  "of the old global pool are gone" + who );
+ else
+  expect( removed < 0 , "put_State() tells that the linearizations of an "
+	  "empty global pool are gone" + who );
+ expect( added >= 0 , "put_State() does not tell the linearization that "
+	 "the State brings in" + who );
+ if( full && ( removed >= 0 ) && ( added >= 0 ) )
+  expect( removed < added , "put_State() tells the removal after the "
+	  "addition" + who );
+
+ std::cout << "Modification of put_State()" << who << ": done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2272,6 +2351,9 @@ int main( int argc , char ** argv )
  test_set_dual_pairs_twice();
  test_values_and_kinks();
  test_state_copy();
+ for( bool full : { false , true } )
+  for( bool move : { false , true } )
+   test_state_pool_Mods( full , move );
  test_stopped_inner_Solver();
  test_no_inner_Solver();
  test_default_LPMaxSz();
