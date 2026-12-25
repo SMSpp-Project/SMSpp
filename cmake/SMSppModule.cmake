@@ -10,6 +10,11 @@
 #     call SMSpp_force_load_<name>() (<name> is <target> if none is given),   #
 #     so that every linker keeps the library, whose classes register          #
 #     themselves in the factories from static objects that nothing names;     #
+#     the first call of a module also defines <module>_all (<module> is the   #
+#     PROJECT_NAME of the module), which builds every library and program of  #
+#     the module but those of its test/ directory, i.e., what its install     #
+#     rules install, so that cmake --build <build> --target <module>_all and  #
+#     cmake --install <build>/<module> install the whole module;              #
 #   - smspp_keep_modules() makes the programs and libraries of the calling    #
 #     directory and of those below it link whole the static libraries they    #
 #     link, for the same reason;                                              #
@@ -94,6 +99,45 @@ namespace {
             $<INSTALL_INTERFACE:${_dest}/${_file}>)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${_file} DESTINATION ${_dest})
     _smspp_module_plugin(${target})
+    if (NOT TARGET ${PROJECT_NAME}_all)
+        add_custom_target(${PROJECT_NAME}_all)
+        cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY \
+                [[${PROJECT_SOURCE_DIR}]] CALL _smspp_module_all \
+                [[${PROJECT_NAME}_all]] [[${PROJECT_SOURCE_DIR}]])")
+    endif ()
+endfunction()
+
+# the libraries and programs of dir and of the directories below it, but
+# test/ and those left out of all, in out
+function(_smspp_module_targets dir out)
+    set(_found ${${out}})
+    get_property(_targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach (_t IN LISTS _targets)
+        get_target_property(_type ${_t} TYPE)
+        get_target_property(_out ${_t} EXCLUDE_FROM_ALL)
+        if ((_type MATCHES "_LIBRARY$" OR _type STREQUAL "EXECUTABLE")
+                AND NOT _type STREQUAL "INTERFACE_LIBRARY" AND NOT _out)
+            list(APPEND _found ${_t})
+        endif ()
+    endforeach ()
+    get_property(_dirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+    foreach (_d IN LISTS _dirs)
+        get_filename_component(_name "${_d}" NAME)
+        get_property(_out DIRECTORY "${_d}" PROPERTY EXCLUDE_FROM_ALL)
+        if (NOT _name STREQUAL "test" AND NOT _out)
+            _smspp_module_targets("${_d}" _found)
+        endif ()
+    endforeach ()
+    set(${out} ${_found} PARENT_SCOPE)
+endfunction()
+
+# at the end of the directory of the module, when its targets are defined
+function(_smspp_module_all target dir)
+    set(_targets "")
+    _smspp_module_targets("${dir}" _targets)
+    if (_targets)
+        add_dependencies(${target} ${_targets})
+    endif ()
 endfunction()
 
 # ----- Keeping the static libraries ---------------------------------------- #

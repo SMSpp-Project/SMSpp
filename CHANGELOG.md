@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the target `<module>_all`, which the first `smspp_keep_module()` of a
+  module defines [see `cmake/SMSppModule.cmake`]: it builds every library
+  and program of the module but those of its `test/` directory, i.e., what
+  its install rules install, so that `cmake --build <build> --target
+  <module>_all` followed by `cmake --install <build>/<module>` installs the
+  whole module, as whoever adds a module to an installed core needs
+
+- `smspp-pins.tsv`, installed in `<libdir>/smspp` next to the map of the
+  classes and copied next to it in the build tree: the path, the URL of the
+  repository and the commit pinned of each submodule of the umbrella that
+  built the core, written by `cmake/SMSppPins.cmake` out of the gitlinks
+  when the umbrella is a checkout of git, and copied otherwise from the one
+  that `packaging/tarball.sh` of the umbrella puts at the root of a tarball;
+  a core built out of the umbrella has none
+
 - `NcLock`, in `SMSnetCDF.h`: a scope in which this thread alone calls the
   netCDF library, by one recursive mutex of the whole program, to be held
   by any code that reads or writes netCDF where other threads may do the

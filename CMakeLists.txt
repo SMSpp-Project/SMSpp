@@ -273,11 +273,43 @@ configure_file(lib/smspp-classes.tsv
         "${SMSpp_PLUGIN_DIR}/smspp/smspp-classes.tsv" COPYONLY)
 configure_file(lib/channels.tsv
         "${SMSpp_PLUGIN_DIR}/smspp/channels.tsv" COPYONLY)
+
 if (NOT PROJECT_IS_TOP_LEVEL)
     # a tree of the umbrella, which builds a module by its option
     set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
             COMPILE_DEFINITIONS SMSpp_UMBRELLA_TREE)
 endif ()
+
+# The pins of the umbrella, i.e., the URL of each module and the commit that
+# the umbrella pins, next to the map: written out of the gitlinks when the
+# umbrella is a checkout of git, copied from the file that
+# packaging/tarball.sh puts in a tarball, which has no .git, and missing
+# when the core is built out of the umbrella [see cmake/SMSppPins.cmake].
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SMSppPins.cmake)
+get_filename_component(_smspp_umbrella "${PROJECT_SOURCE_DIR}/.." ABSOLUTE)
+set(_smspp_pins "${SMSpp_PLUGIN_DIR}/smspp/smspp-pins.tsv")
+if (EXISTS "${_smspp_umbrella}/.gitmodules")
+    file(STRINGS "${_smspp_umbrella}/.gitmodules" _paths
+            REGEX "^[ \t]*path[ \t]*=[ \t]*SMS\\+\\+[ \t]*$")
+    find_program(GIT_EXECUTABLE git)
+endif ()
+if (_paths AND GIT_EXECUTABLE)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${_smspp_umbrella}"
+            rev-parse --show-prefix OUTPUT_VARIABLE _prefix
+            OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _git ERROR_QUIET)
+endif ()
+if (_paths AND GIT_EXECUTABLE AND _git STREQUAL "0" AND _prefix STREQUAL "")
+    smspp_write_pins("${_smspp_umbrella}" "${_smspp_pins}")
+elseif (EXISTS "${_smspp_umbrella}/smspp-pins.tsv")
+    configure_file("${_smspp_umbrella}/smspp-pins.tsv" "${_smspp_pins}"
+            COPYONLY)
+else ()
+    file(REMOVE "${_smspp_pins}")
+endif ()
+unset(_paths)
+unset(_prefix)
+unset(_git)
+
 # the type of the build of the core, which the line gives to cmake --build
 # and --install, so that a generator of several configurations builds the
 # module as the core
@@ -358,13 +390,16 @@ install(TARGETS ${modName} smspp_plugin_names
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # .so .dylib
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}) # .lib
 
-# Install the map of the classes and the channels, in the subdirectory smspp
-# of the one of the tables of the plugins, with the tables of the umbrella
-# that the installers of the modules read, whose names are too generic for
-# LIBDIR
+# Install the map of the classes, the channels and the pins, in the
+# subdirectory smspp of the one of the tables of the plugins, with the tables
+# of the umbrella that the installers of the modules read, whose names are
+# too generic for LIBDIR
 install(FILES lib/smspp-classes.tsv lib/channels.tsv lib/deps.tsv
         lib/packages.tsv lib/toolchains.tsv
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/smspp)
+if (EXISTS "${_smspp_pins}")
+    install(FILES "${_smspp_pins}" DESTINATION ${CMAKE_INSTALL_LIBDIR}/smspp)
+endif ()
 
 # Install the module, whose interface is compiled again by each importer
 if (SMSpp_BUILD_MODULE)
