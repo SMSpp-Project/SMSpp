@@ -9,9 +9,10 @@
 # tree of the umbrella, built as CONFIG), as one of the core alone, or as one #
 # that a static core is linked into (if STATIC): a class of a module that is  #
 # not built, as a Block, as a Solver, in a file and twice; the class of a     #
-# target that a built module lacks; a module with no package, and the         #
-# packages of some channels; a class that the map has not, one whose record   #
-# is not safe, and Solver::has_Solver(), which write nothing.                 #
+# target that a built module lacks, which needs an external at build time and #
+# one at run time; a module with no package, and the packages of some         #
+# channels; a class that the map has not, two whose records are not safe, and #
+# Solver::has_Solver(), which write nothing.                                  #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -27,7 +28,9 @@ SMSppTestBlock SMSppTestModule SMSppTestModule smspptest - - -
 SMSppTestSolver SMSppTestModule SMSppTestModule smspptest - - -
 SMSppTestBuiltSolver SMSppTestBuilt SMSppTestBuilt smsppbuilt - - -
 SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend smsppbuilt - \\
-    highs -
+    highs,gurobi:run -
+SMSppTestUnsafeSolver SMSppTestModule SMSppTestModule smspptest - \\
+    gurobi:ru;n -
 SMSppTestNoPackageBlock SMSppTestNoPackage SMSppTestNoPackage - - - private
 SMSppTestUnsafeBlock SMSppTest;Module SMSppTestModule smspptest - - -
 ")
@@ -108,13 +111,15 @@ _line(_l SMSppTestSolver SMSppTestModule SMSppTestModule FALSE "")
 _check(solver SMSppTestSolver "thrown" "${_l}")
 
 # the class of a target that a built module lacks
-_line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE highs)
+_line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE
+      "highs, gurobi at run time")
 _check(solver SMSppTestBackendSolver "thrown" "${_l}")
 
-# a class that the map has not, one whose record has a field that cannot
+# a class that the map has not, two whose records have a field that cannot
 # go into a command, and has_Solver(), which say nothing
 _check(block SMSppNoSuchBlock "thrown" "")
 _check(block SMSppTestUnsafeBlock "thrown" "")
+_check(solver SMSppTestUnsafeSolver "thrown" "")
 _check(has SMSppTestSolver "false" "")
 
 # the channels, which a static core does not look at

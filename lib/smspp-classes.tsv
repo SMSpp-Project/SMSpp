@@ -5,7 +5,8 @@
 # when its factories do not hold a class, which module has it and how to get  #
 # it [see SMSpp_resolve_class() in SMSFactory.h]. Written by                  #
 # packaging/gen_class_map.py of the umbrella out of the sources of the        #
-# modules, which also checks it: do not edit it. A record is a line, which    #
+# modules, which also checks it, and proposed by its workflow Class map when  #
+# a module adds or removes a class: do not edit it. A record is a line, which #
 # goes on in the next one when it ends with "\", with the fields separated    #
 # by blanks ("-" for an empty one, "," between the items of a list):          #
 #                                                                             #
@@ -17,7 +18,9 @@
 #              [see packaging/modules.py], - if it has no package             #
 #   needs      the modules that the module needs                              #
 #   externals  the dependencies that the class needs, by the names of         #
-#              packages.tsv                                                   #
+#              packages.tsv, as <name>:run if it needs it only at run time    #
+#              (its target is built without it, and the class finds it when   #
+#              it is used)                                                    #
 #   access     private if the repository of the module is not public          #
 ###############################################################################
 ACNetworkBlock UCBlock UCBlock ucblock - - -
@@ -39,7 +42,7 @@ BundleSolver BundleSolver BundleSolver bundle MILPSolver - -
 BundleSolverML BundleSolver BundleSolverML bundle MILPSolver torch -
 BundleSolverState BundleSolver BundleSolver bundle MILPSolver - -
 COMBOBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
-CPXMILPSolver MILPSolver CPXMILPSolver milp - cplex -
+CPXMILPSolver MILPSolver CPXMILPSolver milp - cplex:run -
 CSPBlock CSPBlock CSPBlock csp - - -
 CSPBlockChange CSPBlock CSPBlock csp - - -
 CSSCScenarioReductionSolver ScenarioReductionSolver ScenarioReductionSolver \
@@ -77,11 +80,11 @@ FASTQPAMILPSolver MILPSolver MILPSolver milp - - -
 FASTQPARelaxationSolver MILPSolver MILPSolver milp - - -
 FASTQPARelaxationSolverState MILPSolver MILPSolver milp - - -
 FakeCDASolver LagrangianDualSolver LagrangianDualSolver lds MILPSolver - -
-FastDownwardSolver PlanningBlock PlanningBlock - MCFBlock - -
-FlatZincCSPSolver CSPBlock CSPBlock csp - - -
+FastDownwardSolver PlanningBlock PlanningBlock - MCFBlock fastdownward:run -
+FlatZincCSPSolver CSPBlock CSPBlock csp - flatzinc:run -
 FrankWolfeSolver FrankWolfeSolver FrankWolfeSolver frankwolfe - - -
 FumeroTV SubGradSolver SubGradSolver subgrad - - -
-GRBMILPSolver MILPSolver GRBMILPSolver milp - gurobi -
+GRBMILPSolver MILPSolver GRBMILPSolver milp - gurobi:run -
 GeneralizedAssignmentBlock GeneralizedAssignmentBlock \
     GeneralizedAssignmentBlock gab BinaryKnapsackBlock - -
 GreedyRelaxationBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock \
@@ -310,7 +313,8 @@ ProxQPMILPSolver MILPSolver ProxQPMILPSolver milp - proxsuite -
 QPMADMILPSolver MILPSolver QPMADMILPSolver milp - qpmad -
 QPOASESMILPSolver MILPSolver QPOASESMILPSolver milp - qpoases -
 QuadProgMILPSolver MILPSolver QuadProgMILPSolver milp - quadprog -
-RECORDBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
+RECORDBinaryKnapsackSolver BinaryKnapsackBlock BinaryKnapsackBlock bkb - \
+    record -
 RepairGeneralizedAssignmentSolver GeneralizedAssignmentBlock \
     GeneralizedAssignmentBlock gab BinaryKnapsackBlock - -
 SATBlock SATBlock SATBlock sat - - -
