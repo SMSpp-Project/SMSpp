@@ -26,6 +26,7 @@ ACNetworkData UCBlock UCBlock ucblock - - -
 BDMinQuadSolver BDMinQuadSolver BDMinQuadSolver - - - private
 BatteryUnitBlock UCBlock UCBlock ucblock - - -
 BatteryUnitBlockSolution UCBlock UCBlock ucblock - - -
+BatteryUnitDPSolver UCBlock UCBlock ucblock - - -
 BendersDecompositionSolver BendersDecompositionSolver \
     BendersDecompositionSolver bds - - -
 BinaryKnapsackBlock BinaryKnapsackBlock BinaryKnapsackBlock bkb - - -
