@@ -97,9 +97,13 @@ void Solver::set_Block( Block * block )
    }
   }
 
- if( f_Block )           // was attached to some Block
-  v_mod.clear();         // any pending Modification was about the old
-                         // Block, so it is now irrelevant
+ if( f_Block ) {         // was attached to some Block
+  // any pending Modification was about the old Block, so it is now
+  // irrelevant; the queue is cleared under its active lock, since other
+  // threads may still push into it
+  FlagLock lck( f_mod_lock );
+  v_mod.clear();
+  }
 
  f_Block = block;        // this is the new Block now
  }
