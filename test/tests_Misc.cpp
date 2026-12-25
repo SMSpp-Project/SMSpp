@@ -1109,13 +1109,16 @@ static ComputeConfig * read_cfg( const std::string & text )
  return( dynamic_cast< ComputeConfig * >( Configuration::deserialize( is ) ) );
  }
 
-static void test_R3BSolver( void )
+/// min x_0 - 2 x_1 , 0 <= x_0 <= 2 , -1 <= x_1 <= 1, whose R3 Block is a
+/// mirror of it; box gets its BoxConstraint
+
+static MirroredBlock * mirrored_box_LP( std::vector< BoxConstraint > * & box )
 {
  auto block = new MirroredBlock;
  block->add_static_variable( *kept( new std::vector< ColVariable >( 2 ) ) ,
 			     "x" );
  auto & x = x_of( block );
- auto box = kept( new std::vector< BoxConstraint >( 2 ) );
+ box = kept( new std::vector< BoxConstraint >( 2 ) );
  block->add_static_constraint( *box , "box" );
  const std::vector< double > lb = { 0 , -1 } , ub = { 2 , 1 };
  for( Index j = 0 ; j < 2 ; ++j ) {
@@ -1128,6 +1131,13 @@ static void test_R3BSolver( void )
 				      new LinearFunction( std::move( cp ) ) ) );
  obj->set_sense( Objective::eMin , eNoMod );
  block->set_objective( obj , eNoMod );
+ return( block );
+ }
+
+static void test_R3BSolver( void )
+{
+ std::vector< BoxConstraint > * box = nullptr;
+ auto block = mirrored_box_LP( box );
 
  // no extra Configuration: no R3 Block, nothing to compute
  auto slv = new R3BSolver();
@@ -1208,6 +1218,85 @@ static void test_R3BSolver( void )
  delete block;
 
  std::cout << "R3BSolver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The R3 Block is made while the original Block is read_lock()-ed by the
+ * R3BSolver: if another thread holds the Block, set_ComputeConfig() waits
+ * for it to be given back before copying it; if another entity of this
+ * thread holds it, the R3 Block cannot be made and std::runtime_error is
+ * thrown; if the identity of the R3BSolver holds it, nothing is taken and
+ * the R3 Block is made. */
+
+static void test_R3BSolver_lock( void )
+{
+ std::vector< BoxConstraint > * box = nullptr;
+ auto block = mirrored_box_LP( box );
+ auto slv = new R3BSolver();
+ block->register_Solver( slv );
+ auto cfg = read_cfg( r3bs_cfg );
+ assert( cfg );
+
+ // another thread holds the Block: the R3 Block waits for it
+ {
+  int other = 0;
+  std::atomic< bool > held = false , release = false , done = false;
+  std::thread w( [ & ]() {
+   const bool got = block->lock( & other );
+   held = true;
+   while( ! release )
+    std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+   if( got )
+    block->unlock( & other );
+   } );
+  while( ! held )
+   std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+  std::thread m( [ & ]() {
+   slv->set_ComputeConfig( cfg );
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+  const bool waited = ( ! done ) && ( slv->get_R3B() == nullptr );
+  release = true;
+  w.join();
+  m.join();
+  expect( waited , "R3BSolver: the R3 Block waits for the Block held by "
+	  "another thread" );
+  assert( slv->get_R3B() && ( slv->compute() == Solver::kOK ) );
+  assert( equal( slv->get_lb() , -2 ) );
+  }
+
+ // another entity of this thread holds the Block: no R3 Block, and the
+ // Block is left as it was
+ {
+  int other = 0;
+  assert( block->lock( & other ) );
+  const bool refused = throws< std::runtime_error >( [ & ]() {
+   slv->set_ComputeConfig( cfg ); } );
+  const bool still = block->is_owned_by( & other );
+  block->unlock( & other );
+  expect( refused && ( slv->get_R3B() == nullptr ) , "R3BSolver: the R3 "
+	  "Block is made while the Block is held in this thread" );
+  expect( still , "R3BSolver: the lock of the Block is not left as found" );
+  }
+
+ // the identity of the R3BSolver holds the Block: the R3 Block is made
+ assert( block->lock( slv->id() ) );
+ slv->set_ComputeConfig( cfg );
+ const bool owned = block->is_owned_by( slv->id() );
+ block->unlock( slv->id() );
+ expect( slv->get_R3B() && owned , "R3BSolver: the R3 Block is not made "
+	 "under the lock of its own identity" );
+ assert( slv->compute() == Solver::kOK );
+ ( *box )[ 1 ].set_rhs( 3 );
+ assert( ( slv->compute() == Solver::kOK ) && equal( slv->get_lb() , -6 ) );
+
+ delete cfg;
+ block->unregister_Solver( slv );
+ delete slv;
+ delete block;
+
+ std::cout << "R3BSolver under the lock of the Block: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1815,6 +1904,7 @@ int main( int argc , char ** argv )
  test_BoxSolver_not_separable();
  test_UpdateSolver();
  test_R3BSolver();
+ test_R3BSolver_lock();
  test_R3BSolver_dual();
  test_Solver_registration();
  test_Solver_Modification_queue();

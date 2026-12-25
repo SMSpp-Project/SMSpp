@@ -116,7 +116,8 @@ namespace SMSpp_di_unipi_it
  * all the Solver that the BlockSolverConfig has registered to it, when it
  * is detached from the Block or deleted. The Modification issued by the
  * original Block before the R3 Block is made are not needed, as the R3
- * Block is made from the current state of the original Block.
+ * Block is made from the current state of the original Block, which is
+ * read_lock()-ed meanwhile [see make_R3B()].
  *
  * A Modification that the original Block does not map [see the return
  * value of Block::map_forward_Modification()] is ignored, as it is in
@@ -438,6 +439,14 @@ public:
 /*--------------------------------------------------------------------------*/
 
  /// makes the R3 Block and attaches the Solver to it, if all is there
+ /** The R3 Block is made, BlockConfig-ured and given its Solver while the
+  * original Block is read_lock()-ed with the identity of R3BSolver [see
+  * Solver::id()], unless R3BSolver owns it already, so that no other thread
+  * changes the original Block while it is copied, nor maps a Modification
+  * of it into an R3 Block not yet complete; std::runtime_error is thrown if
+  * the lock cannot be taken, which happens at once if another entity of
+  * the same thread has lock()-ed the original Block, or one of its
+  * ancestors. */
 
  void make_R3B( void );
 

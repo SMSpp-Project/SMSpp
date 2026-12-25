@@ -735,6 +735,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `R3BSolver` makes the R3 `Block`, `BlockConfig`-ures it and registers its
+  `Solver` while the original `Block` is `read_lock()`-ed with the identity
+  of the `Solver` (nothing is taken if it owns the `Block` already), since
+  another thread changing the `Block` meanwhile raced with the copy, or
+  mapped its `Modification` into an R3 `Block` not yet complete;
+  `std::runtime_error` is thrown if the lock cannot be taken, as when
+  another entity of the same thread holds the `Block`
+
 - `MasterProblemBlock` changes the father of an easy inner `Block` and of
   the hosted `Block`, when it registers them and when it gives them back,
   under the lock of that `Block`, since whoever changes it in another
