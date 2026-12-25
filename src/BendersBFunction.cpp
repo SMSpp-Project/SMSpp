@@ -1266,6 +1266,11 @@ void BendersBFunction::push_parameters( Solver * solver )
  if( has_idx_pars() )
   name_idx_pars( solver );
 
+ // the log before the parameters, which may name another one
+ // [see set_inner_log()]
+ if( f_inner_log_set && ( ! same_solver( solver ) ) )
+  solver->set_log( f_inner_log );
+
  add_scaled_parameters();
 
  // a new Solver gets them all, the same one only what has changed: f_CC is

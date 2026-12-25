@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by any code that reads or writes netCDF where other threads may do the
   same
 
+- `BendersBFunction::set_inner_log()` and `get_inner_log()`: the log
+  stream of the `Solver` of the inner `Block`, given to the current one and
+  to each new one by the first `compute()` that uses it, as in
+  `LagBFunction`; a caller that gives the log to the `Solver` of the inner
+  `Block` before then could not reach it (`BendersBFunction_unit_test`)
+
 - `LagBFunction::set_inner_log()` and `get_inner_log()`: the log stream
   of the inner `Solver`, given to the current one, if no `BlockSolverConfig`
   of `set_lazy_inner_BlockSolverConfig()` is still to be applied, and to

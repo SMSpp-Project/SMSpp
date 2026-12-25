@@ -151,8 +151,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   parameters of the Solver of the sub-Block given before it is there, by
   name and by index, kept when `intSolverIndex` changes and set after the
   `BlockSolverConfig` of a `ComputeConfig` (read from `BBFCfg-Box.txt`,
-  with `BoxBSCfg.txt`); and a changed constant of the Objective of the
-  sub-Block, which moves the global pool by its exact shift.
+  with `BoxBSCfg.txt`); the log of `set_inner_log()`, which reaches a
+  Solver registered later and a new one; and a changed constant of the
+  Objective of the sub-Block, which moves the global pool by its exact
+  shift.
 - `BranchingRule_unit_test` covers the components of `BranchingRule.h`
   against values computed by hand: the features of the candidates, the
   product score of strong branching (ties, empty children, both senses, its

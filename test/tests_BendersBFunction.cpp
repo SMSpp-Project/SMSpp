@@ -66,6 +66,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1707,6 +1708,53 @@ static void test_parameters_new_Solver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// reads the log of any Solver [see Solver::set_log()]
+
+struct LogOf : public Solver {
+ static std::ostream * of( Solver * s ) {
+  return( s->*( & LogOf::f_log ) );
+  }
+ };
+
+/* The log given to set_inner_log() before the sub-Block has a Solver
+ * reaches the Solver registered later at the first compute(), and a new one
+ * chosen by intSolverIndex as well, while nullptr makes the Solver mum. */
+
+static void test_inner_log( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ std::ostringstream log;
+ f.bbf->set_inner_log( & log );
+ expect( f.bbf->get_inner_log() == & log ,
+	 "get_inner_log() is not the log given" );
+
+ auto rs = new RecordingBoxSolver();
+ rs->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs );
+ expect( LogOf::of( rs ) == nullptr ,
+	 "the log reaches the Solver before compute()" );
+ f.set_x( { 1 , 1 } );
+ expect( f.bbf->compute() == Solver::kOK , "compute() failed" );
+ expect( LogOf::of( rs ) == & log ,
+	 "the log given before the Solver does not reach it" );
+
+ auto rs2 = new RecordingBoxSolver();
+ rs2->set_par( BoxSolver::intPDSol , 3 );
+ f.inner->register_Solver( rs2 );
+ f.bbf->set_par( BBF::intSolverIndex , 1 );
+ expect( f.bbf->compute() == Solver::kOK , "compute() failed" );
+ expect( LogOf::of( rs2 ) == & log ,
+	 "the log does not reach the Solver chosen by intSolverIndex" );
+
+ f.bbf->set_inner_log( nullptr );
+ expect( LogOf::of( rs2 ) == nullptr ,
+	 "a nullptr log does not reach the Solver" );
+
+ std::cout << "log of the Solver of the sub-Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A changed constant of the Objective of the sub-Block moves the diagonal
  * linearizations of the global pool by it, keeping them, and is issued
  * with that exact shift; one that can only increase (as a cost that grows)
@@ -1805,6 +1853,7 @@ int main( int argc , char ** argv )
  test_unwritten_duals();
  test_parameters_before_Solver();
  test_parameters_new_Solver();
+ test_inner_log();
  test_objective_mods();
 
  while( ! given.empty() )

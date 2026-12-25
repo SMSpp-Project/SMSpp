@@ -906,6 +906,30 @@ class BendersBFunction : public C05Function , public Block {
 			  double up = Inf< double >() ) override;
 
 /*--------------------------------------------------------------------------*/
+ /// set the ostream for the log of the Solver of the sub-Block
+ /** Sets the ostream upon which the Solver of the sub-Block logs [see
+  * Solver::set_log()]: it is given now to the Solver, if there is one, and
+  * then to any new Solver by the first compute() that uses it, before the
+  * parameters, so that a strLogFileName among them prevails. Passing
+  * nullptr makes the Solver mum, the current one and the new ones; until
+  * this is called, the log of the Solver is left as it is, as in
+  * LagBFunction::set_inner_log(). */
+
+ void set_inner_log( std::ostream * log_stream = nullptr ) {
+  f_inner_log = log_stream;
+  f_inner_log_set = true;
+  if( auto solver = get_solver() )
+   solver->set_log( f_inner_log );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// returns the ostream given to set_inner_log(), nullptr if none
+
+ [[nodiscard]] std::ostream * get_inner_log( void ) const {
+  return( f_inner_log );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// set a given float (double) numerical parameter
  /** Set a given float (double) numerical parameter. BendersBFunction takes
   * care of the following parameters, which, except dblAAccMlt and the last
@@ -2631,6 +2655,12 @@ void print( std::ostream & output ) override {
 
  bool f_reset = false;
  ///< the parameters are being reset: those of the Solver are not kept
+
+ std::ostream * f_inner_log = nullptr;
+ ///< the log of the Solver of the sub-Block [see set_inner_log()]
+
+ bool f_inner_log_set = false;
+ ///< true if set_inner_log() has been called
 
  double f_abs_acc = std::numeric_limits< double >::quiet_NaN();
  ///< dblAbsAcc, in the units of this BendersBFunction, NaN if not given
