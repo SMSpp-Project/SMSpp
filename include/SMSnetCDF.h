@@ -45,6 +45,7 @@
 #include <cstdlib>
 #include <functional>
 #include <iterator>
+#include <mutex>
 #include <numeric>
 #include <ostream>
 #include <span>
@@ -105,6 +106,42 @@ template< class T >
 inline constexpr bool is_netCDF_type_v =
  std::is_arithmetic_v< T > || std::is_enum_v< T > ||
  std::is_same_v< T , std::string >;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+/*- - - - - - - - - - - - - THE LOCK OF netCDF - - - - - - - - - - - - - -*/
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+/// a scope in which this thread alone calls the netCDF library
+/** The netCDF-C library is not thread-safe (up to 4.10 at least), whether
+ * or not the HDF5 library under it is: two threads calling it at the same
+ * time, even on different files, corrupt its global state. An NcLock holds,
+ * from its construction to its destruction, one recursive mutex of the
+ * whole program, so that the objects nest within a thread and the netCDF
+ * calls of the other threads wait for the outermost one to be destroyed.
+ *
+ * An NcLock is constructed before a file is opened and destroyed after it
+ * is closed, i.e., declared before the netCDF::NcFile, and it is to be held
+ * by any code that reads or writes netCDF where other threads may do the
+ * same (the Solver that work in threads of their own, and what they call):
+ * NcMemFile holds one for its whole life, and so do the functions of
+ * Block, Configuration, Solution, State and Change that open a file by its
+ * name. Uncontended, it costs a lock and an unlock per file. */
+
+class NcLock {
+ public:
+
+ NcLock( void ) : f_lock( mutex() ) {}
+
+ NcLock( const NcLock & ) = delete;
+ NcLock & operator=( const NcLock & ) = delete;
+
+ private:
+
+ // defined in SMSnetCDF.cpp, so that the whole program has one copy of it
+ // [see NcDeferredPuts]
+ static std::recursive_mutex & mutex( void );
+
+ std::lock_guard< std::recursive_mutex > f_lock;
+ };
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 /*- - - - - - - - - - DEFERRING THE WRITING OF THE DATA - - - - - - - - - -*/
@@ -2515,6 +2552,9 @@ void read_stacked( const netCDF::NcGroup & stack , std::size_t i ,
  * file of such an image): what has to go in an image is written in the
  * NcMemFile that creates it, before it is closed.
  *
+ * An NcMemFile holds an NcLock for its whole life, so that it can be used
+ * while other threads read or write netCDF.
+ *
  * The in-memory files need netCDF-C 4.6.2 or later; with an older library
  * the constructors throw std::logic_error. */
 
@@ -2559,7 +2599,7 @@ class NcMemFile : public netCDF::NcFile {
 /*--------------------------------------------------------------------------*/
  /// destructor: closes the file, if open, discarding its image
 
- ~NcMemFile() override = default;
+ ~NcMemFile() override;
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- OTHER METHODS ---------------------------------*/
@@ -2588,6 +2628,8 @@ class NcMemFile : public netCDF::NcFile {
  private:
 
  bool f_read = false;  ///< true if the bytes are those of the caller
+
+ NcLock f_lock;  ///< held from the opening of the file to its closing
 
 /*--------------------------------------------------------------------------*/
 

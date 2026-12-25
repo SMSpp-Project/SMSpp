@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `NcLock`, in `SMSnetCDF.h`: a scope in which this thread alone calls the
+  netCDF library, by one recursive mutex of the whole program, to be held
+  by any code that reads or writes netCDF where other threads may do the
+  same
+
 - `LagBFunction::set_inner_log()` and `get_inner_log()`: the log stream
   of the inner `Solver`, given to the current one, if no `BlockSolverConfig`
   of `set_lazy_inner_BlockSolverConfig()` is still to be applied, and to
@@ -729,6 +734,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `NcMemFile` holds an `NcLock` from the opening of the file to its
+  closing, and so do the functions of `Block`, `Configuration`, `Solution`,
+  `State` and `Change` that open a file by its name: netCDF-C is not
+  thread-safe, whatever HDF5 is, and the threads of a `Solver` that read or
+  wrote netCDF at the same time (say, those of
+  `BendersDecompositionSolver` copying `UnitBlock` by `get_R3_Block()`, or
+  the components of an `InvestmentBlock` each simulating an `SDDPBlock` on
+  copies) raced in it
 
 - `compute()` of `R3BSolver` holds the mutex of the `Solver` until it ends,
   a throw included, so that a call from another thread waits for it

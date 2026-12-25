@@ -7324,6 +7324,7 @@ class Block : public Observer {
    throw( std::invalid_argument(
 	"Block::serialize( std:string ): invalid SMS++ netCDF file type" ) );
 
+  NcLock lock;
   netCDF::NcFile f;
   if( ( ! replace ) && std::filesystem::exists( filename ) ) {
    try { f.open( filename , netCDF::NcFile::write ); }

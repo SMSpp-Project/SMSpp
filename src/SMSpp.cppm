@@ -398,6 +398,7 @@ export namespace SMSpp_di_unipi_it {
 
  // SMSnetCDF.h
  using SMSpp_di_unipi_it::NcDeferredPuts;
+ using SMSpp_di_unipi_it::NcLock;
  using SMSpp_di_unipi_it::NcMemFile;
  using SMSpp_di_unipi_it::_nc_read_type;
  using SMSpp_di_unipi_it::check_dimensions;

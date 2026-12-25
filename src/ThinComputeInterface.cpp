@@ -980,6 +980,7 @@ State * State::deserialize( const std::string & filename )
    }
   }
  try {
+  NcLock lock;
   netCDF::NcFile f( fn.c_str() , netCDF::NcFile::read );
   return( State::deserialize( f , idx ) );
   }
