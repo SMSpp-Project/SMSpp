@@ -1,0 +1,54 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - LagBFCfg-PDSol.txt  - - - - - - - - - - - -
+#
+# A txt description of a relaxed ComputeConfig of a LagBFunction that only
+# carries, by name, the parameter intPDSol of a BoxSolver and one that no
+# Solver knows, neither known to the LagBFunction; it is read by
+# tests_LagBFunction.cpp when there is no inner Solver yet, and the
+# BoxSolver of LagBFCfg-Box.txt is to get the first and ignore the second
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+ComputeConfig # exact type of the ComputeConfig object
+
+3  # f_diff == 1 ==> all non-provided parameters are not changed, and
+   # f_relax == 1 (+ 2) ==> the unknown parameter names are ignored
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intPDSol      1  # of the inner Solver, unknown to the LagBFunction
+intNoSuchPar  1  # known to no Solver
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END LagBFCfg-PDSol.txt  - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

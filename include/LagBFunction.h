@@ -1543,12 +1543,18 @@ class LagBFunction : public C05Function , public Block
   * with the ones that it does not know ignored, while the same inner Solver
   * only gets those that have changed since the last compute(). A parameter
   * given by index before there is an inner Solver to give its name is kept
-  * by index and translated into its name as soon as there is one; until
-  * compute() has given it, get_*_par() return the value given and not that
-  * of the inner Solver. A "factory reset" (scfg == nullptr, or scfg->diff()
-  * == false) forgets what was given before, so that a new inner Solver keeps
-  * the values that its BlockSolverConfig has given it, while the current one
-  * is given back the defaults. */
+  * by index and translated into its name as soon as there is one, and one
+  * given by a name that neither the LagBFunction nor C05Function know while
+  * there is no inner Solver, or while that of a BlockSolverConfig given to
+  * set_lazy_inner_BlockSolverConfig() is still to come, is kept by name: if
+  * it does not know it, the inner Solver ignores it when scfg->relax() ==
+  * true, while an exception is thrown when there is one, as it would be had
+  * it been there [see name_idx_pars()]; until compute() has given it,
+  * get_*_par() return the value given and not that of the inner Solver. A
+  * "factory reset" (scfg == nullptr, or scfg->diff() == false) forgets what
+  * was given before, so that a new inner Solver keeps the values that its
+  * BlockSolverConfig has given it, while the current one is given back the
+  * defaults. */
 
  void set_ComputeConfig( const ComputeConfig * scfg = nullptr ) override;
 
@@ -1573,7 +1579,9 @@ class LagBFunction : public C05Function , public Block
   * Parameters of the inner Solver set by index (i.e., those with index >=
   * intLastLagBFPar) before the BlockSolverConfig is applied are kept by
   * index, and translated into their names as soon as there is an inner
-  * Solver [see set_ComputeConfig()]. */
+  * Solver, while those given by a name that the LagBFunction does not know
+  * are kept by name even if the inner Block has a Solver that does not
+  * know it either [see set_ComputeConfig()]. */
 
  void set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc );
 
@@ -3639,6 +3647,19 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the type of a parameter, i.e., which of the *_par_str2idx() knows it
+
+ enum class par_kind { eInt , eDbl , eStr , eVInt , eVDbl , eVStr };
+
+ static const char * par_kind_name( par_kind kind ) {
+  static constexpr const char * names[] = { "int" , "double" , "string" ,
+					    "vector-of-int" ,
+					    "vector-of-double" ,
+					    "vector-of-string" };
+  return( names[ int( kind ) ] );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// a parameter of the inner Solver given by index, waiting for its name
 
  template< typename T >
@@ -3678,10 +3699,11 @@ class LagBFunction : public C05Function , public Block
  bool has_idx_pars( void ) const {
   return( ! ( v_pnd_int.empty() && v_pnd_dbl.empty() && v_pnd_str.empty() &&
 	      v_pnd_vint.empty() && v_pnd_vdbl.empty() &&
-	      v_pnd_vstr.empty() ) );
+	      v_pnd_vstr.empty() && v_pnd_chk.empty() ) );
   }
 
- /// gives their name to the parameters given by index [see v_pnd_int]
+ /// gives their name to the parameters given by index [see v_pnd_int],
+ /// and checks that \p is knows the names in v_pnd_chk
  void name_idx_pars( Solver * is );
 
  /// forgets the parameters given by index [see v_pnd_int]
@@ -3692,6 +3714,7 @@ class LagBFunction : public C05Function , public Block
   v_pnd_vint.clear();
   v_pnd_vdbl.clear();
   v_pnd_vstr.clear();
+  v_pnd_chk.clear();
   }
 
  /// the value of a parameter not yet passed to the inner Solver, if any
@@ -4020,6 +4043,15 @@ class LagBFunction : public C05Function , public Block
  v_idx_par< std::vector< int > > v_pnd_vint;  ///< as v_pnd_int
  v_idx_par< std::vector< double > > v_pnd_vdbl;            ///< as v_pnd_int
  v_idx_par< std::vector< std::string > > v_pnd_vstr;       ///< as v_pnd_int
+
+ /// the names given without an inner Solver by a ComputeConfig not relaxed
+ /** A name that neither the LagBFunction nor C05Function know, given by a
+  * ComputeConfig with relax() == false when there is no inner Solver, or
+  * while a lazy BlockSolverConfig is still to be applied, is kept as all the
+  * others [see f_allCC], and also here with its type:
+  * name_idx_pars() throws if the inner Solver does not know it, as
+  * set_ComputeConfig() does with an inner Solver. */
+ std::vector< std::pair< std::string , par_kind > > v_pnd_chk;
 
  /// false while the defaults of a "factory reset" are given, which are not
  /// kept in f_allCC [see set_ComputeConfig()]

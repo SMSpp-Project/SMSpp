@@ -61,7 +61,10 @@
  * sub-Block, is checked to give the values and linearizations of a
  * LagBFunction with it from the start. The parameters of the inner Solver
  * are checked to reach a new inner Solver, those given by index without an
- * inner Solver to be kept, and get_*_par() to read what is not passed yet.
+ * inner Solver to be kept, as those given by a name that only the inner
+ * Solver knows (ignored if it does not know it with a relaxed ComputeConfig,
+ * an error with one not relaxed), also when a lazy BlockSolverConfig is
+ * still to be applied, and get_*_par() to read what is not passed yet.
  * The absolute accuracy is checked to reach the inner Solver divided by
  * the weight, and a NaN cutoff or accuracy given after a value to give it
  * back no cutoff and no accuracy.
@@ -95,6 +98,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include "AbstractBlock.h"
+#include "BlockSolverConfig.h"
 #include "BoxSolver.h"
 #include "DQuadFunction.h"
 #include "FakeSolver.h"
@@ -2433,9 +2437,11 @@ class ParBoxSolver : public BoxSolver {
 /* The parameters of the inner Solver given to the LagBFunction are kept:
  * a new inner Solver (here, a different intInnrSlvr) gets all those given
  * before, by name or by index, and not only those given after the change;
- * one given by index before there is an inner Solver is kept and reaches
- * it; and get_*_par() reads what has been given and not yet passed to the
- * inner Solver [see LagBFunction::set_ComputeConfig()]. */
+ * one given by index or by name before there is an inner Solver is kept and
+ * reaches it, and so is one given by name before a lazy BlockSolverConfig
+ * is applied, with an inner Solver that does not know it; and get_*_par()
+ * reads what has been given and not yet passed to the inner Solver [see
+ * LagBFunction::set_ComputeConfig()]. */
 
 static void test_parameters_new_Solver( void )
 {
@@ -2528,6 +2534,97 @@ static void test_parameters_new_Solver( void )
  const auto bs = h.inner->get_registered_solvers().back();
  expect( bs->get_int_par( BoxSolver::intPDSol ) == 1 ,
 	 "intPDSol given by index without an inner Solver is lost" );
+
+ // given by name when there is no inner Solver, then the same: a relaxed
+ // ComputeConfig gives what the inner Solver knows and ignores the rest,
+ // one not relaxed with a name it does not know makes compute() throw
+ for( bool relaxed : { true , false } ) {
+  Fixture g;
+  g.lbf->set_dual_pairs( v_dual_pair( { g.pair( 0 , 0 ) ,
+					g.pair( 1 , 1 ) } ) );
+  g.set_y( { -1 , 0.25 } );
+  g.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+  for( const char * file : { relaxed ? "LagBFCfg-PDSol.txt" :
+			                "LagBFCfg-Bad.txt" ,
+			     "LagBFCfg-Box.txt" } ) {
+   auto gc = dynamic_cast< ComputeConfig * >(
+				      Configuration::deserialize( file ) );
+   if( ! gc ) {
+    expect( false , std::string( file ) + " is not a ComputeConfig" );
+    return;
+    }
+   g.lbf->set_ComputeConfig( gc );
+   delete gc;
+   }
+  bool thrown = false;
+  try {
+   const auto rc = g.lbf->compute();
+   expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+   }
+  catch( const std::invalid_argument & ) {
+   thrown = true;
+   }
+  expect( thrown != relaxed , relaxed ?
+	  "an unknown name of a relaxed ComputeConfig makes compute() throw" :
+	  "an unknown name of a ComputeConfig not relaxed is ignored" );
+  if( relaxed ) {
+   const auto gs = g.inner->get_registered_solvers().back();
+   expect( gs->get_int_par( BoxSolver::intPDSol ) == 1 ,
+	   "intPDSol given by name without an inner Solver is lost" );
+   }
+  }
+
+ // given by name while a lazy BlockSolverConfig is still to be applied,
+ // with an inner Solver that knows none of them: the names of the relaxed
+ // ComputeConfig are kept by the second one, whose unknown name makes the
+ // first compute() throw once the lazy one has given the BoxSolver
+ {
+  Fixture k;
+  k.lbf->set_dual_pairs( v_dual_pair( { k.pair( 0 , 0 ) ,
+					k.pair( 1 , 1 ) } ) );
+  k.set_y( { -1 , 0.25 } );
+  k.inner->unregister_Solvers( true );
+  k.inner->register_Solver( new FakeSolver );
+  auto lb = dynamic_cast< BlockSolverConfig * >(
+			      Configuration::deserialize( "LagBFBSCfg-Box.txt" ) );
+  if( ! lb ) {
+   expect( false , "LagBFBSCfg-Box.txt is not a BlockSolverConfig" );
+   return;
+   }
+  k.lbf->set_lazy_inner_BlockSolverConfig( lb );
+  for( const char * file : { "LagBFCfg-PDSol.txt" , "LagBFCfg-Bad.txt" } ) {
+   auto kc = dynamic_cast< ComputeConfig * >(
+				      Configuration::deserialize( file ) );
+   if( ! kc ) {
+    expect( false , std::string( file ) + " is not a ComputeConfig" );
+    return;
+    }
+   bool thrown = false;
+   try {
+    k.lbf->set_ComputeConfig( kc );
+    }
+   catch( const std::invalid_argument & ) {
+    thrown = true;
+    }
+   delete kc;
+   expect( ! thrown , std::string( file ) + " refused while a lazy "
+	   "BlockSolverConfig is still to be applied" );
+   }
+  bool thrown = false;
+  try {
+   (void) k.lbf->compute();
+   }
+  catch( const std::invalid_argument & ) {
+   thrown = true;
+   }
+  expect( thrown , "an unknown name of a ComputeConfig not relaxed given "
+	  "before a lazy BlockSolverConfig is ignored" );
+  const auto rc = k.lbf->compute();
+  expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+  const auto ks = k.inner->get_registered_solvers().back();
+  expect( ks->get_int_par( BoxSolver::intPDSol ) == 1 ,
+	  "intPDSol given by name before a lazy BlockSolverConfig is lost" );
+  }
 
  std::cout << "parameters of a new inner Solver: done" << std::endl;
  }

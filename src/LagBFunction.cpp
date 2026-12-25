@@ -701,20 +701,33 @@ void LagBFunction::set_ComputeConfig( const ComputeConfig * scfg )
  if( ! scfg )
   return;
 
- // now do all the rest, as the differential ComputeConfig it is now
- const auto give = [ this , scfg ]( const auto & pars , const char * what ) {
-  for( const auto & pair : pars )
-   if( ( ! set_par( pair.first , pair.second ) ) && ( ! scfg->relax() ) )
+ // now do all the rest, as the differential ComputeConfig it is now; a
+ // name unknown while there is no inner Solver, or while the one of a lazy
+ // BlockSolverConfig is still to come, may be one of its parameters, and it
+ // is kept for it as one given by index [see add_par()], to be checked
+ // against it if scfg is not relaxed [see v_pnd_chk]
+ const auto give = [ this , scfg ]( const auto & pars , par_kind kind ) {
+  for( const auto & pair : pars ) {
+   if( set_par( pair.first , pair.second ) )
+    continue;
+   if( ( ! inner_Solver() ) || lazy_inner_BlockSolverConfig_pending() ) {
+    add_par( std::string( pair.first ) ,
+	     std::decay_t< decltype( pair.second ) >( pair.second ) );
+    if( ! scfg->relax() )
+     v_pnd_chk.emplace_back( pair.first , kind );
+    }
+   else if( ! scfg->relax() )
     throw( std::invalid_argument( "LagBFunction::set_ComputeConfig: invalid "
-				  + std::string( what ) + " parameter name " +
-				  pair.first ) );
+				  + std::string( par_kind_name( kind ) ) +
+				  " parameter name " + pair.first ) );
+   }
   };
- give( scfg->int_pars , "int" );
- give( scfg->dbl_pars , "double" );
- give( scfg->str_pars , "string" );
- give( scfg->vint_pars , "vector-of-int" );
- give( scfg->vdbl_pars , "vector-of-double" );
- give( scfg->vstr_pars , "vector-of-string" );
+ give( scfg->int_pars , par_kind::eInt );
+ give( scfg->dbl_pars , par_kind::eDbl );
+ give( scfg->str_pars , par_kind::eStr );
+ give( scfg->vint_pars , par_kind::eVInt );
+ give( scfg->vdbl_pars , par_kind::eVDbl );
+ give( scfg->vstr_pars , par_kind::eVStr );
 
  }  // end( LagBFunction::set_ComputeConfig )
 
@@ -6229,8 +6242,9 @@ void LagBFunction::compute_Lipschitz_constant( void )
 template< typename par_type >
 void LagBFunction::add_par( std::string && name , par_type && value )
 {
- // those given by index before have been given before this one
- if( has_idx_pars() )
+ // those given by index before have been given before this one, unless the
+ // inner Solver is still to come [see set_lazy_inner_BlockSolverConfig()]
+ if( has_idx_pars() && ( ! lazy_inner_BlockSolverConfig_pending() ) )
   if( auto is = inner_Solver() )
    name_idx_pars( is );
 
@@ -6252,6 +6266,7 @@ void LagBFunction::name_idx_pars( Solver * is )
  auto pvint = std::move( v_pnd_vint );
  auto pvdbl = std::move( v_pnd_vdbl );
  auto pvstr = std::move( v_pnd_vstr );
+ auto pchk = std::move( v_pnd_chk );
  clear_idx_pars();
 
  for( auto & el : pint )
@@ -6272,6 +6287,23 @@ void LagBFunction::name_idx_pars( Solver * is )
  for( auto & el : pvstr )
   add_par( is->vstr_par_idx2str( vstr_par_lbf( el.first ) ) ,
 	   std::move( el.second ) );
+
+ // the names of a ComputeConfig not relaxed must be known to it
+ for( const auto & [ name , kind ] : pchk ) {
+  idx_type idx = Inf< idx_type >();
+  switch( kind ) {
+   case( par_kind::eInt ):  idx = is->int_par_str2idx( name ); break;
+   case( par_kind::eDbl ):  idx = is->dbl_par_str2idx( name ); break;
+   case( par_kind::eStr ):  idx = is->str_par_str2idx( name ); break;
+   case( par_kind::eVInt ): idx = is->vint_par_str2idx( name ); break;
+   case( par_kind::eVDbl ): idx = is->vdbl_par_str2idx( name ); break;
+   case( par_kind::eVStr ): idx = is->vstr_par_str2idx( name ); break;
+   }
+  if( idx == Inf< idx_type >() )
+   throw( std::invalid_argument( "LagBFunction::name_idx_pars: invalid " +
+				 std::string( par_kind_name( kind ) ) +
+				 " parameter name " + name ) );
+  }
 
  }  // end( LagBFunction::name_idx_pars )
 

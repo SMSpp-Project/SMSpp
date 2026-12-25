@@ -716,6 +716,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LagBFunction::set_ComputeConfig()` keeps a parameter given by a name that
+  neither the `LagBFunction` nor `C05Function` know while there is no inner
+  `Solver`, or while the `BlockSolverConfig` of
+  `set_lazy_inner_BlockSolverConfig()` is still to be applied, as it does
+  for one given by index, and the inner `Solver` gets it when there is one:
+  if it does not know it, it ignores it when the `ComputeConfig` is relaxed,
+  while `compute()` throws when it is not, as `set_ComputeConfig()` does
+  with an inner `Solver`; before, it was dropped with no message, as were
+  the names that `BundleSolver` gives to each component
+  (`vstr_C05_SPAR_Names`, `vstr_C05_EI_SPAR_Names`, the latter at each
+  evaluation) before the first `compute()` of a `LagBFunction` whose inner
+  `BlockSolverConfig` is applied then, as the ones of
+  `LagrangianDualSolver`; `LagBFunction_unit_test` checks it
+
 - The prefixes of the file names of `Block`, `Configuration`, `Solution`
   and `State` (`set_filename_prefix()` / `get_filename_prefix()`) are held
   by a `FilenamePrefix`, so that a thread may set one while others read
