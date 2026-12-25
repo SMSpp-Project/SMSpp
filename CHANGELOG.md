@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LagBFunction::set_inner_log()` and `get_inner_log()`: the log stream
+  of the inner `Solver`, given to the current one, if no `BlockSolverConfig`
+  of `set_lazy_inner_BlockSolverConfig()` is still to be applied, and to
+  each new one by the first `compute()` that uses it, as the one that such
+  a `BlockSolverConfig` registers; a caller that gives the log to the
+  `Solver` of the inner `Block` before then could not reach it
+
 - `FakeSolver::scoped_lock_Modification_list()`, which returns a
   `FlagLock` on the list of the `Modification`, given back however its
   scope is left, also by an exception, in place of the pair
@@ -715,6 +722,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `LagBFunction::set_par()` keeps by index a parameter of the inner
+  `Solver` given by index while the `BlockSolverConfig` of
+  `set_lazy_inner_BlockSolverConfig()` is still to be applied, and the
+  `Solver` that this installs gives it its name, as for one given by name,
+  and meanwhile `*_par_str2idx()`, `*_par_idx2str()`, `get_*_par()` and
+  the like do not ask the `Solver` that the inner `Block` already has, so
+  that a name is not turned into an index of it either; before, that
+  `Solver` gave the name, which may be that of another parameter, or of
+  none, when it is of another class; `LagBFunction_unit_test` checks it
 
 - `LagBFunction::set_ComputeConfig()` keeps a parameter given by a name that
   neither the `LagBFunction` nor `C05Function` know while there is no inner

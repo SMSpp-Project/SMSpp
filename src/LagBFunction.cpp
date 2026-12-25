@@ -710,7 +710,7 @@ void LagBFunction::set_ComputeConfig( const ComputeConfig * scfg )
   for( const auto & pair : pars ) {
    if( set_par( pair.first , pair.second ) )
     continue;
-   if( ( ! inner_Solver() ) || lazy_inner_BlockSolverConfig_pending() ) {
+   if( ! naming_Solver() ) {
     add_par( std::string( pair.first ) ,
 	     std::decay_t< decltype( pair.second ) >( pair.second ) );
     if( ! scfg->relax() )
@@ -759,9 +759,9 @@ void LagBFunction::set_par( idx_type par , int value )
   }
 
  if( par >= intLastLagBFPar ) {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    add_par( is->int_par_idx2str( int_par_lbf( par ) ) , value );
-  else  // kept until there is an inner Solver to give its name
+  else  // kept until the inner Solver can give its name [see naming_Solver()]
    set_idx_par( v_pnd_int , par , int( value ) );
   return;
   }
@@ -929,9 +929,9 @@ void LagBFunction::set_par( idx_type par , double value )
   }
 
  if( par >= dblLastLagBFPar ) {
-  if( auto is = inner_Solver() )
+  if( auto is = naming_Solver() )
    add_par( is->dbl_par_idx2str( dbl_par_lbf( par ) ) , value );
-  else  // kept until there is an inner Solver to give its name
+  else  // kept until the inner Solver can give its name [see naming_Solver()]
    set_idx_par( v_pnd_dbl , par , double( value ) );
   return;
   }
@@ -3005,6 +3005,8 @@ int LagBFunction::compute( bool changedvars )
  // a new inner Solver gets all the parameters, then what has changed since
  // the last compute() as for the same one - - - - - - - - - - - - - - - - -
  if( new_slv ) {
+  if( f_inner_log_set )  // the log first [see set_inner_log()]
+   is->set_log( f_inner_log );
   if( ! f_allCC->empty() )
    is->set_ComputeConfig( f_allCC );
   f_last_slv = is;
@@ -6243,9 +6245,9 @@ template< typename par_type >
 void LagBFunction::add_par( std::string && name , par_type && value )
 {
  // those given by index before have been given before this one, unless the
- // inner Solver is still to come [see set_lazy_inner_BlockSolverConfig()]
- if( has_idx_pars() && ( ! lazy_inner_BlockSolverConfig_pending() ) )
-  if( auto is = inner_Solver() )
+ // inner Solver is still to come [see naming_Solver()]
+ if( has_idx_pars() )
+  if( auto is = naming_Solver() )
    name_idx_pars( is );
 
  if( f_keep_pars )

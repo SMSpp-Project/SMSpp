@@ -65,6 +65,11 @@
  * Solver knows (ignored if it does not know it with a relaxed ComputeConfig,
  * an error with one not relaxed), also when a lazy BlockSolverConfig is
  * still to be applied, and get_*_par() to read what is not passed yet.
+ * One given by index while a lazy BlockSolverConfig is still to be applied
+ * is checked to take its name from the inner Solver that this installs,
+ * and not from the one that the inner Block has, which gives another name
+ * to the same index, and the log of set_inner_log() to reach the inner
+ * Solver that it installs and not the one that the inner Block has.
  * The absolute accuracy is checked to reach the inner Solver divided by
  * the weight, and a NaN cutoff or accuracy given after a value to give it
  * back no cutoff and no accuracy.
@@ -113,6 +118,7 @@
 #include <limits>
 #include <list>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -2630,6 +2636,88 @@ static void test_parameters_new_Solver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// a BoxSolver that gives another name to the index of intPDSol
+
+class RenameBoxSolver : public BoxSolver {
+ public:
+
+ [[nodiscard]] const std::string & int_par_idx2str( idx_type idx )
+  const override {
+  static const std::string other( "intNotPDSol" );
+  return( idx == intPDSol ? other : BoxSolver::int_par_idx2str( idx ) );
+  }
+ };
+
+/// reads the log of any Solver [see Solver::set_log()]
+
+struct LogOf : public Solver {
+ static std::ostream * of( Solver * s ) {
+  return( s->*( & LogOf::f_log ) );
+  }
+ };
+
+/* A parameter of the inner Solver given by index while the BlockSolverConfig
+ * of set_lazy_inner_BlockSolverConfig() is still to be applied, with the
+ * inner Block that has a Solver which gives another name to the same index,
+ * is translated by the BoxSolver that the lazy BlockSolverConfig installs;
+ * the log given to set_inner_log() meanwhile does not reach the Solver that
+ * the inner Block has, but the BoxSolver at the first compute(), and then
+ * any new inner Solver. */
+
+static void test_lazy_index_and_log( void )
+{
+ Fixture k;
+ k.lbf->set_dual_pairs( v_dual_pair( { k.pair( 0 , 0 ) , k.pair( 1 , 1 ) } ) );
+ k.set_y( { -1 , 0.25 } );
+ k.inner->unregister_Solvers( true );
+ auto old = new RenameBoxSolver;
+ k.inner->register_Solver( old );
+ auto lb = dynamic_cast< BlockSolverConfig * >(
+			      Configuration::deserialize( "LagBFBSCfg-Box.txt" ) );
+ if( ! lb ) {
+  expect( false , "LagBFBSCfg-Box.txt is not a BlockSolverConfig" );
+  return;
+  }
+ k.lbf->set_lazy_inner_BlockSolverConfig( lb );
+
+ const auto ipd = k.lbf->int_par_is( BoxSolver::intPDSol );
+ k.lbf->set_par( ipd , 1 );
+ expect( k.lbf->get_int_par( ipd ) == 1 , "intPDSol given by index before "
+	 "a lazy BlockSolverConfig reads " +
+	 std::to_string( k.lbf->get_int_par( ipd ) ) );
+
+ std::ostringstream log;
+ k.lbf->set_inner_log( & log );
+ expect( LogOf::of( old ) == nullptr , "the log given before a lazy "
+	 "BlockSolverConfig reaches the Solver the inner Block has" );
+
+ auto rc = k.lbf->compute();
+ expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+ const auto ks = k.inner->get_registered_solvers().back();
+ expect( ks != old , "the lazy BlockSolverConfig installs no Solver" );
+ expect( ks->get_int_par( BoxSolver::intPDSol ) == 1 ,
+	 "intPDSol given by index before a lazy BlockSolverConfig is "
+	 "translated by the Solver the inner Block has" );
+ expect( LogOf::of( ks ) == & log , "the log given before a lazy "
+	 "BlockSolverConfig does not reach the Solver that it installs" );
+ expect( LogOf::of( old ) == nullptr , "the log given before a lazy "
+	 "BlockSolverConfig reaches the Solver the inner Block has" );
+
+ // a new inner Solver gets it too, and nullptr makes both mum
+ k.lbf->set_par( LagBFunction::intInnrSlvr , 0 );
+ rc = k.lbf->compute();
+ expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
+ expect( LogOf::of( old ) == & log ,
+	 "the log does not reach a new inner Solver" );
+ k.lbf->set_inner_log( nullptr );
+ expect( LogOf::of( old ) == nullptr ,
+	 "a nullptr log does not reach the inner Solver" );
+
+ std::cout << "parameters and log before a lazy BlockSolverConfig: done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a BoxSolver that records the cutoffs and the accuracy it is given
 
 class AccBoxSolver : public BoxSolver {
@@ -2817,6 +2905,7 @@ int main( int argc , char ** argv )
  test_cutoffs_and_nan();
  test_switch_PushCostToOwner();
  test_parameters_new_Solver();
+ test_lazy_index_and_log();
  test_pool_sizes_and_no_Solver_estimates();
  test_fixed_after_cost_change();
  test_unfixing_told( false );
