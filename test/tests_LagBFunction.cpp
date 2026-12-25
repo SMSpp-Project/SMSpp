@@ -22,6 +22,10 @@
  * BlockSolverConfig of its ComputeConfig registers, read from
  * LagBFCfg-Box.txt.
  *
+ * A Solver registered by apply_lazy_inner_BlockSolverConfig() is checked to
+ * be used by compute() while the inner Block is owned by an entity that has
+ * lent its identity to the LagBFunction.
+ *
  * An inner Solver stopped at a cutoff, with the minimizer but only a lower
  * bound below its value, is checked to give the linearization of the
  * minimizer, whose constant is its cost, and not one through the bound.
@@ -86,6 +90,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include "AbstractBlock.h"
+#include "BlockSolverConfig.h"
 #include "BoxSolver.h"
 #include "DQuadFunction.h"
 #include "FakeSolver.h"
@@ -797,6 +802,66 @@ static void test_no_inner_Solver( void )
 	 " Solver on the inner Block, expected the 1 of the fixture" );
 
  std::cout << "no inner Solver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a BoxSolver that has to lock the Block to load it, as many Solver do
+
+class LockingBoxSolver : public BoxSolver
+{
+ public:
+ void set_Block( Block * block ) override {
+  if( block && ( ! BlockLock( block , f_id ) ) )
+   throw( std::runtime_error( "LockingBoxSolver: unable to lock the Block" ) );
+  BoxSolver::set_Block( block );
+  }
+
+ private:
+ SMSpp_insert_in_factory_h;
+ };
+
+SMSpp_insert_in_factory_cpp_0( LockingBoxSolver );
+
+/*--------------------------------------------------------------------------*/
+/* compute() called by who owns the inner Block and has lent its identity to
+ * the LagBFunction, with a lazy BlockSolverConfig whose Solver has to lock
+ * the inner Block when it is registered: this is possible only before the
+ * inner Block is owned, by apply_lazy_inner_BlockSolverConfig(). */
+
+static void test_lazy_Solver_of_an_owned_Block( void )
+{
+ Fixture f;
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ const std::vector< double > yv = { -1 , 0.25 };
+ f.set_y( yv );
+
+ auto bsc = new BlockSolverConfig;
+ bsc->add_ComputeConfig( "LockingBoxSolver" );
+ f.lbf->set_lazy_inner_BlockSolverConfig( bsc );
+ expect( f.lbf->lazy_inner_BlockSolverConfig_pending() ,
+	 "a lazy BlockSolverConfig is not waiting for the first compute()" );
+
+ f.lbf->apply_lazy_inner_BlockSolverConfig();
+ expect( ( ! f.lbf->lazy_inner_BlockSolverConfig_pending() ) &&
+	   ( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) == 1 ) ,
+	 "the Solver of the lazy BlockSolverConfig is not the inner one" );
+
+ BlockLock owned( f.inner , &f );
+ f.lbf->set_id( &f );
+ int status = Solver::kError;
+ try {
+  status = f.lbf->compute();
+  }
+ catch( const std::exception & e ) {
+  std::cout << e.what() << std::endl;
+  }
+ f.lbf->set_id();
+ expect( ( status == Solver::kOK ) &&
+	   equal( f.lbf->get_value() , closed_form( yv , { 0 , 1 } ) ) ,
+	 "compute() with the inner Block owned by who has lent its identity "
+	 "is wrong" );
+
+ std::cout << "lazy Solver of an owned Block: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2274,6 +2339,7 @@ int main( int argc , char ** argv )
  test_state_copy();
  test_stopped_inner_Solver();
  test_no_inner_Solver();
+ test_lazy_Solver_of_an_owned_Block();
  test_default_LPMaxSz();
  test_columns_set_dual_pairs();
  test_columns_set_dual_pairs_twice();

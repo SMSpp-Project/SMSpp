@@ -1519,7 +1519,8 @@ class LagBFunction : public C05Function , public Block
   * not apply()-ed now, but only the first time compute() is called; thus,
   * if the LagBFunction is never compute()-d (say, because its inner Block
   * is handled by the caller in some other way) no Solver is ever registered
-  * to the inner Block. The LagBFunction takes ownership of bsc.
+  * to the inner Block. apply_lazy_inner_BlockSolverConfig() applies it
+  * before that. The LagBFunction takes ownership of bsc.
   *
   * When compute() applies it, bsc is apply()-ed in additive mode
   * [see BlockSolverConfig::eAddMode], so that the Solver it names are
@@ -1539,11 +1540,22 @@ class LagBFunction : public C05Function , public Block
  void set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// applies the BlockSolverConfig that is waiting for the first compute()
+ /** Applies the BlockSolverConfig of set_lazy_inner_BlockSolverConfig() as
+  * the first compute() does, or does nothing if none is waiting.
+  *
+  * Whoever owns the inner Block during compute(), and lends its identity to
+  * the LagBFunction for this, has to call it before locking the inner Block:
+  * set_id() gives the identity only to the Solver already registered, and
+  * one registered later may fail to lock the inner Block. */
+
+ void apply_lazy_inner_BlockSolverConfig( void );
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// tells if a BlockSolverConfig is waiting for the first compute()
  /** Returns true if a BlockSolverConfig has been given with
-  * set_lazy_inner_BlockSolverConfig() and compute() has not been called
-  * since, i.e., if the Solver that it names are not registered to the inner
-  * Block yet. */
+  * set_lazy_inner_BlockSolverConfig() and not applied since, i.e., if the
+  * Solver that it names are not registered to the inner Block yet. */
 
  bool lazy_inner_BlockSolverConfig_pending( void ) const {
   return( f_lBSC && ( ! f_lBSC_on ) );

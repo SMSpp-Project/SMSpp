@@ -738,6 +738,25 @@ void LagBFunction::set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc )
 
 /*--------------------------------------------------------------------------*/
 
+void LagBFunction::apply_lazy_inner_BlockSolverConfig( void )
+{
+ if( ( ! lazy_inner_BlockSolverConfig_pending() ) || v_Block.empty() )
+  return;
+
+ auto inner = v_Block.front();
+ const auto nslv = inner->get_registered_solvers().size();
+ f_lBSC->set_diff( BlockSolverConfig::eAddMode );
+ f_lBSC->apply( inner );
+ f_lBSC->clear();
+ f_lBSC_on = true;
+ f_last_slv = nullptr;  // the inner Solver may be a new one
+ if( inner->get_registered_solvers().size() > nslv )
+  set_par( intInnrSlvr , int( nslv ) );
+
+ }  // end( LagBFunction::apply_lazy_inner_BlockSolverConfig )
+
+/*--------------------------------------------------------------------------*/
+
 void LagBFunction::set_par( idx_type par , int value )
 {
  if( par < intLastAlgParTCI ) {
@@ -2638,17 +2657,7 @@ int LagBFunction::compute( bool changedvars )
 {
  // if a BlockSolverConfig is waiting for the first compute(), apply it now
  // [see set_lazy_inner_BlockSolverConfig()]
- if( lazy_inner_BlockSolverConfig_pending() && ( ! v_Block.empty() ) ) {
-  auto inner = v_Block.front();
-  const auto nslv = inner->get_registered_solvers().size();
-  f_lBSC->set_diff( BlockSolverConfig::eAddMode );
-  f_lBSC->apply( inner );
-  f_lBSC->clear();
-  f_lBSC_on = true;
-  f_last_slv = nullptr;  // the inner Solver may be a new one
-  if( inner->get_registered_solvers().size() > nslv )
-   set_par( intInnrSlvr , int( nslv ) );
-  }
+ apply_lazy_inner_BlockSolverConfig();
 
  auto is = inner_Solver();
  if( ! is )  // there is no inner Solver [see intInnrSlvr]

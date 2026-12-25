@@ -155,6 +155,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `set_par()` or `get_*_par()` has all of them, by index and by name, and
   that a double reaches the version of the double
 
+- `LagBFunction::apply_lazy_inner_BlockSolverConfig()`, which applies the
+  `BlockSolverConfig` of `set_lazy_inner_BlockSolverConfig()` before the
+  first `compute()`: whoever owns the inner `Block` during `compute()` needs
+  it, since a `Solver` registered then may fail to lock the inner `Block`;
+  `LagBFunction_unit_test` checks it
+
 - `LagBFunction::computed_at_current_point()`, true if the last `compute()`
   was done at the current values of the active Variable, i.e., if what the
   inner Solver holds (e.g., its dual solution) belongs to the current
