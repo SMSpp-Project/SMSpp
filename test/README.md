@@ -179,13 +179,16 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   without packages; a class that the map has not, and `has_Solver()`, write
   nothing [see `SMSFactory.h`].
 
-These are built and run through CMake / ctest (there is no makefile here);
-all of them passing is a good sign that no regressions have been introduced
-in the SMS++ core. A test is named `<Component>_unit_test` rather than
-`<Component>_test` where the tests repository has a battery of tests with
-the latter name (e.g., `LagBFunction_test`, `PolyhedralFunction_test` and
-`PolyhedralFunctionBlock_test`), so that the two executables do not clash
-in a build of the whole project.
+These are built and run through CMake / ctest, or built by `make` here
+(`makefile` for those made of a `tests_*.cpp`, `makefile-Module` for
+`Module_test`, `ClassFactory/makefile` for the test of the factories; the
+two that are scripts of CMake are not); all of them passing is a good sign
+that no regressions have been introduced in the SMS++ core. A test is named
+`<Component>_unit_test` rather than `<Component>_test` where the tests
+repository has a battery of tests with the latter name (e.g.,
+`LagBFunction_test`, `PolyhedralFunction_test` and
+`PolyhedralFunctionBlock_test`), so that the two executables do not clash in
+a build of the whole project.
 
 The checks of a test are `assert()`, and they hold in every build type, the
 Release one included: each test includes `TestAssert.h` after every header of
