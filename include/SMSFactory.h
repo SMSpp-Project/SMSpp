@@ -429,20 +429,52 @@ F SMSpp_find_in_factory( const std::map< std::string , F > & factory ,
  * is then looked at again, since another thread may have just loaded the
  * plugin. This is what the factories of Block, Solver, Configuration,
  * Solution, Change and State do with a name that they do not hold, before
- * throwing; the std::runtime_error of SMSpp_load_plugin() goes through. */
+ * throwing, and what any other factory made with the macros
+ * SMSpp_insert_in_factory_cpp_* is to do (e.g., those of the modules); the
+ * std::runtime_error of SMSpp_load_plugin() goes through. If resolve is
+ * false, SMSpp_resolve_class() is not called, for a caller that only asks
+ * whether a name is a class of the factory (e.g., a token of a stream that
+ * may be something else) and does not throw when it is not.
+ *
+ * SMSpp_resolve_class() only writes a line on std::cerr and never builds
+ * anything, and the lock of the factories is not held when it, or
+ * SMSpp_load_plugin(), is called; hence, this may be called anywhere, e.g.,
+ * inside the compute() of a Solver while the Block is read_lock()-ed, but
+ * not in the static initialization of a class, which runs under the lock
+ * when a plugin is loaded (as no factory can be read there). */
 
 template< class F >
 F SMSpp_find_or_load( const std::map< std::string , F > & factory ,
-		      const std::string & classname ) {
+		      const std::string & classname , bool resolve = true ) {
  auto f = SMSpp_find_in_factory( factory , classname );
  if( ! f ) {
   SMSpp_load_plugin( classname );
   f = SMSpp_find_in_factory( factory , classname );
   }
- if( ( ! f ) && SMSpp_resolve_class( classname ) )
+ if( ( ! f ) && resolve && SMSpp_resolve_class( classname ) )
   f = SMSpp_find_in_factory( factory , classname );
  return( f );
  }
+
+/*--------------------------------------------------------------------------*/
+/// records the name of a class registered in a factory
+/** Called by the macros SMSpp_insert_in_factory_cpp_* for each class that
+ * they register, whatever its factory is (that of Block, of Solution, or
+ * one of a module, e.g., of NetworkData or of Stepsize), so that the
+ * classes that a plugin registers are known without knowing its factories
+ * [see SMSpp_recorded_classes()]. A class registered by hand (as one in two
+ * factories is) calls it too. */
+
+void SMSpp_record_class( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
+/// the names recorded by SMSpp_record_class() so far, in alphabetical order
+/** The classes registered in any factory by the libraries loaded so far,
+ * i.e., those linked into the program and those of the plugins; the tool
+ * smspp_plugin_names writes in the table of a plugin those that loading it
+ * has added. */
+
+std::vector< std::string > SMSpp_recorded_classes( void );
 
 /*--------------------------------------------------------------------------*/
 /// the names of the classes in a factory, in alphabetical order
@@ -470,7 +502,10 @@ std::vector< std::string > SMSpp_factory_names(
  *
  *    1.1) the class is inserted into the corresponding factory;
  *
- *    1.2) the static_initialization() method of the class is invoked;
+ *    1.2) its name is recorded by SMSpp_record_class(), so that the table
+ *         of a plugin names it, whatever its factory is;
+ *
+ *    1.3) the static_initialization() method of the class is invoked;
  *
  * 2) the actual declaration of the ClassType::_initializer static object;
  *
@@ -512,6 +547,11 @@ std::vector< std::string > SMSpp_factory_names(
  *   class from which classname further derives does something, as then the
  *   parent class static_initialization() will have to be explicitly called
  *   in the derived one)
+ *
+ * The function of the base class that constructs an object by name (as
+ * Block::new_Block() does) gets its constructor by SMSpp_find_or_load() on
+ * f_factory(), which loads the plugin that registers the class if the
+ * program does not link it, and constructs the object out of the lock.
  *
  * The \p ClassName parameter of the macros must be the type of a class
  * satisfying the above constraints. In the non-template macros it cannot be
@@ -635,6 +675,8 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
   f_factory()[                                                               \
    SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() ] =    \
     boost::factory< SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type * >(); \
+  SMSpp_record_class(                                                        \
+   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() );     \
   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::static_initialization();\
   }                                                                          \
                                                                              \
@@ -664,6 +706,8 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
   f_factory()[                                                               \
    SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() ] =    \
     boost::factory< SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type * >(); \
+  SMSpp_record_class(                                                        \
+   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() );     \
   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::static_initialization();\
   }                                                                          \
                                                                              \
@@ -694,6 +738,8 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
   f_factory()[                                                               \
    SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() ] =    \
     boost::factory< SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type * >(); \
+  SMSpp_record_class(                                                        \
+   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() );     \
   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::static_initialization();\
   }                                                                          \
                                                                              \
@@ -725,6 +771,8 @@ extern "C" void SMSpp_pp_cat( SMSpp_force_load_ , __VA_ARGS__ )( void ) {}
   f_factory()[                                                               \
    SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() ] =    \
     boost::factory< SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type * >(); \
+  SMSpp_record_class(                                                        \
+   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::_private_name() );     \
   SMSpp_type_traits::t< void( __VA_ARGS__ ) >::type::static_initialization();\
   }                                                                          \
                                                                              \

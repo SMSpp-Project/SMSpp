@@ -945,10 +945,11 @@ void ComputeConfig::merge_overrides( std::istream & input )
    checkfail( input , sre );
    input.seekg( pos );
    checkfail( input , sre );
-   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-   if( Configuration::f_factory().find( SMSpp_classname_normalise(
-				 std::move( next ) ) ) ==
-       Configuration::f_factory().end() )
+   // a Configuration of a plugin not loaded yet is one, and a token that
+   // is no class is no reason to say how to get it
+   if( ! SMSpp_find_or_load( Configuration::f_factory() ,
+			     SMSpp_classname_normalise( std::move( next ) ) ,
+			     false ) )
     return;
    }
   }

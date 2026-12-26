@@ -9,10 +9,10 @@
  *
  * loads the libraries, which the plugin links and whose classes are not its
  * own, then the plugin, and writes in the table a line with the name of
- * each class that the plugin has put in the factories (of Block, Solver,
- * Configuration, Solution, Change and State, all of which load plugins),
- * and the path of the plugin relative to the directory of the table (its
- * file name, where the table is next to it).
+ * each class that the plugin has put in any factory made with the macros
+ * of SMSFactory.h [see SMSpp_recorded_classes()], those of the modules
+ * included, and the path of the plugin relative to the directory of the
+ * table (its file name, where the table is next to it).
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
@@ -31,11 +31,7 @@
 // the paths of std::filesystem, so that nothing has to be linked for them
 #define BOOST_DLL_USE_STD_FS
 
-#include "Block.h"
-#include "Change.h"
-#include "Configuration.h"
-#include "Solution.h"
-#include "Solver.h"
+#include "SMSFactory.h"
 
 #include <boost/dll/shared_library.hpp>
 
@@ -55,20 +51,10 @@ using namespace SMSpp_di_unipi_it;
 /*-------------------------------- FUNCTIONS -------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-/// the names of the classes in the factories, sorted and each once
+/// the names of the classes registered in any factory, sorted
 
 static std::vector< std::string > names( void ) {
- std::vector< std::string > n;
- for( const auto & f : { Block::get_factory_names() ,
-			 Solver::get_factory_names() ,
-			 Configuration::get_factory_names() ,
-			 Solution::get_factory_names() ,
-			 Change::get_factory_names() ,
-			 State::get_factory_names() } )
-  n.insert( n.end() , f.begin() , f.end() );
- std::sort( n.begin() , n.end() );
- n.erase( std::unique( n.begin() , n.end() ) , n.end() );
- return( n );
+ return( SMSpp_recorded_classes() );
  }
 
 /*--------------------------------------------------------------------------*/

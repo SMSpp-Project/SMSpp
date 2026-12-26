@@ -4,6 +4,8 @@
 /** @file
  * Implementation of SMSpp_load_plugin(), which loads the shared library
  * that registers a class that the factories do not hold, of
+ * SMSpp_record_class() and SMSpp_recorded_classes(), which know the
+ * classes registered in any factory, of
  * SMSpp_resolve_class(), which says how to get one that no plugin has, and
  * of SMSpp_load_library(), which loads an external library that a class
  * opens when it is used.
@@ -273,6 +275,44 @@ std::shared_mutex & SMSpp_di_unipi_it::SMSpp_factory_mutex( void )
 {
  static std::shared_mutex m;
  return( m );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// the classes recorded by SMSpp_record_class(), with their lock: they are
+/// recorded before main() and while a plugin is loaded, under the lock of
+/// the factories, and read by whoever asks, which need not hold it
+
+struct Recorded {
+ std::mutex mutex;
+ std::set< std::string > names;
+ };
+
+Recorded & recorded( void ) {
+ static Recorded * r = new Recorded;
+ return( *r );
+ }
+
+}  // end( namespace )
+
+/*--------------------------------------------------------------------------*/
+
+void SMSpp_di_unipi_it::SMSpp_record_class( const std::string & classname )
+{
+ auto & r = recorded();
+ std::lock_guard< std::mutex > lock( r.mutex );
+ r.names.insert( classname );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::string > SMSpp_di_unipi_it::SMSpp_recorded_classes( void )
+{
+ auto & r = recorded();
+ std::lock_guard< std::mutex > lock( r.mutex );
+ return( std::vector< std::string >( r.names.begin() , r.names.end() ) );
  }
 
 /*--------------------------------------------------------------------------*/

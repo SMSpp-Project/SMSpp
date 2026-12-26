@@ -833,6 +833,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Any factory made with the macros `SMSpp_insert_in_factory_cpp_*`, those
+  of the modules included (e.g., of `NetworkData`, `Stepsize`, `Deflection`
+  and `ScenarioGenerator`), can load the plugin that registers a class it
+  does not hold, by calling `SMSpp_find_or_load()` on its map, whose new
+  parameter `resolve` leaves out `SMSpp_resolve_class()` for a caller that
+  only asks whether a name is a class; the macros record each class they
+  register by `SMSpp_record_class()`, whatever its factory, and
+  `smspp_plugin_names` writes in the table of a plugin the classes that
+  loading it adds to `SMSpp_recorded_classes()`, so that the table names
+  also the classes of the factories of the modules (`ACNetworkData`,
+  `Polyak`, `DiscreteScenarioSet`, ...), which it left out
+  (`PluginFactories_test`); `ComputeConfig` takes the token after an
+  override block as its extra `Configuration` also when the class is in a
+  plugin not loaded yet, which it took as the next item of the enclosing
+  container
+
 - The factories of `Configuration`, `Solution`, `Change` and `State` load
   the plugin that registers a class they do not hold, and otherwise say
   which module has it, as those of `Block` and `Solver` do, by

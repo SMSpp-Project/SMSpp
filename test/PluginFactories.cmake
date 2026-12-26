@@ -3,14 +3,15 @@
 #                                                                             #
 # Run with cmake -P by PluginFactories_test [see CMakeLists.txt]: copies the  #
 # plugin PLUGIN, which registers a class in each of the factories of          #
-# Configuration, Solution, Change and State, and the table that the build has #
-# written for it, in a directory of SMSpp_PLUGIN_PATH, and checks that the    #
-# table names the four classes and that the probe PROBE constructs them by    #
-# name; that it does not without the directory; and that a class is taken     #
-# from the first directory of SMSpp_PLUGIN_PATH whose tables name it, as the  #
-# tables are read once and their first entry kept, so that a table that names #
-# the classes with a plugin that does not exist hides the good one if it      #
-# comes first and is passed over if it comes after [see SMSFactory.h].        #
+# Configuration, Solution, Change and State and one in a factory of its own,  #
+# and the table that the build has written for it, in a directory of          #
+# SMSpp_PLUGIN_PATH, and checks that the table names the five classes and     #
+# that the probe PROBE constructs the first four by name; that it does not    #
+# without the directory; and that a class is taken from the first directory   #
+# of SMSpp_PLUGIN_PATH whose tables name it, as the tables are read once and  #
+# their first entry kept, so that a table that names the classes with a       #
+# plugin that does not exist hides the good one if it comes first and is      #
+# passed over if it comes after [see SMSFactory.h].                           #
 # --------------------------------------------------------------------------- #
 
 set(_classes SMSppPluginTestConfiguration SMSppPluginTestSolution
@@ -72,7 +73,7 @@ get_filename_component(_file "${PLUGIN}" NAME)
 file(COPY "${PLUGIN}" "${_dir}/PluginFactories.smspp" DESTINATION "${_good}")
 file(READ "${_good}/PluginFactories.smspp" _table)
 string(REPLACE "\r" "" _table "${_table}")
-foreach (_c ${_classes})
+foreach (_c ${_classes} SMSppPluginTestThingA)
     if (NOT _table MATCHES "(^|\n)${_c} ${_file}\n")
         _fail("the table of ${PLUGIN} does not name ${_c}:\n${_table}")
     endif ()

@@ -192,8 +192,10 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   may write in that directory [see `SMSFactory.h`].
 - `PluginFactories_test` puts in a directory of `SMSpp_PLUGIN_PATH` a
   plugin that registers one class in each of the factories of
-  `Configuration`, `Solution`, `Change` and `State`, with the table that the
-  build writes for it, and checks that the table names the four classes,
+  `Configuration`, `Solution`, `Change` and `State`, and one in a factory of
+  its own made with the same macros, as those of the modules, with the table
+  that the build writes for it, and checks that the table names the five
+  classes,
   that a program not linked to the plugin constructs them by name, that it
   does not without the directory, and that the first directory whose tables
   name a class gives its plugin, so that a table that names the classes

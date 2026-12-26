@@ -337,6 +337,9 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::SMSpp_find_in_factory;
  using SMSpp_di_unipi_it::SMSpp_find_or_load;
  using SMSpp_di_unipi_it::SMSpp_factory_names;
+ using SMSpp_di_unipi_it::SMSpp_record_class;
+ using SMSpp_di_unipi_it::SMSpp_recorded_classes;
+ using SMSpp_di_unipi_it::SMSpp_resolve_class;
  using SMSpp_di_unipi_it::SMSpp_load_plugin;
  using SMSpp_di_unipi_it::SMSpp_load_library;
  using SMSpp_di_unipi_it::SMSpp_library_function;

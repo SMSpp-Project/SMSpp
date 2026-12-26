@@ -5,7 +5,9 @@
  * The plugin of PluginFactories.cmake: a shared library that nothing links,
  * which registers one class in each of the factories of Configuration,
  * Solution, Change and State, so that the probe of tests_PluginFactories.cpp
- * constructs them by name with no :Block and no :Solver of the plugin.
+ * constructs them by name with no :Block and no :Solver of the plugin, and
+ * one in a factory of its own, made with the same macros as those of the
+ * modules, which the table of the plugin is to name as well.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -82,6 +84,35 @@ class SMSppPluginTestState : public State {
  };
 
 /*--------------------------------------------------------------------------*/
+/// a base class with a factory of its own, as those of the modules
+
+class SMSppPluginTestThing {
+ public:
+ using ThingFactory = boost::function< SMSppPluginTestThing *( void ) >;
+ using ThingFactoryMap = std::map< std::string , ThingFactory >;
+
+ virtual ~SMSppPluginTestThing() = default;
+
+ protected:
+ static ThingFactoryMap & f_factory( void ) {
+  static ThingFactoryMap s_factory;
+  return( s_factory );
+  }
+
+ static void static_initialization( void ) {}
+
+ [[nodiscard]] virtual const std::string & private_name( void ) const = 0;
+ };
+
+/*--------------------------------------------------------------------------*/
+/// the class in the factory of SMSppPluginTestThing
+
+class SMSppPluginTestThingA : public SMSppPluginTestThing {
+ private:
+ SMSpp_insert_in_factory_h;
+ };
+
+/*--------------------------------------------------------------------------*/
 /*------------------------- FACTORY MANAGEMENT -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -92,6 +123,8 @@ SMSpp_insert_in_factory_cpp_0( SMSppPluginTestSolution );
 SMSpp_insert_in_factory_cpp_0( SMSppPluginTestChange );
 
 SMSpp_insert_in_factory_cpp_0( SMSppPluginTestState );
+
+SMSpp_insert_in_factory_cpp_0( SMSppPluginTestThingA );
 
 /*--------------------------------------------------------------------------*/
 /*---------------- End File tests_PluginFactories_plugin.cpp ---------------*/
