@@ -288,11 +288,21 @@ configure_file(lib/smspp-classes.tsv
 configure_file(lib/channels.tsv
         "${SMSpp_PLUGIN_DIR}/smspp/channels.tsv" COPYONLY)
 
-if (NOT PROJECT_IS_TOP_LEVEL)
-    # a tree of the umbrella, which builds a module by its option
+# A tree of the umbrella, which builds a module by its option: the core is
+# the subdirectory SMS++ of the project SMS++_project, i.e., the umbrella,
+# and not of another project that takes it (e.g., by FetchContent or
+# add_subdirectory), to which the line of the tree would say to build the
+# module by an option that it does not have.
+get_filename_component(_smspp_parent "${PROJECT_SOURCE_DIR}/.." ABSOLUTE)
+if (NOT PROJECT_IS_TOP_LEVEL AND DEFINED SMS++_project_SOURCE_DIR AND
+        "${SMS++_project_SOURCE_DIR}" STREQUAL "${_smspp_parent}")
+    set(SMSpp_UMBRELLA_TREE ON)
     set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
             COMPILE_DEFINITIONS SMSpp_UMBRELLA_TREE)
+else ()
+    set(SMSpp_UMBRELLA_TREE OFF)
 endif ()
+unset(_smspp_parent)
 
 # The pins of the umbrella, i.e., the URL of each module and the commit that
 # the umbrella pins, next to the map: written out of the gitlinks when the

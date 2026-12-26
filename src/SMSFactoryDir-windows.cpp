@@ -45,10 +45,11 @@ namespace
 {
 
 /// the rights by which one may put a file in a directory or replace one,
-/// or give himself the right to
+/// replace the directory itself (DELETE lets him rename it and put one of
+/// his at its path), or give himself the right to
 constexpr DWORD write_rights = FILE_WRITE_DATA | FILE_APPEND_DATA |
-			       FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER |
-			       GENERIC_WRITE | GENERIC_ALL;
+			       FILE_DELETE_CHILD | DELETE | WRITE_DAC |
+			       WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
 
 /// a SID, in a buffer of its own
 using Sid = std::vector< unsigned char >;

@@ -288,7 +288,7 @@ add_test(NAME ClassMap_test
          -DPROBE=$<TARGET_FILE:ClassMap_probe>
          -DTREE=${_tree}
          -DSTATIC=${_static}
-         -DUMBRELLA=$<NOT:$<BOOL:${PROJECT_IS_TOP_LEVEL}>>
+         -DUMBRELLA=${SMSpp_UMBRELLA_TREE}
          -DCONFIG=$<CONFIG>
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}
          -DCHANNELS=${PROJECT_SOURCE_DIR}/lib/channels.tsv

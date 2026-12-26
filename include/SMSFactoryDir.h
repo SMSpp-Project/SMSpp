@@ -40,14 +40,18 @@ namespace SMSpp_di_unipi_it
 /*--------------------------------------------------------------------------*/
 /// whether the directory dir is there and others may write in it
 /** Tells whether the directory dir exists and someone else than the user
- * that runs may put a file in it, or replace one, or give himself the
- * right to: under POSIX, whether anyone may write in it; on Windows,
- * whether its owner is not the user, the administrators, the system or
- * the installer of Windows (TrustedInstaller), who can always change its
+ * that runs may put a file in it, replace one or the directory itself,
+ * or give himself the right to: under POSIX, whether anyone may write in
+ * it (no permission of the directory itself lets one replace it, which
+ * only the right to write in its parent does); on Windows, whether its
+ * owner is not the user, the administrators, the system or the installer
+ * of Windows (TrustedInstaller), who can always change its
  * access list, or whether an entry of the list that applies to it grants
  * to anyone else (e.g., the Authenticated Users, the Users or Everyone)
- * the right to write, append, delete a child, or change the list or the
- * owner. A directory whose access list cannot be read is taken as open. */
+ * the right to write, append, delete a child, delete the directory itself
+ * (by which one renames it and puts another at its path), or change the
+ * list or the owner. A directory whose access list cannot be read is taken
+ * as open. */
 
 bool SMSpp_dir_open_to_others( const std::filesystem::path & dir );
 

@@ -833,6 +833,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the line of `SMSpp_resolve_class()` gives the commands of the build tree
+  of the umbrella (`-DBUILD_<module>=ON`) only to a core that is the
+  subdirectory `SMS++` of the project `SMS++_project`: CMakeLists.txt took
+  for the umbrella any project that adds the core, e.g., by `FetchContent`
+  or `add_subdirectory`, which has no such option; likewise, the makefiles
+  take for the umbrella a directory above the core whose `CMakeLists.txt`
+  makes that project, not any one that has submodules (`ClassMap_test`)
+
+- `SMSpp_dir_open_to_others()` on Windows takes as open a directory whose
+  access list grants to others the right to delete it, by which one renames
+  it and puts another at its path, as it did the rights to write, to delete
+  a child and to change the list or the owner (`PluginDirPerms_test`) [see
+  Security]
+
 - The members of a `C05SumFunction` evaluated together are given an
   `intMaxThread` of 1 each, so that they do not take what each was given
   times the members run at once, and get back the one given to the group
@@ -840,6 +854,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the 1 stayed, and wrote over the `intMaxThread` of every later
   evaluation, while `get_int_par()` returned it in place of the one given
   (`C05SumFunction_test`)
+
 - A `Block` deleted with a nested channel still open deletes the outermost
   `GroupModification` of the channel, which owns the nested ones: it
   deleted the innermost one, owned by a `std::shared_ptr` of its father,
@@ -1761,6 +1776,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `INSTALL.ps1`, any local user could put there a table that makes the
   programs of the others load a library of his; the loader reads the owner
   and the access list of each directory [see Added]
+
+- on Windows a directory of the tables whose access list grants to another
+  user only the right to delete it (`DELETE`) was read: he could rename it
+  and put at its path a directory of his, with a table that names a library
+  of his; the loader now refuses it [see Fixed]
 
 ## [0.10.0] - 2026-11-16
 

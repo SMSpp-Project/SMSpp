@@ -148,8 +148,14 @@ clean::
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # temp macro for the umbrella that the core is in, if any, by which the
-# line of SMSpp_resolve_class() says how to get a module [see SMSFactory.h]
-SMSppMKTREE = $(if $(wildcard $(SMS++SDR)/../.gitmodules), \
+# line of SMSpp_resolve_class() says how to get a module [see SMSFactory.h]:
+# the directory above the core is a checkout of the umbrella if it has
+# submodules and its CMakeLists.txt makes the project SMS++_project, as
+# CMakeLists.txt of the core asks, and not just any repository that has
+# submodules
+SMSppMKTREE = $(if $(and $(wildcard $(SMS++SDR)/../.gitmodules), \
+	$(shell grep -l "^project.SMS++_project" \
+	$(SMS++SDR)/../CMakeLists.txt 2>/dev/null)), \
 	-DSMSpp_MAKEFILE_TREE='"$(abspath $(SMS++SDR)/..)"')
 
 # temp macro for SMSTypedefs.h and the headers it includes

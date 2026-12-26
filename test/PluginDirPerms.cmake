@@ -9,7 +9,8 @@
 # POSIX, or by an entry of the access list of Windows that grants the right   #
 # to change it to the Authenticated Users), reads it again after that         #
 # command, and on Windows also with an entry that lets the Authenticated      #
-# Users read it [see SMSFactoryDir.h].                                        #
+# Users read it, refuses it with one that lets them delete the directory      #
+# itself, and reads it after the command again [see SMSFactoryDir.h].         #
 # --------------------------------------------------------------------------- #
 
 set(_class SMSppPluginDirPermsProbe)
@@ -107,9 +108,18 @@ else ()
 endif ()
 _probe(found)
 
-# reading is not writing
+# reading is not writing, but deleting the directory itself is, since one
+# then renames it and puts another at its path; the command closes it again
 if (CMAKE_HOST_WIN32)
     _run(icacls "${_native}" /grant "*S-1-5-11:(OI)(CI)(RX)")
+    _probe(found)
+    _run(icacls "${_native}" /grant "*S-1-5-11:(D)")
+    _probe(refused)
+    if (NOT _err MATCHES "closed by: (.*)\\)$")
+        _fail("the error tells no command that closes ${_dir}: ${_err}")
+    endif ()
+    file(WRITE "${_work}/close.cmd" "@${CMAKE_MATCH_1}\r\n")
+    _run(cmd /c "${_script}")
     _probe(found)
 endif ()
 

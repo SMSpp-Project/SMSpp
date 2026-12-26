@@ -310,8 +310,11 @@ bool SMSpp_load_plugin( const std::string & classname );
  *
  * - from the build tree of the umbrella, the commands of CMake that build
  *   it there, with -DBUILD_<module>=ON and the --config of the build of the
- *   core (which a generator of several configurations needs);
- * - from the SMS++ of an umbrella built by the makefiles, the command of
+ *   core (which a generator of several configurations needs), where the
+ *   core is the subdirectory SMS++ of the project SMS++_project (a project
+ *   that takes it by FetchContent or add_subdirectory gets the last line);
+ * - from the SMS++ of an umbrella built by the makefiles (a checkout of git
+ *   whose CMakeLists.txt makes the project SMS++_project), the command of
  *   git that gets the sources of the module, with --recursive for its own
  *   submodules (e.g., MCFClass in MCFClassSolver), and its makefile-c to
  *   include in the makefile of the program;
