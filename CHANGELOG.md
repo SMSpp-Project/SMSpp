@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `OMPThreadsScope`, in `SMSOpenMP.h`: a scope in which the OpenMP regions
+  that the calling thread opens have a given number of threads, put back as
+  it was when the scope is left, also by an exception, for the code that
+  calls a library whose parallel loops take the number of threads of
+  OpenMP (as StOpt in `SDDPSolver` and PIPS-IPM++ in `PIPSMILPSolver`)
+
 - the target `<module>_all`, which the first `smspp_keep_module()` of a
   module defines [see `cmake/SMSppModule.cmake`]: it builds every library
   and program of the module but those of its `test/` directory, i.e., what

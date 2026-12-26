@@ -15,6 +15,9 @@
  * This file is written by cmake/smspp_module_exports.py, which reads the
  * names from the AST of the headers: it is not to be edited by hand.
  *
+ * The headers SMSOpenMP.h are not in this module: they need a library of
+ * their own, or only a source includes them.
+ *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
