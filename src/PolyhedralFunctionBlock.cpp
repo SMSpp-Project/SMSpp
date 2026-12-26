@@ -3137,8 +3137,13 @@ void PolyhedralFunctionBlock::remove_redundant_rows(
 
  auto AB = new AbstractBlock;
 
- auto x = new std::vector< ColVariable >( nv );  // fresh free x, owned by AB
+ // fresh free x, which AB is told to delete, as an AbstractBlock deletes
+ // only the containers it is told how to dispose of [see
+ // BaseGroup::set_storage_deleter()]
+ auto x = new std::vector< ColVariable >( nv );
  AB->add_static_variable( * x , "x" );
+ AB->get_static_variable_groups().back()->set_storage_deleter(
+					       [ x ]( void ) { delete x; } );
 
  PolyhedralFunction::VarVector new_vars( nv );
  for( Index j = 0 ; j < nv ; ++j )

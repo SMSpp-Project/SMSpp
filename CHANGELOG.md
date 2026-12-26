@@ -874,6 +874,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Observer` that `release_channel_name()` touches, which a DLL does not
   export, so that the modules did not link with MSVC
 
+- the auxiliary `AbstractBlock` of the redundancy check of
+  `PolyhedralFunctionBlock` is told to delete the container of its free
+  `Variable`, which it leaked; the Doxygen of `AbstractBlock` says which
+  containers and which `Objective` its destructor deletes, and that the
+  others belong to whoever made them
+
 - `~Block()` gives back the name of each channel still open in the `Block`,
   as `close_channel()` does: it deleted their `GroupModification`s but kept
   the names, so that after `Observer::max_channel_name` `Block`s destroyed

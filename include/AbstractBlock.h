@@ -137,8 +137,12 @@ namespace SMSpp_di_unipi_it
  * representation*: there is no other reference to the Variable/Constraint
  * save that in those data structures. Hence, the destructor of AbstractBlock
  * (unlike that of Block) takes care of (clear()-ing first, and) destroying
- * (then) all the "abstract" Constraint/Variable, and the Objective if it
- * made it itself [see f_own_obj].
+ * (then) all the "abstract" Constraint/Variable whose groups have been told
+ * how to dispose of their container [see BaseGroup::set_storage_deleter()],
+ * and the Objective if it made it itself [see f_own_obj]. A container given
+ * to add_static_variable() and its siblings with no deleter, and an
+ * Objective given to set_objective(), belong to whoever made them, who
+ * deletes them, the Objective after the AbstractBlock has clear()-ed it.
  * Similarly, the pointers to the inner Block in the v_Block vector are
  * likely the only live references to these Block, and therefore they are
  * destroyed in the AbstractBlock destructor.
@@ -309,8 +313,9 @@ class AbstractBlock : public Block
  /// destructor of AbstractBlock, destroys the abstract representation
  /** The destructor of AbstractBlock (unlike that of Block) takes care of
   * (clear()-ing first, and) destroying (then) all the "abstract"
-  * Constraint/Variable, and the Objective if it made it itself [see
-  * f_own_obj]. Similarly, the pointers to the
+  * Constraint/Variable whose groups have been told how to dispose of their
+  * container [see BaseGroup::set_storage_deleter()], and the Objective if
+  * it made it itself [see f_own_obj]. Similarly, the pointers to the
   * inner Block in the v_Block vector are likely the only live references to
   * these Block, and therefore they are destroyed in the AbstractBlock
   * destructor.
