@@ -18,11 +18,16 @@
 
 set(_class SMSppPluginDirPermsProbe)
 
-# out of the build tree, in the temporary files of the user (those of
-# Windows, where a shell of MSYS2 may give a TMPDIR of its own)
+# out of the build tree, in the temporary files of the user: on Windows those
+# of its profile, whose parents the others cannot change, and not the TEMP
+# that a shell of MSYS2 sets to its own /tmp, open to all the users
 set(_vars TMPDIR TEMP TMP)
 if (CMAKE_HOST_WIN32)
     set(_vars TEMP TMP)
+    if (IS_DIRECTORY "$ENV{LOCALAPPDATA}/Temp")
+        file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/Temp" _tmp)
+        set(_vars)
+    endif ()
 endif ()
 foreach (_var ${_vars})
     if (DEFINED ENV{${_var}})
