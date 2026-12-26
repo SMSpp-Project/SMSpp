@@ -3763,7 +3763,8 @@ void print( std::ostream & output ) override {
   * lower bound on the value of this BendersBFunction at x. Otherwise, "bound"
   * must be an upper bound on the value of this BendersBFunction at x. If the
   * computation of the value of this BendersBFunction is exact, then this
-  * bound is typically the value of this BendersBFunction.
+  * bound is typically the value of this BendersBFunction. A bound that is
+  * not finite gives no linearization, and std::logic_error is thrown.
   *
   * @return the computed linearization constant.
   */

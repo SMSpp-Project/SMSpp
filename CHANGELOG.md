@@ -868,6 +868,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   containers and deletes its `Objective` after it, neither of which an
   `AbstractBlock` deletes
 
+- `BendersBFunction::compute_linearization_constant_from_bound()` throws
+  `std::logic_error` if the bound of the `Solver` of the inner `Block` is not
+  finite, as that of a `BendersDecompositionSolver` with a bundle-type master
+  may be, where it gave a linearization with an infinite constant
+
 - the loader of the map of the classes takes in its fields only ASCII
   letters, digits and `_+-`, whatever the locale of the program: it asked
   `std::isalnum()`, which under a single-byte locale (e.g., Latin-1) calls

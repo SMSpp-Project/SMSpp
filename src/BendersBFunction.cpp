@@ -4670,6 +4670,13 @@ BendersBFunction::compute_linearization_constant_from_bound() {
  else
   linearization_constant = inner_weight() * solver->get_ub();
 
+ // a Solver that knows no finite bound, as a bundle-type one may not, gives
+ // no linearization this way
+ if( ! std::isfinite( linearization_constant ) )
+  throw( std::logic_error( "BendersBFunction::compute_linearization_constant_"
+                           "from_bound: the bound of the Solver of the "
+                           "sub-Block is not finite" ) );
+
  for( Index i = 0 ; i < v_x.size() ; ++i )
   linearization_constant -= g[ i ] * v_x[ i ]->get_value();
 
