@@ -833,6 +833,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `Block` deleted with a nested channel still open deletes the outermost
+  `GroupModification` of the channel, which owns the nested ones: it
+  deleted the innermost one, owned by a `std::shared_ptr` of its father,
+  and leaked the rest of the tree (`BlockModification_unit_test`)
+
 - a `Block` that no one listens to any longer tells each sub-`Block` whose
   father is another `Block`, i.e., that it has borrowed (as a
   `ScenarioReductionBlock` does with a `TwoStageStochasticBlock`, or a

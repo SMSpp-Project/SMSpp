@@ -35,6 +35,7 @@
 #include "LinearFunction.h"
 #include "UpdateSolver.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <list>
 #include <memory>
@@ -1213,6 +1214,37 @@ static void test_nested_channels( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A Block deleted with a nested channel still open deletes the whole tree
+ * of the channel, once: the outermost GroupModification, which owns the
+ * nested ones, and not the innermost one, which its father owns. */
+
+namespace {
+struct CountedGroup : GroupModification {
+ static inline int live = 0;
+ CountedGroup( void ) { ++live; }
+ ~CountedGroup() override { --live; }
+ };
+}
+
+static void test_open_nested_channel_deleted( void )
+{
+ auto block = new AbstractBlock;
+ const auto ch = block->open_channel( 0 , new CountedGroup );
+ block->open_channel( ch , new CountedGroup );
+ block->open_channel( ch , new CountedGroup );
+ assert( CountedGroup::live == 3 );
+ delete block;
+ if( CountedGroup::live != 0 ) {
+  std::cout << "open nested channel deleted with its Block: "
+	    << CountedGroup::live << " GroupModification left" << std::endl;
+  std::exit( 1 );
+  }
+ std::cout << "open nested channel deleted with its Block: OK"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* close_channel( ch , true ) at depth 3 ships the outermost
  * GroupModification of the channel, the one with no father that holds the
  * whole tree, and closes the channel. */
@@ -1971,6 +2003,7 @@ int main( void )
  test_modes_and_listening();
  test_channel();
  test_nested_channels();
+ test_open_nested_channel_deleted();
  test_forced_close();
  test_empty_channel();
  test_default_channel();

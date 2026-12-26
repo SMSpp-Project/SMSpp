@@ -945,12 +945,17 @@ class Block : public Observer {
  /// destructor of Block: it is virtual
  /** Destructor of Block: it invokes set_BlockConfig() to clean up the
   * BlockConfig of the Block. It also cleans up any currently open
-  * GroupModification. */
+  * GroupModification, deleting the outermost one of each channel, which
+  * owns those nested into it [see open_channel()]. */
 
  virtual ~Block() {
   set_BlockConfig();
-  for( auto &el : v_GroupMod )
-   delete el.second;
+  for( auto & el : v_GroupMod ) {
+   auto root = el.second;
+   while( root->father() )
+    root = root->father();
+   delete root;
+   }
   }
 
 /*--------------------------------------------------------------------------*/
