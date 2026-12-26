@@ -249,6 +249,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::MasterProblemParamMod;
  using SMSpp_di_unipi_it::MasterProblemRngdMod;
  using SMSpp_di_unipi_it::MasterProblemSbstMod;
+ using SMSpp_di_unipi_it::MasterProblemSensitivitySolver;
 
  // Modification.h
  using SMSpp_di_unipi_it::AModification;

@@ -1444,23 +1444,97 @@ class MasterProblemBlock : public Block {
  void set_alphas_bulk( int k , const std::vector< double > & alphas );
 
 /*--------------------------------------------------------------------------*/
- /// linear-in-t sensitivity of v*(t) around the current t_stab
- /** Returns the two scalars vl and vc of the linear prediction
-  *     v( t_new ) >= vc + t_new * vl
-  * of the optimal value of the master as a function of t, which the caller
-  * may use to choose the next t. With the proximal dual MP
-  *   v*(t) = sum_k sum_i theta^k_i alpha^k_i + gamma^k LB^k + x_bar . z*
-  *           - (t/2) || z* ||^2
-  * and assuming theta^k_i / z* approximately constant in a neighbourhood of
-  * the current t_stab, the implementation returns
-  *   vl = - || z* ||^2 / 2
-  *   vc = v*(t_stab) - vl * t_stab           (linear extrapolation)
-  * Under #kTrustRegion the stabilization contributes - t || z* ||_1, which
-  * is linear in t, and vl = - || z* ||_1.
-  * In the primal MP both are set to 0 (the sensitivity is not yet implemented
-  * there). */
+ /// the solution of the master as a function of t
+ /** The solution of the master, in either form, as a function of the t of
+  * set_t(). As long as the base does not change, i.e., for t in [ tMin ,
+  * tMax ], an interval that contains the current t, it is
+  *
+  *    x( t ) = x1 + ( 1 / t ) x0 ,  d( t ) = d0 + t d1 ,
+  *    v( t ) = v0 + t v1 ,  || d( t ) ||^2 = v2 - t^2 v1
+  *
+  * where x( t ) are the multipliers of the cuts, of the lower bounds and of
+  * the level, all nonnegative, d( t ) is the step of get_d_vector() and
+  * v( t ) is the value of the model in it, that of get_FiBLambda(). Hence
+  * the optimal value of the master, but for its constants, is
+  *
+  *    f( t ) = v( t ) + || d( t ) ||^2 / ( 2 t )
+  *           = v0 + t v1 / 2 + v2 / ( 2 t )
+  *
+  * Under #kTrustRegion, where the master has no quadratic term, it is
+  * f( t ) = v( t ), and v2 == 0 says nothing about || d( t ) ||. Under
+  * #kNone and #kLevel, once the latter has no proximal term any more [see
+  * remove_initial_level_objective()], nothing depends on t: v1 == 0, and the
+  * interval is [ 0 , + Inf ].
+  *
+  * Outside the interval, whatever the bases there are, the above gives
+  * bounds: with q = v2 / tMax^2 - v1, which is || d( tMax ) ||^2 / tMax^2
+  * save under #kTrustRegion, for all t >= tMax
+  *
+  *    v( t ) >= v( tMax ) - ( t - tMax ) q ,
+  *    f( t ) >= f( tMax ) - ( t - tMax ) q / 2
+  *
+  * (with q rather than q / 2 also in the latter under #kTrustRegion).
+  * Indeed d( t ) minimizes F( d ) + || d ||^2 / ( 2 t ), with F convex, and
+  * therefore F( y ) >= F( d( t ) ) - < d( t ) , y - d( t ) > / t for all y,
+  * while || d( t ) || / t does not increase with t. */
 
- void sensitivity_analysis( double & vl , double & vc ) const;
+ struct Sensitivity {
+
+  /// the parts of the information, to be summed
+
+  enum part {
+   kX   = 1 ,          ///< x( t )
+   kD   = 2 ,          ///< d( t )
+   kV   = 4 ,          ///< v( t ), f( t ) and || d( t ) ||
+   kT   = 8 ,          ///< the interval
+   kAll = 15           ///< everything
+   };
+
+  int what = 0;        ///< the parts which are there: the others mean nothing
+
+  double tMin = 0;     ///< #kT: the interval of t where all this is exact
+  double tMax = 0;
+
+  std::vector< std::vector< double > > x0;
+                       ///< #kX: x0[ k ][ i ] is that of the i-th row of the
+                       ///< PolyhedralFunction of the k-th hard component
+  std::vector< std::vector< double > > x1;
+  std::vector< double > gamma0;  ///< #kX: of the lower bound of each hard
+  std::vector< double > gamma1;  ///< component, 0 if it has none
+  double r0 = 0;       ///< #kX: of the global lower bound, 0 if none
+  double r1 = 0;
+  double omega0 = 0;   ///< #kX: of the level, 0 if none
+  double omega1 = 0;
+
+  std::vector< double > d0;      ///< #kD
+  std::vector< double > d1;
+
+  double v0 = 0;       ///< #kV
+  double v1 = 0;
+  double v2 = 0;
+  };
+
+/*--------------------------------------------------------------------------*/
+ /// what the solution of the master alone says of it as a function of t
+ /** Fills \p S with those of the parts \p what [see Sensitivity], a sum of
+  * Sensitivity::part, that the current solution gives by itself, whatever
+  * the Solver that has found it: Sensitivity::what says which ones are
+  * there at the end, whatever \p S had is lost.
+  *
+  * These are at most Sensitivity::kV and Sensitivity::kT. The interval has
+  * only the current t, unless nothing depends on it: v0, v1 and v2 give
+  * v( t ) and f( t ) there, and the bounds of Sensitivity elsewhere (with v2
+  * == 0, hence q == - v1). This is all that BundleSolver, say, needs to
+  * choose a t, but it is less than what a Solver may know: if it is a
+  * MasterProblemSensitivitySolver, the same information has to be asked to
+  * it. This method never does it, it is up to the caller to choose.
+  *
+  * Meaningful only when the solution of the master is there: both the primal
+  * and the dual one in the dual MP of #kTrustRegion, the primal one is
+  * enough otherwise. */
+
+ void sensitivity_analysis( Sensitivity & S ,
+                            int what = Sensitivity::kAll ) const;
 
 /*--------------------------------------------------------------------------*/
  /// returns the whole vector of linearization errors of B^k
@@ -3790,6 +3864,46 @@ class MasterProblemLowerBoundMod : public MasterProblemMod
  double f_new_value;    ///< value installed by the corresponding setter
 
  };  // end( class MasterProblemLowerBoundMod )
+
+/*--------------------------------------------------------------------------*/
+/*----------------- CLASS MasterProblemSensitivitySolver -------------------*/
+/*--------------------------------------------------------------------------*/
+/// the trait of a Solver that knows how the master changes with t
+/** Trait, i.e., a further base class, of the :Solver of a MasterProblemBlock
+ * that after compute() can give the solution of the master as a function of
+ * the t of MasterProblemBlock::set_t() [see MasterProblemBlock::Sensitivity].
+ *
+ * A Solver may have it or not, and whoever needs the information checks it
+ * with a dynamic_cast: if the Solver does not have it, or there is none,
+ * what is left is MasterProblemBlock::sensitivity_analysis(), with the same
+ * interface, that gives less. */
+
+class MasterProblemSensitivitySolver
+{
+ public:
+
+ virtual ~MasterProblemSensitivitySolver() = default;
+
+ /// the solution of the last compute() as a function of t
+ /** Fills \p S with the parts \p what, a sum of
+  * MasterProblemBlock::Sensitivity::part, of the solution as a function of
+  * t; whatever \p S had is lost. Only what is asked for needs be computed,
+  * and asking again about the same compute() should cost no more than what
+  * has not been computed yet.
+  *
+  * MasterProblemBlock::Sensitivity::what says which parts are there at the
+  * end. If there is no solution there are none, otherwise there must be at
+  * least those that MasterProblemBlock::sensitivity_analysis() gives, which
+  * is what a Solver has to call when it can do no better.
+  *
+  * To be called when the solution of the last compute() has been written in
+  * the MasterProblemBlock with get_var_solution() (and get_dual_solution(),
+  * if there is a dual one), before anything in the latter is changed. */
+
+ virtual void sensitivity_analysis( MasterProblemBlock::Sensitivity & S ,
+            int what = MasterProblemBlock::Sensitivity::kAll ) = 0;
+
+ };  // end( class MasterProblemSensitivitySolver )
 
 /** @} end( group( MasterProblemBlock_CLASSES ) ) --------------------------*/
 

@@ -4139,20 +4139,45 @@ double MasterProblemBlock::get_Gid( int k , int slot ) const
 
 /*--------------------------------------------------------------------------*/
 
-void MasterProblemBlock::sensitivity_analysis( double & vl ,
-                                               double & vc ) const
+void MasterProblemBlock::sensitivity_analysis( Sensitivity & S ,
+                                               int what ) const
 {
- if( IsPrimal ) {
-  vl = 0.0;
-  vc = 0.0;
+ S = Sensitivity();
+ S.what = what & ( Sensitivity::kV | Sensitivity::kT );
+
+ // with no stabilization, or the level alone, nothing depends on t
+ const bool fixed = ( StblType == kNone ) ||
+                    ( uses_pure_level_aggregation() &&
+                      ( ! is_lambda_fixed() ) );
+ if( S.what & Sensitivity::kT ) {
+  S.tMin = fixed ? 0 : t_stab;
+  S.tMax = fixed ? Inf< double >() : t_stab;
+  }
+ if( ! ( S.what & Sensitivity::kV ) )
+  return;
+
+ // under the trust region v* is the value of a linear program with t in the
+ // right-hand side, whose multipliers are z*
+ S.v0 = get_FiBLambda();
+ if( StblType == kTrustRegion ) {
+  if( t_stab < Inf< double >() ) {
+   S.v1 = - get_conjugate_stabilization( 1.0 );
+   S.v0 -= S.v1 * t_stab;
+   }
   return;
   }
- // v* as a function of t is - Sigma* - D*_t( z* ), which is linear in t
- // with slope - || z* ||_1 under the trust region [see
- // get_conjugate_stabilization()]
- vl = has_trust_region() ? -get_conjugate_stabilization( 1.0 )
-			 : -get_dual_norm_squared() / 2.0;
- vc = get_FiBLambda() - vl * t_stab;
+
+ // the slope is written with d* and not with z*, which is normalized [see
+ // get_z_vector()]: d* = - t z* does not hold with a level
+ const auto d = get_d_vector();
+ const double d2 = std::transform_reduce( d.cbegin() , d.cend() , d.cbegin() ,
+                                          0.0 );
+ if( fixed || ( t_stab >= Inf< double >() ) )
+  S.v2 = d2;
+ else {
+  S.v1 = - d2 / ( t_stab * t_stab );
+  S.v0 -= S.v1 * t_stab;
+  }
  }
 
 /*--------------------------------------------------------------------------*/

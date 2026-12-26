@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MasterProblemBlock::Sensitivity`, the solution of the master as a function
+  of t (the multipliers, d, the value of the model, the optimal value) with
+  the interval of t where it is exact and the bounds that hold elsewhere, and
+  `MasterProblemSensitivitySolver`, the trait of a `Solver` of the master
+  that can compute it
+
 - `Solver::lend_id()` lends an identity to (or, with `nullptr`, takes it
   back from) each `Solver` of a range, as an entity that has had one lent
   does with the `Solver` it drives on a `Block` it may own with it;
@@ -586,6 +592,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issued inside a `VariableGroupMod`, as that of a range already was
 
 ### Changed
+
+- `MasterProblemBlock::sensitivity_analysis()` fills a `Sensitivity`, or the
+  parts of it that are asked for and that the solution alone gives, for both
+  forms of the master and all the stabilizations. The slope of v* in t is
+  now - || d* ||^2 / t^2, with which the linear function is a lower bound of
+  v* for all the larger t: it was half of that in the dual form (under the
+  proximal term), and 0 in the primal one
 
 - the parameters of `BendersBFunction` for the `Solver` of its inner `Block`
   are kept in a differential `ComputeConfig` that `compute()` gives to the
