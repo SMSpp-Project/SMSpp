@@ -541,7 +541,14 @@ class LagBFunction : public C05Function , public Block
   * - quad_sq    : under intPoolQuadMem == 1, the pairs ( x_j , s_j ) for the
   *                Variable of the DQuadFunction in the Objective, sorted by
   *                address, with s_j the convex combination of the squares
-  *                of the values of x_j (empty if unknown).
+  *                of the values of x_j (empty if unknown);
+  * - cost_epoch, struct_epoch: for an entry taken out of the global pool by
+  *                release_current_purged_solution(), how many changes of
+  *                the constants of the entries, and how many additions or
+  *                removals of Variable or Constraint of the inner Block, the
+  *                LagBFunction had followed when the entry left the pool,
+  *                for restore_purged_solutions() to know what the entry
+  *                has missed meanwhile.
   * The field order keeps  gpool_el{ sol , varsol }  working as before. */
  struct gpool_el {
   p_Solution sol         = nullptr;
@@ -550,6 +557,8 @@ class LagBFunction : public C05Function , public Block
   double     value       = 0;
   std::vector< Vec_FunctionValue > conv_active;
   std::vector< std::pair< const Variable * , double > > quad_sq;
+  unsigned long cost_epoch = 0;
+  unsigned long struct_epoch = 0;
   };
 
  /// a global pool (a vector of gpool_el)
@@ -1716,7 +1725,37 @@ class LagBFunction : public C05Function , public Block
   * global pool, the LagBFunction taking ownership of the Solution, and
   * tells the Observer (if any, and as \p issueMod says) about all of them
   * with one C05FunctionMod of type GlobalPoolAdded. Throws if the global
-  * pool has not enough free positions. */
+  * pool has not enough free positions.
+  *
+  * Between the purge of an element and this call the inner Block may have
+  * changed (its costs, the weights or the constant of its Objective, its
+  * Variable and Constraint, the fixings of its Variable), and the element,
+  * being out of the global pool, has followed none of these changes, so
+  * that its linearization may no longer be valid. Hence each element is
+  * handled as follows [see gpool_el::cost_epoch and struct_epoch]:
+  *
+  * - one that has missed an addition or removal of Variable or Constraint
+  *   is deleted, as its Solution no longer fits the inner Block;
+  *
+  * - a point (not convexified) is written in the inner Block, with its dual
+  *   values kept [see global_pool_to_block()], and its constant and
+  *   subgradient caches are computed again there, which is exact whatever
+  *   has changed; it is deleted if a Variable fixed at another value stops
+  *   the write;
+  *
+  * - a convexified one, whose constant is not that of the point it holds
+  *   but comes from the points it combines (or from the inner Solver), and
+  *   so cannot be computed again, is kept as it is if no constant of the
+  *   global pool has changed since its purge and its point can be written
+  *   in the inner Block, and it is deleted otherwise.
+  *
+  * The feasibility of the element is not checked otherwise: the feasible
+  * region is assumed to be again the one it was when the element left the
+  * pool, minus the fixings that the write catches, as when the fixings and
+  * unfixings are undone in reverse order, which is what
+  * LagrangianDualRelaxationSolver does under BranchAndXSolver; in
+  * particular, a point that is not integer, which the check of the purge
+  * deletes, is kept. */
 
  void restore_purged_solutions( v_gpool_el && sols ,
 				ModParam issueMod = eModBlck );
@@ -3518,8 +3557,9 @@ class LagBFunction : public C05Function , public Block
   * and its constant (under eager) and its subgradient cache are recomputed
   * from there, as store_linearization() does for a fresh solution. Returns
   * false if the write fails because of a fixed Variable (the
-  * std::domain_error of Solution::write()), the entry being left as moved
-  * and not recomputed. */
+  * std::domain_error of Solution::write()), the entry being left as it was
+  * but for its Solution, the moved one, which the caller replaces with the
+  * original [see add_Modification()]. */
 
  bool refresh_pool_entry( Index i );
 
@@ -3917,6 +3957,20 @@ class LagBFunction : public C05Function , public Block
  unsigned long f_pool_purged = 0;
                         ///< entries deleted by a change of the sides
 
+ unsigned long f_cost_epoch = 0;
+                        ///< how many changes of the constants of the pool
+                        /**< How many times the constants of the entries of
+  * the global pool have been changed to follow a Modification of the inner
+  * Block (a cost, the constant term or the weight of an Objective, a
+  * removed Variable), for restore_purged_solutions() [see gpool_el]. */
+
+ unsigned long f_struct_epoch = 0;
+                        ///< how many changes of the structure followed
+                        /**< How many Modification adding or removing
+  * Variable or Constraint of the inner Block the Solution of the global
+  * pool have been adapted to, for restore_purged_solutions() [see
+  * gpool_el]. */
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  std::vector< LinearFunction::v_coeff_pair > v_readA;
@@ -4250,7 +4304,13 @@ class LagBFunction : public C05Function , public Block
  *
  * Bits 1 to 6 are decided by what the original Modification says of itself
  * [see Modification::changes()], not by its type, and they are set only if
- * the Modification may shrink the feasible region.
+ * the Modification changes the feasible region [see
+ * Modification::may_shrink_region() and may_grow_region()]: if it may
+ * shrink it, in the LagBFunctionMod that follows the check of the global
+ * pool, and if it may only grow it, in the one of type NothingChanged,
+ * with the shift() that FunctionMod::shift_of() gives, issued right away;
+ * in the latter case "can take away feasibility" in bits 3, 5 and 6 reads
+ * "can give feasibility", as for a Variable no longer fixed.
  *
  * Note that a single LagBFunctionMod may have more than one bit set to 1
  * (and surely it has at least one of them), since multiple original

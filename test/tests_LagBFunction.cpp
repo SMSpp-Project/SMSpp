@@ -48,7 +48,17 @@
  * linearization, keeping the dual values of the inner Block and issuing
  * AllLinearizationChanged for the moved entries and GlobalPoolRemoved for
  * the deleted ones in one GroupModification, and with intPoolSides 0 to
- * delete every entry the new side cuts off.
+ * delete every entry the new side cuts off. An entry whose moved Solution
+ * cannot be written, a fixed Variable having another value, is checked to
+ * be put back as it was before the move, constant, convexified flag and
+ * subgradient cache included, both when it is then purged, and handed to
+ * the handler of eColumnPurged, and when it stays in the global pool.
+ *
+ * The entries purged by a fixing and given back by
+ * restore_purged_solutions() are checked to take the constant of the cost
+ * changed while they were out of the global pool, a convexified one being
+ * then deleted and kept as it was if no cost has changed, and to be
+ * deleted if given back while the fixing that purged them is still there.
  *
  * A change of the quadratic coefficients of a DQuadFunction Objective is
  * checked to update the constant of each linearization of the global pool
@@ -935,6 +945,23 @@ class SideSolution : public Solution {
   return( s );
   }
 
+ [[nodiscard]] SideSolution * scale( double factor ) const override {
+  auto s = clone();
+  for( auto & xj : s->x )
+   xj *= factor;
+  s->dr *= factor;
+  s->dl *= factor;
+  return( s );
+  }
+
+ void sum( const Solution * solution , double multiplier ) override {
+  auto s = static_cast< const SideSolution * >( solution );
+  for( Index j = 0 ; j < x.size() ; ++j )
+   x[ j ] += multiplier * s->x[ j ];
+  dr += multiplier * s->dr;
+  dl += multiplier * s->dl;
+  }
+
  [[nodiscard]] Solution * follow_sides( const Block * const block ,
 					const Modification & mod )
   const override;
@@ -948,6 +975,18 @@ struct SideBlock : public AbstractBlock {
  LB0Constraint * lb = nullptr;
  FRowConstraint * r = nullptr;
 
+ /// if nonzero, a SideSolution is checked out of its values alone, the
+ /// fixed Variable being not looked at: against the box, the LB0Constraint
+ /// and r with 1, against the box and the LB0Constraint only with 2
+ int physical = 0;
+
+ bool is_sol_feasible( Solution * sol , Configuration * fsbc = nullptr )
+  override;
+
+ [[nodiscard]] bool is_sol_feasible_physical( void ) const override {
+  return( physical != 0 );
+  }
+
  Solution * get_Solution( Configuration * solc = nullptr ,
 			  bool emptys = true ) override {
   auto s = new SideSolution();
@@ -956,6 +995,18 @@ struct SideBlock : public AbstractBlock {
   return( s );
   }
  };
+
+/*--------------------------------------------------------------------------*/
+
+bool SideBlock::is_sol_feasible( Solution * sol , Configuration * fsbc )
+{
+ if( ! physical )
+  return( AbstractBlock::is_sol_feasible( sol , fsbc ) );
+ const auto & v = static_cast< const SideSolution * >( sol )->x;
+ return( ( v[ 0 ] >= 0 ) && ( v[ 0 ] <= 2 ) && ( v[ 1 ] >= 0 ) &&
+	 ( v[ 1 ] <= 2 ) && ( v[ 2 ] >= 0 ) &&
+	 ( ( physical == 2 ) || ( v[ 0 ] + v[ 1 ] <= r->get_rhs() ) ) );
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -1238,6 +1289,141 @@ static void test_pool_follows_sides( void )
   }
 
  std::cout << "global pool following the sides: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* With intPoolSides 1 and a SideBlock that checks a SideSolution out of its
+ * values, the global pool holds the point ( 2 , 0 , 0 ) as entries 0 and 2
+ * and their half-and-half combination as entry 1, convexified, all with
+ * constant 2; x0 is fixed at 2 and the right-hand side of r goes from 4 to
+ * 1. Each entry is moved to ( 1 , 0 , 0 ), which the check accepts but the
+ * fixed x0 does not let be written, and the original is put back. If the
+ * check looks at r (physical 1), the original is cut off and purged, and the
+ * handler of eColumnPurged takes the three entries as they were before the
+ * move: the constant 2, convexified for entry 1 only, and, under eager
+ * (intPoolExtMem 0), the subgradient cache of the points. If it does not
+ * (physical 2), the three entries stay in the pool with constant 2. */
+
+static void test_pool_side_write_fails( int physical )
+{
+ const std::string head = "a move that cannot be written, physical " +
+                          std::to_string( physical ) + ": ";
+ SideRig r( "LagBFCfg-sides.txt" );
+ r.inner->physical = physical;
+ r.store( 0 , { -2 , 0 } );
+ r.store( 2 , { -2 , 0 } );
+ r.lbf->store_combination_of_linearizations( { { 0 , 0.5 } , { 2 , 0.5 } } ,
+					     1 , eNoMod );
+ r.x[ 0 ].set_value( 2 );
+ r.x[ 0 ].is_fixed( true );
+
+ std::vector< LagBFunction::gpool_el > purged;
+ auto lbf = r.lbf;
+ const auto id = lbf->set_event_handler( LagBFunction::eColumnPurged ,
+					 [ lbf , & purged ]( void ) -> int {
+  purged.push_back( lbf->release_current_purged_solution() );
+  return( LagBFunction::eContinue );
+  } );
+ r.r.set_rhs( 1 , eModBlck );
+ lbf->reset_event_handler( LagBFunction::eColumnPurged , id );
+
+ const Index np = ( physical == 1 ) ? 3 : 0;
+ expect( ( lbf->get_pool_moved() == 0 ) && ( purged.size() == np ) ,
+	 head + "moved " + std::to_string( lbf->get_pool_moved() ) +
+	 " and purged " + std::to_string( purged.size() ) + ", expected 0 and "
+	 + std::to_string( np ) );
+ const bool eager = ( lbf->get_int_par( LagBFunction::intPoolExtMem ) == 0 );
+ for( Index k = 0 ; k < purged.size() ; ++k ) {
+  const auto & el = purged[ k ];
+  const auto s = static_cast< const SideSolution * >( el.sol );
+  expect( s && equal( s->x[ 0 ] , 2 ) && equal( s->x[ 1 ] , 0 ) ,
+	  head + "entry " + std::to_string( k ) +
+	  " is not the original point" );
+  expect( equal( el.value , eager ? 2 : 0 ) ,
+	  head + "entry " + std::to_string( k ) + " has constant " +
+	  std::to_string( el.value ) + ", expected " + ( eager ? "2" : "0" ) );
+  expect( el.convexified == ( k == 1 ) ,
+	  head + "entry " + std::to_string( k ) +
+	  ( el.convexified ? " is" : " is not" ) + " convexified" );
+  expect( ( k == 1 ) || ( ! eager ) || ( ! el.conv_active.empty() ) ,
+	  head + "entry " + std::to_string( k ) +
+	  " has lost its subgradient cache" );
+  delete el.sol;
+  }
+ if( physical == 2 )
+  for( Index k = 0 ; k < 3 ; ++k ) {
+   const double a = lbf->get_linearization_constant( k );
+   expect( equal( a , 2 ) , head + "entry " + std::to_string( k ) +
+	   " stays with constant " + std::to_string( a ) + ", expected 2" );
+   }
+
+ std::cout << "global pool with a move that cannot be written, physical "
+	   << physical << ": done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* With intPoolSides 0, the global pool holds ( 2 , 0 , 0 ), ( 0 , 0 , 0 )
+ * and their half-and-half combination ( 1 , 0 , 0 ), convexified, as
+ * entries 0, 1 and 2, with constants 2, 0 and 1. Fixing x0 at 0 purges
+ * entries 0 and 2, which the handler of eColumnPurged takes; with cost
+ * true, the cost of x0 then goes from 1 to 3, which the entries out of the
+ * pool do not follow. Given back by restore_purged_solutions() after x0 is
+ * unfixed, they take positions 0 and 2: entry 0 with the constant at the
+ * current cost, 6 or 2, entry 2, whose constant cannot be computed again at
+ * its point, as it was, 1, if the cost has not changed, and deleted if it
+ * has. Given back while x0 is still fixed at 0, both are deleted, since
+ * neither can be written in the inner Block. */
+
+static void test_restore_purged( bool unfix , bool cost )
+{
+ const std::string head = std::string( "purged entries given back " ) +
+                          ( unfix ? "after" : "before" ) + " the unfixing" +
+                          ( cost ? ", a cost changed: " : ": " );
+ SideRig r( "LagBFCfg-Box.txt" );
+ r.store( 0 , { -2 , 0 } );
+ r.store( 1 , { 0 , 0 } );
+ r.lbf->store_combination_of_linearizations( { { 0 , 0.5 } , { 1 , 0.5 } } ,
+					     2 , eNoMod );
+
+ LagBFunction::v_gpool_el purged;
+ auto lbf = r.lbf;
+ const auto id = lbf->set_event_handler( LagBFunction::eColumnPurged ,
+					 [ lbf , & purged ]( void ) -> int {
+  purged.push_back( lbf->release_current_purged_solution() );
+  return( LagBFunction::eContinue );
+  } );
+ r.x[ 0 ].set_value( 0 );
+ r.x[ 0 ].is_fixed( true );
+ lbf->reset_event_handler( LagBFunction::eColumnPurged , id );
+ expect( purged.size() == 2 , head + std::to_string( purged.size() ) +
+	 " entries purged by the fixing, expected 2" );
+
+ if( cost )
+  static_cast< LinearFunction * >( r.inner_obj->get_function() )
+   ->modify_coefficient( 0 , 3 );
+ if( unfix )
+  r.x[ 0 ].is_fixed( false );
+ r.fake->get_Modification_list().clear();
+ lbf->restore_purged_solutions( std::move( purged ) );
+
+ const double a0 = lbf->get_linearization_constant( 0 );
+ const double a1 = lbf->get_linearization_constant( 1 );
+ const double a2 = lbf->get_linearization_constant( 2 );
+ if( unfix ) {
+  const bool ok = cost ? ( equal( a0 , 6 ) && std::isnan( a2 ) )
+		       : ( equal( a0 , 2 ) && equal( a2 , 1 ) );
+  expect( ok && equal( a1 , 0 ) ,
+	  head + "the constants are " + std::to_string( a0 ) + ", " +
+	  std::to_string( a1 ) + " and " + std::to_string( a2 ) +
+	  ( cost ? ", expected 6, 0 and NaN" : ", expected 2, 0 and 1" ) );
+  }
+ else
+  expect( std::isnan( a0 ) && equal( a1 , 0 ) && std::isnan( a2 ) ,
+	  head + "the constants are " + std::to_string( a0 ) + ", " +
+	  std::to_string( a1 ) + " and " + std::to_string( a2 ) +
+	  ", expected NaN, 0 and NaN" );
+
+ std::cout << head << "done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2927,6 +3113,11 @@ int main( int argc , char ** argv )
  for( int how : { 0 , 1 , 2 } )
   test_pool_follows_removed_variables( how );
  test_pool_follows_sides();
+ for( int physical : { 1 , 2 } )
+  test_pool_side_write_fails( physical );
+ test_restore_purged( true , true );
+ test_restore_purged( true , false );
+ test_restore_purged( false , false );
  for( int extmem : { 0 , 1 } )
   for( int quadmem : { 0 , 1 } )
    test_quad_cost_change( extmem , quadmem );

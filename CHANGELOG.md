@@ -603,6 +603,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above it), telling the directory and the command that closes it, where it
   returned false and the factory said that the class was not there
 
+- `LagBFunction::restore_purged_solutions()`, and with it the eUnfixX of
+  `LagrangianDualRelaxationSolver` with `intApplyStrategy` `eSubproblem`,
+  no longer gives back the purged entries as they were, since between the
+  fixing and the unfixing the inner `Block` may have changed (a cost, the
+  weight of an `Objective`, its structure, another fixing) and an entry out
+  of the global pool follows none of these changes, so that its
+  linearization may no longer be valid: an entry that has missed a change
+  of the structure is deleted; a point is written in the inner `Block`, and
+  deleted if a fixed Variable has another value, and its constant and
+  subgradient caches are computed again there; a convexified entry, whose
+  constant cannot be computed again, is kept as it is only if no constant
+  of the pool has changed since its purge and its point can be written,
+  and deleted otherwise; the feasibility is not checked otherwise (say, a
+  point that is not integer stays); `gpool_el` has the fields `cost_epoch`
+  and `struct_epoch` for this; `LagBFunction_unit_test` checks it
+
 - `MasterProblemBlock::set_reference()` writes the new constants of the
   rows of a component by one `PolyhedralFunction::modify_constants()`,
   instead of one `modify_constant()` per row, and computes no product with
@@ -931,6 +947,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `compute()` of `R3BSolver` holds the mutex of the `Solver` until it ends,
   a throw included, so that a call from another thread waits for it
+
+- with `intPoolSides` 1, an entry of the global pool of `LagBFunction`
+  whose moved `Solution` cannot be written in the inner `Block`, a fixed
+  Variable having another value, is put back as it was, with its constant,
+  its convexified flag and its subgradient caches; before, only its
+  `Solution` was, the rest being left empty, so that the entry, purged
+  then, reached the handlers of `eColumnPurged` with constant 0 (say, to be
+  given back by `restore_purged_solutions()` with a wrong linearization),
+  or, if it stayed, kept constant 0; `LagBFunction_unit_test` checks both
 
 - `LagBFunction::set_par()` keeps by index a parameter of the inner
   `Solver` given by index while the `BlockSolverConfig` of

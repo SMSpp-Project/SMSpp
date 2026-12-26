@@ -1612,6 +1612,8 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
   * grows the feasible region, does not: the values that a Solution holds of
   * the Constraint have to follow them all the same. */
  const bool adapt = ( ! NoSol ) && changes_structure_within( mod.get() );
+ if( adapt )
+  ++f_struct_epoch;  // what an entry out of the pool misses [see gpool_el]
 
  if( what || adapt ) {
   if( what )
@@ -1674,6 +1676,8 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
       // the handlers of eColumnPurged may take the Solution before it is
       // eliminated [see release_current_purged_solution()]
       f_purged = std::exchange( g_pool[ i ] , gpool_el{} );
+      f_purged.cost_epoch = f_cost_epoch;
+      f_purged.struct_epoch = f_struct_epoch;
       for( auto & handler : v_purged_handlers )
        if( handler )
 	handler();
@@ -2283,6 +2287,36 @@ void LagBFunction::restore_purged_solutions( v_gpool_el && sols ,
 
   g_pool[ pos ] = std::move( el );
   el = gpool_el{};
+
+  // while out of the pool the entry has followed none of the Modification
+  // of the inner Block: one that has missed a change of the structure holds
+  // a Solution that no longer fits it and is deleted; a point is written in
+  // the inner Block, which a Variable fixed at another value stops, and its
+  // constant and subgradient caches are computed again there [see
+  // refresh_pool_entry()]; a convexified entry, whose constant is not that
+  // of the point it holds, is kept as it is only if no constant of the pool
+  // has changed meanwhile and its point can be written, the Block holding
+  // no entry of the pool afterwards. Feasibility is not checked otherwise,
+  // the region being as it was when the entry left the pool once the
+  // fixings made since are undone, as with LIFO fixings and unfixings
+  auto & gp = g_pool[ pos ];
+  bool keep = ( gp.struct_epoch == f_struct_epoch );
+  if( keep ) {
+   if( ! gp.convexified )
+    keep = refresh_pool_entry( pos );
+   else {
+    keep = ( gp.cost_epoch == f_cost_epoch ) && write_pool_entry( pos );
+    LastSolution = g_pool.size();
+    gp.conv_active.clear();  // rebuilt from the point when needed
+    }
+   }
+  if( ! keep ) {
+   delete gp.sol;
+   gp = gpool_el{};
+   continue;
+   }
+  gp.cost_epoch = gp.struct_epoch = 0;
+
   added.push_back( pos );
   if( pos + 1 > f_max_glob )
    f_max_glob = pos + 1;
@@ -4176,6 +4210,11 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
  if( mod->get_Block() == this )
   return( guts_of_this_add_Modification( mod , chnl ) );
 
+ // all that follows may change the constants of the entries of the global
+ // pool, which an entry out of it misses [see gpool_el], but for what only
+ // changes the feasible region, at the end, which gives the count back
+ const auto cost_epoch = f_cost_epoch++;
+
  // BlockWeightMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  /* A change of the weights of a Block of the inner Block. The weight of the
   * Objective changes the weights of the Objective in the LagBFunction [see
@@ -4775,6 +4814,8 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
 
  const char other =
    mod->is_abstract() && mod->changes_objective() ? char( 128 ) : 0;
+ if( ! other )
+  f_cost_epoch = cost_epoch;
  if( ! ( shrink || grow ) )
   return( other );
 
@@ -5811,15 +5852,11 @@ void LagBFunction::write_keeping_duals( Index i )
 
 bool LagBFunction::refresh_pool_entry( Index i )
 {
- auto & el = g_pool[ i ];
- el.convexified = false;  // the moved point is a genuine one
- el.value = 0;
- el.conv_active.clear();
- el.quad_sq.clear();
-
  // the point is written with the dual values of the Block kept, which may
  // be those a Solver attached to an ancestor has left there; a fixed
- // Variable at another value stops the write, as in write_pool_entry()
+ // Variable at another value stops the write, as in write_pool_entry(),
+ // and the rest of the entry, which is still that of the original point the
+ // caller puts back, is left as it is
  try {
   write_keeping_duals( i );
   }
@@ -5827,6 +5864,12 @@ bool LagBFunction::refresh_pool_entry( Index i )
   LastSolution = g_pool.size();  // what the Block holds is nobody's
   return( false );
   }
+
+ auto & el = g_pool[ i ];
+ el.convexified = false;  // the moved point is a genuine one
+ el.value = 0;
+ el.conv_active.clear();
+ el.quad_sq.clear();
 
  // the Block holds the point of entry i: the constant (c x' with the
  // original costs) and the subgradient cache are read from there
