@@ -910,9 +910,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   i.e., also in between two `compute()`
 
 - `smspp_copy_runtime()` copies, with the DLLs of a program built against
-  an installed core, the map of the classes of the installation into the
-  subdirectory `smspp` of the directory of the program, where the copy of
-  the core looks for it: on Windows, `SMSpp_resolve_class()` found no map,
+  an installed core, the map of the classes of the installation and the
+  `channels.tsv` next to it into the subdirectory `smspp` of the directory
+  of the program, where the copy of the core looks for them: on Windows,
+  `SMSpp_resolve_class()` found no map,
   which is in `<libdir>/smspp`, for a program with the core copied next to
   it, and said nothing on a class of a module that is not there
   (`PluginBuildDir_test`).
