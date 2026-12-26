@@ -59,7 +59,10 @@ wget          tool  -  -  -  -  wget  -  -  -  -
 ppa           tool  software-properties-common  -  -  -  -  -  -  -  -
 
 # --- the dependencies of the core --------------------------------------------
-boost         core  libboost-dev  boost  boost  boost  -  boost-*  -  -  -
+# with the compiled Filesystem, by which Boost.Process works below Boost 1.80
+# (FlatZincCSPSolver of CSPBlock, FastDownwardSolver of PlanningBlock)
+boost         core  libboost-dev,libboost-filesystem-dev  boost  boost  boost \
+    -  boost-*  -  -  -
 eigen         core  libeigen3-dev  eigen  eigen3  eigen  -  eigen3  -  -  -
 # with the programs of netCDF (ncgen, ncdump), by which some tests write
 # their instances
