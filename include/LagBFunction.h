@@ -935,14 +935,12 @@ class LagBFunction : public C05Function , public Block
   * the LagBFunction gets an Observer, as it does not issue any Modification
   * to signal that the LagBFunction has (very radically) changed.
   *
-  * If \p deleteold == true and there already is an inner Block in the
-  * LagBFunction, it is deleted.
-  *
-  * If \p innerblock == nullptr, the inner Block (if any) is detached: it is
-  * cleaned up as in the destructor (the Lagrangian term and the Solver
-  * registered by the BlockSolverConfig go, the inner Block gets nullptr as
-  * its father) and deleted only if \p deleteold == true, and the
-  * LagBFunction is left with no inner Block.
+  * An inner Block already in the LagBFunction and different from \p
+  * innerblock is detached: it is cleaned up as in the destructor (the
+  * Lagrangian term and the Solver registered by the BlockSolverConfig go,
+  * the inner Block gets nullptr as its father), and deleted only if \p
+  * deleteold == true. If \p innerblock == nullptr, the LagBFunction is then
+  * left with no inner Block.
   *
   * The inner Block given again is never deleted: with \p deleteold == true
   * the method does nothing, with \p deleteold == false the inner Block is

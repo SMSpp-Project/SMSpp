@@ -600,6 +600,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v* for all the larger t: it was half of that in the dual form (under the
   proximal term), and 0 in the primal one
 
+- `set_inner_block()` of `LagBFunction` and `BendersBFunction` gives the
+  old inner `Block` it does not delete back with `nullptr` as its father: a
+  `LagBFunction` given another inner `Block` with `deleteold == false`
+  cleans the old one up as for `nullptr` (Lagrangian term, `Solver` of the
+  `BlockSolverConfig`), rather than leaving it all there with the
+  `LagBFunction` as father (`LagBFunction_unit_test`,
+  `BendersBFunction_unit_test`)
+
 - the parameters of `BendersBFunction` for the `Solver` of its inner `Block`
   are kept in a differential `ComputeConfig` that `compute()` gives to the
   `Solver`, whole to a new one and only what has changed to the same one,

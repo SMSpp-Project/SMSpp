@@ -668,8 +668,12 @@ class BendersBFunction : public C05Function , public Block {
   * @param destroy_previous_block indicates whether the previous inner Block
   *        must be destroyed. The default value of this parameter is \c true,
   *        which means that the previous inner Block (if any) is destroyed and
-  *        its allocated memory is released. The inner Block given again is
-  *        never destroyed: the method then does nothing. */
+  *        its allocated memory is released; otherwise, it is given back
+  *        with nullptr as its father. The inner Block given again is never
+  *        destroyed: the method then does nothing.
+  *
+  * If \p block == nullptr, the previous inner Block (if any) is detached and
+  * the BendersBFunction is left with no inner Block. */
 
  void set_inner_block( Block * block , bool destroy_previous_block = true ) {
   if( ( ! v_Block.empty() ) && ( block == v_Block.front() ) )
@@ -680,8 +684,14 @@ class BendersBFunction : public C05Function , public Block {
    // remove the Solver that this BendersBFunction has registered there
    unconfigure_inner_Block_Solver();
 
-  if( destroy_previous_block && ( ! v_Block.empty() ) )
-   delete v_Block.front();
+  // the outgoing inner Block is deleted, or else given back with no father
+  if( ! v_Block.empty() ) {
+   if( destroy_previous_block )
+    delete v_Block.front();
+   else
+    if( v_Block.front()->get_f_Block() == this )
+     v_Block.front()->set_f_Block( nullptr );
+   }
 
   v_Block.clear();
 

@@ -1782,6 +1782,45 @@ static void test_same_inner_block( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* set_inner_block( nullptr , false ) detaches the sub-Block, which is given
+ * back with no father, and leaves the BendersBFunction with none; another
+ * sub-Block given with false detaches the old one in the same way. */
+
+static void test_detach_inner_block( void )
+{
+ for( bool other : { false , true } ) {
+  Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	     { BBF::eRHS , BBF::eLHS } );
+  std::vector< RowConstraint * > c;
+  auto in2 = other ? make_inner( eBoxLinear , c ) : nullptr;
+  const std::string what = std::string( "set_inner_block( " ) +
+			   ( other ? "another" : "nullptr" ) + " , false )";
+
+  f.bbf->set_inner_block( in2 , false );
+  expect( f.bbf->get_inner_block() == in2 , what + " does not set the "
+	  "sub-Block" );
+  expect( f.bbf->get_number_nested_Blocks() == ( other ? 1 : 0 ) ,
+	  what + " leaves " +
+	  std::to_string( f.bbf->get_number_nested_Blocks() ) +
+	  " sub-Block" );
+  expect( ! f.inner->get_f_Block() , what + " leaves the father of the old "
+	  "sub-Block" );
+  if( other )
+   expect( in2->get_f_Block() == f.bbf , what + " is not the father of the "
+	   "new sub-Block" );
+
+  // the old sub-Block is deleted here, the new one by the Fixture
+  f.inner->unregister_Solvers( true );
+  delete f.inner;
+  f.inner = other ? in2 : new AbstractBlock();
+  if( ! other )
+   f.bbf->set_inner_block( f.inner , false );
+  }
+
+ std::cout << "detach the sub-Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A changed constant of the Objective of the sub-Block moves the diagonal
  * linearizations of the global pool by it, keeping them, and is issued
  * with that exact shift; one that can only increase (as a cost that grows)
@@ -1882,6 +1921,7 @@ int main( int argc , char ** argv )
  test_parameters_new_Solver();
  test_inner_log();
  test_same_inner_block();
+ test_detach_inner_block();
  test_objective_mods();
 
  while( ! given.empty() )

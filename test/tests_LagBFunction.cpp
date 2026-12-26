@@ -817,7 +817,8 @@ static void test_same_inner_block( void )
  * true the LagBFunction deletes it (a double delete would be found by the
  * sanitizers), with deleteold == false it gives it back with no father, and
  * in both cases the LagBFunction is left with no inner Block and can take a
- * new one. A LagBFunction that has no inner Block is left as it is. */
+ * new one. A LagBFunction that has no inner Block is left as it is. Another
+ * inner Block detaches the old one in the same way. */
 
 static void test_detach_inner_block( void )
 {
@@ -858,6 +859,24 @@ static void test_detach_inner_block( void )
    LagBFunction lbf;
    lbf.set_inner_block( nullptr , deleteold );
    expect( detached( lbf ) , what + " without an inner Block" );
+   }
+
+  // an inner Block replaced by another one, which detaches it
+  {
+   Inner in1 , in2;
+   auto lbf = new LagBFunction( in1.b );
+   lbf->set_inner_block( in2.b , deleteold );
+   expect( ( lbf->get_inner_block() == in2.b ) &&
+	   ( lbf->get_number_nested_Blocks() == 1 ) &&
+	   ( in2.b->get_f_Block() == lbf ) , std::string( "set_inner_block( "
+	   "another , " ) + ( deleteold ? "true" : "false" ) + " ) does not "
+	   "take the new inner Block" );
+   if( ! deleteold )
+    expect( ! in1.b->get_f_Block() , "set_inner_block( another , false ) "
+	    "leaves the father of the old inner Block" );
+   in1.release( deleteold );
+   delete lbf;
+   in2.release( true );
    }
 
   // an inner Block, detached and then replaced by another one
