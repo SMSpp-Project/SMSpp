@@ -59,7 +59,9 @@
  *
  * intPushCostToOwner changed after compute(), on an inner Block with a
  * sub-Block, is checked to give the values and linearizations of a
- * LagBFunction with it from the start. The parameters of the inner Solver
+ * LagBFunction with it from the start, and a cost of a sub-Block changed by
+ * another thread while compute() writes the Lagrangian costs in another one
+ * is checked not to be lost. The parameters of the inner Solver
  * are checked to reach a new inner Solver, those given by index without an
  * inner Solver to be kept, as those given by a name that only the inner
  * Solver knows (ignored if it does not know it with a relaxed ComputeConfig,
@@ -113,13 +115,18 @@
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
 
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <list>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -2862,6 +2869,158 @@ static void test_cutoffs_and_nan( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A Modification of a Block of the inner Block that another thread issues
+ * while compute() writes the Lagrangian costs in the Objective of another
+ * one is not ignored: the inner Block has x_0, and two sub-Block with x_1 and
+ * x_2, each with its own Objective (intPushCostToOwner 1); while the cost of
+ * x_1 is written, another thread changes the original cost of x_2, and the
+ * LagBFunction has to give the values of one built with that cost.
+ * compute() ignores the Modification of the Blocks of the inner Block while
+ * it writes, which is safe only if no other thread can change them. */
+
+/// a FakeSolver that runs once a given function when it gets a Modification
+class HookSolver : public FakeSolver {
+ public:
+ std::function< void( void ) > hook;
+ void add_Modification( sp_Mod & mod ) override {
+  FakeSolver::add_Modification( mod );
+  if( hook ) {
+   auto h = std::move( hook );
+   hook = nullptr;
+   h();
+   }
+  }
+ };
+
+struct Siblings {
+ AbstractBlock * outer;
+ std::vector< ColVariable > * y;
+ AbstractBlock * inner;
+ AbstractBlock * sub[ 2 ];
+ std::vector< ColVariable > * x[ 3 ];
+ std::vector< BoxConstraint > * box[ 3 ];
+ FRealObjective * obj[ 3 ];
+ HookSolver * hs;
+ LagBFunction * lbf;
+
+ explicit Siblings( double c2 ) {
+  inner = new AbstractBlock();
+  for( Index j = 0 ; j < 3 ; ++j ) {
+   AbstractBlock * b = inner;
+   if( j ) {
+    b = sub[ j - 1 ] = new AbstractBlock( inner );
+    inner->add_nested_Block( b );
+    }
+   x[ j ] = new std::vector< ColVariable >( 1 );
+   b->add_static_variable( *x[ j ] , "x" );
+   box[ j ] = new std::vector< BoxConstraint >( 1 );
+   b->add_static_constraint( *box[ j ] , "box" );
+   auto & bj = ( *box[ j ] )[ 0 ];
+   bj.set_variable( & var( j ) , eNoMod );
+   bj.set_lhs( c_lb[ j ] , eNoMod );
+   bj.set_rhs( c_ub[ j ] , eNoMod );
+   LinearFunction::v_coeff_pair cp = { { & var( j ) ,
+					 j == 2 ? c2 : c_cost[ j ] } };
+   obj[ j ] = new FRealObjective( b , new LinearFunction( std::move( cp ) ) );
+   obj[ j ]->set_sense( Objective::eMin , eNoMod );
+   b->set_objective( obj[ j ] , eNoMod );
+   }
+
+  outer = new AbstractBlock();
+  y = new std::vector< ColVariable >( c_A.size() );
+  outer->add_static_variable( *y , "y" );
+
+  lbf = new LagBFunction();
+  lbf->set_par( LagBFunction::intPushCostToOwner , 1 );
+  lbf->set_inner_block( inner );
+  inner->register_Solver( new BoxSolver() );
+  hs = new HookSolver();
+  sub[ 0 ]->register_Solver( hs );
+
+  v_dual_pair dp;
+  for( Index i = 0 ; i < c_A.size() ; ++i ) {
+   LinearFunction::v_coeff_pair cp;
+   for( Index j = 0 ; j < 3 ; ++j )
+    cp.push_back( { & var( j ) , c_A[ i ][ j ] } );
+   dp.emplace_back( & ( *y )[ i ] ,
+		    new LinearFunction( std::move( cp ) , c_b[ i ] ) );
+   }
+  lbf->set_dual_pairs( std::move( dp ) );
+  }
+
+ ColVariable & var( Index j ) { return( ( *x[ j ] )[ 0 ] ); }
+
+ double value_at( const std::vector< double > & yv ) {
+  for( Index k = 0 ; k < yv.size() ; ++k )
+   ( *y )[ k ].set_value( yv[ k ] );
+  assert( lbf->compute() == Solver::kOK );
+  return( lbf->get_value() );
+  }
+
+ ~Siblings() {
+  sub[ 0 ]->unregister_Solvers( true );
+  inner->unregister_Solvers( true );
+  delete lbf;  // and the inner Block, and the sub-Block with it
+  delete outer;
+  delete y;
+  for( Index j = 0 ; j < 3 ; ++j ) {
+   delete obj[ j ];
+   delete box[ j ];
+   delete x[ j ];
+   }
+  }
+ };
+
+static void test_concurrent_cost_change( void )
+{
+ const double c2 = 5;  // the new cost of x_2
+ Siblings n( c_cost[ 2 ] );
+ n.value_at( { 1 , -1 } );
+
+ // while the cost of x_1 is written, another thread changes the one of x_2
+ // under the lock of its Block; it is waited for a while, since it may have
+ // to wait for compute() to give its Block back
+ std::thread writer;
+ std::mutex m;
+ std::condition_variable cv;
+ bool done = false;
+ const char tag = 0;
+ n.hs->hook = [ & ]() {
+  writer = std::thread( [ & ]() {
+   auto b = n.sub[ 1 ];
+   while( ! b->lock( & tag ) )
+    std::this_thread::yield();
+   static_cast< LinearFunction * >( n.obj[ 2 ]->get_function() )
+    ->modify_coefficient( 0 , c2 );
+   b->unlock( & tag );
+   std::scoped_lock lck( m );
+   done = true;
+   cv.notify_all();
+   } );
+  std::unique_lock lck( m );
+  cv.wait_for( lck , std::chrono::seconds( 2 ) , [ & ]() { return( done ); } );
+  };
+ n.value_at( { 2 , 0.5 } );
+ if( writer.joinable() )
+  writer.join();
+ expect( ! n.hs->hook , "the cost of x_1 was not written" );
+
+ Siblings ref( c2 );
+ for( const std::vector< double > & yv : { std::vector< double >{ -3 , -1 } ,
+					   std::vector< double >{ 0.5 , 2 } } )
+  {
+  const double v = n.value_at( yv );
+  const double vr = ref.value_at( yv );
+  expect( equal( v , vr ) , "after a cost changed by another thread while "
+	  "compute() writes: l( y ) = " + std::to_string( v ) +
+	  ", with that cost from the start " + std::to_string( vr ) );
+  }
+
+ std::cout << "cost changed by another thread during compute(): done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The inner Block has a dynamic group of three ColVariable, with values 10,
  * 20 and 30 when a linearization is stored in the global pool; then the
  * first one is removed, and the second of those left after it (the one
@@ -2966,6 +3125,7 @@ int main( int argc , char ** argv )
  test_cutoffs_and_nan();
  test_switch_PushCostToOwner();
  test_weight_change_purges();
+ test_concurrent_cost_change();
  test_parameters_new_Solver();
  test_lazy_index_and_log();
  test_pool_sizes_and_no_Solver_estimates();

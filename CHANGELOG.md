@@ -890,6 +890,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evaluation, while `get_int_par()` returned it in place of the one given
   (`C05SumFunction_test`)
 
+- `LagBFunction::compute()` writes the Lagrangian costs with the inner
+  `Block` locked, and with it all its sub-`Block`s, as the ignoring of the
+  `Modification`s that the writing causes requires (`f_play_dumb`): only
+  the `Block` being written was locked, so that a `Modification` that
+  another thread issued meanwhile on another `Block` of the inner one, say
+  a change of an original cost, was ignored, and the `LagBFunction` kept
+  the old cost; `LagBFunction_unit_test` checks it
+
 - A `Block` deleted with a nested channel still open deletes the outermost
   `GroupModification` of the channel, which owns the nested ones: it
   deleted the innermost one, owned by a `std::shared_ptr` of its father,

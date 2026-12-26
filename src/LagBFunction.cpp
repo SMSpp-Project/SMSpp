@@ -2834,6 +2834,16 @@ int LagBFunction::compute( bool changedvars )
   // exception stops the loop half-way
   f_c_changed = true;
 
+  // the inner Block is locked for the whole loop, and with it every Block of
+  // v_BlockBFS: Modification are ignored while one of them is written [see
+  // f_play_dumb], and one of another Block, by another thread, would be
+  // lost if that Block were not locked as well
+  if( ( ! tounlock ) && ( ! v_Block.front()->is_owned_by( f_id ) ) ) {
+   if( ! v_Block.front()->lock( f_id ) )
+    return( kError );
+   tounlock = true;  // [see unlock_inner]
+   }
+
   // loop over all Blocks in BFS order
   for( Index h = 0 ; h < CostMatrix.size() ; ++h ) {
    const auto & cm = CostMatrix[ h ];
