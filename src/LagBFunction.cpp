@@ -6244,7 +6244,7 @@ void LagBFunction::compute_Lipschitz_constant( void )
  ib->register_Solver( f_BS );     // register the BoxSolver to the inner Block
  // with the identity of the LagBFunction, which may own the inner Block,
  // since its compute() lock()s the Block unless its identity owns it
- f_BS->set_id( f_id );
+ Solver::LentId lent( f_BS , f_id );
 
  // now start a loop: for each LinearFunction in the vector of Lagrangian
  // pairs compute (an upper/lower estimate of) the maximum and minimum of
@@ -6273,7 +6273,7 @@ void LagBFunction::compute_Lipschitz_constant( void )
   f_Lc = std::sqrt( f_Lc );          // the true Lipschitz constant
 
  // unregister the BoxSolver from the inner Block
- f_BS->set_id();
+ lent.give_back();
  ib->unregister_Solver( f_BS );
  if( same )
   f_last_slv_version = ib->get_Solver_version();

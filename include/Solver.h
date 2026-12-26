@@ -32,7 +32,10 @@
 /*--------------------------------------------------------------------------*/
 
 #include <atomic>
+#include <ranges>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include "Modification.h"
 
@@ -1048,6 +1051,69 @@ class Solver : public ThinComputeInterface
   for( auto s : solvers )
    s->set_id( id );
   }
+
+/*--------------------------------------------------------------------------*/
+ /// lends an identity for as long as the object lives
+ /** Lends the identity \p id [see set_id()] to one entity, or to each of a
+  * range of them (any range of pointers to ThinComputeInterface, e.g., the
+  * registered Solver of a Block [see Block::get_registered_solvers()], as
+  * in lend_id()), and gives each back the identity it had when the object
+  * is destroyed, also when an exception leaves its scope, or before, by
+  * give_back(); that of an entity with no id() is its own [see set_id()].
+  * The entities can also be added one by one, by add(), as they come.
+  * This is how an entity that owns a Block with its identity runs others
+  * on it, which then find the Block owned rather than locked by someone
+  * else. A nullptr entity is ignored. Of course, those run so must not
+  * write the Block concurrently with anyone else sharing the identity,
+  * since none of their lock() of the Block changes anything. */
+
+ class LentId {
+  public:
+  LentId( void ) = default;
+
+  template< class T >
+  LentId( T * t , void * id ) { add( t , id ); }
+
+  template< class Range > requires std::ranges::range< Range >
+  LentId( const Range & r , void * id ) {
+   try {
+    for( auto t : r )
+     add( t , id );
+    }
+   catch( ... ) {
+    give_back();
+    throw;
+    }
+   }
+
+  ~LentId() { give_back(); }
+
+  /// gives each entity back the identity it had, if not done already
+  void give_back( void ) {
+   for( auto it = v_lent.rbegin() ; it != v_lent.rend() ; ++it )
+    it->first->set_id( it->second );
+   v_lent.clear();
+   }
+
+  /// lends the identity \p id to \p t as well, if it is not nullptr
+  template< class T >
+  void add( T * t , void * id ) {
+   if( ! t )
+    return;
+   void * own = nullptr;
+   if constexpr( requires { t->id(); } )
+    own = t->id();
+   v_lent.emplace_back( t , own );
+   t->set_id( id );
+   }
+
+  LentId( const LentId & ) = delete;
+  LentId & operator=( const LentId & ) = delete;
+
+  private:
+  /// the entities lent the identity, each with the identity it had
+  std::vector< std::pair< ThinComputeInterface * , void * > > v_lent;
+  };
 
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR EVENTS HANDLING -----------------------*/

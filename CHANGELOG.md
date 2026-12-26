@@ -13,7 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back from) each `Solver` of a range, as an entity that has had one lent
   does with the `Solver` it drives on a `Block` it may own with it;
   `LagBFunction::set_id()` and `BendersBFunction::set_id()` use it for the
-  `Solver` of their inner `Block`
+  `Solver` of their inner `Block`; `Solver::LentId` lends an identity to
+  one entity or to a range of them (or to each given to its `add()`) for as
+  long as it lives, and gives each back the one it had at its end (also
+  when an exception leaves) or at `give_back()`, as
+  `LagBFunction::compute_Lipschitz_constant()` does with its `BoxSolver`,
+  which before kept the identity lent when an exception left;
+  `test/tests_BlockLock.cpp` checks it
 
 - the target `<module>_all`, which the first `smspp_keep_module()` of a
   module defines [see `cmake/SMSppModule.cmake`]: it builds every library

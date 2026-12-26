@@ -14,6 +14,10 @@
  * many times, never find the Block as if it were not read-locked, and leave
  * it free.
  *
+ * Solver::LentId lends an identity to a Solver, or to a range of them, and
+ * gives each back the one it had, when the object is destroyed (also by an
+ * exception) or by give_back().
+ *
  * BoxSolver::compute(), which writes the Variable of its Block, waits for a
  * lock of the Block that another thread holds, returns kBlockLocked under
  * one of another owner in its thread, goes on under one of its identity (as
@@ -40,6 +44,7 @@
 #include <chrono>
 #include <iostream>
 #include <latch>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -161,6 +166,49 @@ static bool concurrent_read_locks( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// whether Solver::LentId lends an identity, to a Solver or to a range of
+/// them, and gives back the one each had, at give_back(), at its end and
+/// when an exception leaves
+
+static bool lent_id( void )
+{
+ BoxSolver s;
+ int a , b;
+ bool ok = true;
+ s.set_id( & a );
+ {
+  Solver::LentId lent( & s , & b );
+  ok = ok && ( s.id() == & b );
+  lent.give_back();
+  ok = ok && ( s.id() == & a );
+  }
+ ok = ok && ( s.id() == & a );
+ try {
+  Solver::LentId lent( & s , & b );
+  throw( std::runtime_error( "out" ) );
+  }
+ catch( const std::runtime_error & ) {}
+ ok = ok && ( s.id() == & a );
+ s.set_id();
+ {
+  Solver::LentId lent( & s , & b );
+  Solver::LentId none( static_cast< Solver * >( nullptr ) , & b );
+  }
+ ok = ok && ( s.id() == static_cast< void * >( & s ) );
+
+ // a range, nullptr entries comprised, each given back its own identity
+ BoxSolver t;
+ t.set_id( & a );
+ {
+  std::vector< Solver * > range{ & s , nullptr , & t };
+  Solver::LentId lent( range , & b );
+  ok = ok && ( s.id() == & b ) && ( t.id() == & b );
+  }
+ return( ok && ( s.id() == static_cast< void * >( & s ) ) &&
+         ( t.id() == & a ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// whether BoxSolver::compute() waits for a lock of the Block that another
 /// thread holds, returns kBlockLocked under one of another owner in this
 /// thread, goes on under one of its identity, and gives the Block back
@@ -249,6 +297,7 @@ int main( void )
  assert( lock_in_the_window( false ) );
  assert( lock_in_the_window( true ) );
  assert( concurrent_read_locks() );
+ assert( lent_id() );
  assert( box_solver_lock() );
 
  std::cout << "All tests passed!!" << std::endl;
