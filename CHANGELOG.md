@@ -890,6 +890,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evaluation, while `get_int_par()` returned it in place of the one given
   (`C05SumFunction_test`)
 
+- `LagBFunction::cleanup_inner_objective()` stops ignoring the
+  `Modification`s of the inner `Block` also when writing back a cost
+  throws, by a guard, and writes with the inner `Block` owned, unless
+  another entity of the thread owns it: an exception halfway left it
+  ignoring them, and so every change of the inner `Block` was lost until
+  the next `compute()`; `LagBFunction_unit_test` checks it
+
 - `BendersBFunction::update_constraints()` puts back the flag that makes
   it ignore the `Modification`s of the sides also when `set_lhs()`,
   `set_rhs()` or `set_both()` throws, by a guard: it was put back by hand

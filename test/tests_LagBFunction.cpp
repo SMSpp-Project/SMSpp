@@ -61,7 +61,8 @@
  * sub-Block, is checked to give the values and linearizations of a
  * LagBFunction with it from the start, and a cost of a sub-Block changed by
  * another thread while compute() writes the Lagrangian costs in another one
- * is checked not to be lost. The parameters of the inner Solver
+ * is checked not to be lost, as one after cleanup_inner_objective() has
+ * thrown halfway. The parameters of the inner Solver
  * are checked to reach a new inner Solver, those given by index without an
  * inner Solver to be kept, as those given by a name that only the inner
  * Solver knows (ignored if it does not know it with a relaxed ComputeConfig,
@@ -207,6 +208,20 @@ static double closed_form( const std::vector< double > & y ,
  }
 
 /*--------------------------------------------------------------------------*/
+/// an AbstractBlock that throws after the next Modification, if so asked
+class ThrowingBlock : public AbstractBlock {
+ public:
+ bool armed = false;
+ void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override {
+  AbstractBlock::add_Modification( mod , chnl );
+  if( armed ) {
+   armed = false;
+   throw( std::runtime_error( "ThrowingBlock: asked to throw" ) );
+   }
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
 /// everything a test needs: the outer and inner Block, the LagBFunction
 
 struct Fixture {
@@ -228,7 +243,7 @@ struct Fixture {
 
  explicit Fixture( const std::vector< double > & q = {} ,
 		   int sense = Objective::eMin ) {
-  inner = new AbstractBlock();
+  inner = new ThrowingBlock();
   x = new std::vector< ColVariable >( c_cost.size() );
   inner->add_static_variable( *x , "x" );
   box = new std::vector< BoxConstraint >( c_cost.size() );
@@ -3021,6 +3036,44 @@ static void test_concurrent_cost_change( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* cleanup_inner_objective() that throws halfway, here because the inner
+ * Block throws after the first cost written back, stops ignoring the
+ * Modification of the inner Block: a change of a cost afterwards reaches
+ * the Solver of the Block whose Objective is the LagBFunction. */
+
+static void test_cleanup_throws( void )
+{
+ Fixture f;
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+ f.set_y( { 2 , 0.5 } );
+ assert( f.lbf->compute() == Solver::kOK );  // the Lagrangian costs written
+
+ auto thrower = static_cast< ThrowingBlock * >( f.inner );
+ thrower->armed = true;
+ bool thrown = false;
+ try {
+  f.lbf->cleanup_inner_objective();
+  }
+ catch( const std::runtime_error & ) {
+  thrown = true;
+  }
+ thrower->armed = false;
+ expect( thrown , "cleanup_inner_objective() did not throw" );
+
+ f.fake->get_Modification_list().clear();
+ static_cast< LinearFunction * >( f.inner_obj->get_function() )
+  ->modify_coefficient( 2 , 5 );
+ expect( ! f.fake->get_Modification_list().empty() , "after "
+	 "cleanup_inner_objective() threw, a change of a cost of the inner "
+	 "Block does not reach the Solver of the outer one" );
+ f.fake->get_Modification_list().clear();
+
+ std::cout << "cleanup_inner_objective() throwing halfway: done"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The inner Block has a dynamic group of three ColVariable, with values 10,
  * 20 and 30 when a linearization is stored in the global pool; then the
  * first one is removed, and the second of those left after it (the one
@@ -3126,6 +3179,7 @@ int main( int argc , char ** argv )
  test_switch_PushCostToOwner();
  test_weight_change_purges();
  test_concurrent_cost_change();
+ test_cleanup_throws();
  test_parameters_new_Solver();
  test_lazy_index_and_log();
  test_pool_sizes_and_no_Solver_estimates();

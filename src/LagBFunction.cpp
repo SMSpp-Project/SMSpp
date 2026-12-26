@@ -1514,7 +1514,19 @@ void LagBFunction::cleanup_inner_objective( void )
  if( ! f_c_changed )  // Lagrangian costs are already == to original costs
   return;             // nothing to do
 
+ // the inner Block is written owned, unless another entity of this thread
+ // owns it already, which therefore cannot be changing it now [see
+ // Block::lock()], and the Modification are ignored until the end, also if
+ // an exception crosses it
+ auto inner = v_Block.front();
+ const bool tounlock = ( ! inner->is_owned_by( f_id ) ) &&
+                       inner->lock( f_id );
  f_play_dumb = true;  // ignore any ensuing Modification
+ OnExit not_dumb( [ & ]() {
+  f_play_dumb = false;  // back to normal operations
+  if( tounlock )
+   inner->unlock( f_id );
+  } );
 
  // for each Block's objective
  for( Index h = 0 ; h < CostMatrix.size() ; ++h ) {
@@ -1570,7 +1582,6 @@ void LagBFunction::cleanup_inner_objective( void )
    }
   }
 
- f_play_dumb = false;  // back to normal operations
  f_c_changed = false;  // Lagrangian costs are now == to original costs
  f_dirty_Lc = ! LagPairs.empty();  // ... hence they have to be updated,
  // unless the Lagrangian term is empty
