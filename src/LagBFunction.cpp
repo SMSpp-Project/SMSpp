@@ -360,13 +360,21 @@ void LagBFunction::clear( void )
 
 void LagBFunction::set_inner_block( Block * innerblock , bool deleteold )
 {
+ // the inner Block given again is not deleted: it is left as it is, or
+ // with deleteold == false only its costs are read again [see
+ // switch_PushCostToOwner()]
+ const bool again = ( ! v_Block.empty() ) &&
+                    ( innerblock == v_Block.front() );
+ if( again && deleteold )
+  return;
+
  // the terms deserialize() has read are on the Variable of the old one
  v_readA.clear();
  v_readb.clear();
 
  // if there is an existing inner Block, cleanup it, unless it is kept
- // [see switch_PushCostToOwner()]
- if( ( ! v_Block.empty() ) && ( deleteold || ( ! innerblock ) ) )
+ if( ( ! v_Block.empty() ) && ( ! again ) &&
+     ( deleteold || ( ! innerblock ) ) )
   guts_of_destructor( deleteold );
 
  if( ! innerblock )  // the LagBFunction is left with no inner Block

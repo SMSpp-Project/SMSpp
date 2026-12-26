@@ -942,7 +942,11 @@ class LagBFunction : public C05Function , public Block
   * cleaned up as in the destructor (the Lagrangian term and the Solver
   * registered by the BlockSolverConfig go, the inner Block gets nullptr as
   * its father) and deleted only if \p deleteold == true, and the
-  * LagBFunction is left with no inner Block. */
+  * LagBFunction is left with no inner Block.
+  *
+  * The inner Block given again is never deleted: with \p deleteold == true
+  * the method does nothing, with \p deleteold == false the inner Block is
+  * kept with everything of it and only its costs are read again. */
 
  void set_inner_block( Block * innerblock , bool deleteold = true );
 

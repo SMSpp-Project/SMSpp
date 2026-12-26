@@ -787,6 +787,32 @@ static void test_stopped_inner_Solver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* set_inner_block() given the inner Block the LagBFunction already has, with
+ * deleteold == true, does not delete it (it used to delete it and take it
+ * in again) and leaves the LagBFunction as it is, Lagrangian term included,
+ * and the value is still that of the closed form. */
+
+static void test_same_inner_block( void )
+{
+ Fixture f;
+ v_dual_pair lp;
+ lp.push_back( f.pair( 0 , 0 ) );
+ f.lbf->set_dual_pairs( std::move( lp ) );
+ f.observe();
+
+ f.lbf->set_inner_block( f.inner , true );
+ expect( ( f.lbf->get_inner_block() == f.inner ) &&
+	 ( f.inner->get_f_Block() == f.lbf ) , "set_inner_block( inner , "
+	 "true ) with the same inner Block does not keep it" );
+ expect( f.lbf->get_num_active_var() == 1 , "set_inner_block( inner , "
+	 "true ) with the same inner Block leaves " +
+	 std::to_string( f.lbf->get_num_active_var() ) + " active Variable" );
+ check_at( f , { 0.5 } , { 0 } , "same inner Block set again" );
+
+ std::cout << "same inner Block set again: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* set_inner_block( nullptr ) detaches the inner Block: with deleteold ==
  * true the LagBFunction deletes it (a double delete would be found by the
  * sanitizers), with deleteold == false it gives it back with no father, and
@@ -3304,6 +3330,7 @@ int main( int argc , char ** argv )
    test_state_pool_Mods( full , move );
  test_stopped_inner_Solver();
  test_detach_inner_block();
+ test_same_inner_block();
  test_no_inner_Solver();
  test_default_LPMaxSz();
  test_columns_set_dual_pairs();

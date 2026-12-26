@@ -1755,6 +1755,33 @@ static void test_inner_log( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* set_inner_block() given the sub-Block the BendersBFunction already has,
+ * with destroy_previous_block == true, does not delete it: it used to
+ * delete it and take it in again, and the Fixture deleted it a second time.
+ * The value is still the one computed before. */
+
+static void test_same_inner_block( void )
+{
+ Fixture f( { { 1 , 2 } , { 0 , -1 } } , { 1 , 0.5 } , { 0 , 1 } ,
+	    { BBF::eRHS , BBF::eLHS } );
+ f.attach_BoxSolver();
+ f.set_x( { 1 , 1 } );
+ expect( f.bbf->compute() == Solver::kOK , "compute() failed" );
+ const double v = f.bbf->get_value();
+
+ f.bbf->set_inner_block( f.inner , true );
+ expect( ( f.bbf->get_inner_block() == f.inner ) &&
+	 ( f.bbf->get_number_nested_Blocks() == 1 ) &&
+	 ( f.inner->get_f_Block() == f.bbf ) , "set_inner_block( inner , "
+	 "true ) with the same sub-Block does not keep it" );
+ expect( ( f.bbf->compute() == Solver::kOK ) &&
+	 equal( f.bbf->get_value() , v ) , "set_inner_block( inner , true ) "
+	 "with the same sub-Block changes the value" );
+
+ std::cout << "same sub-Block set again: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A changed constant of the Objective of the sub-Block moves the diagonal
  * linearizations of the global pool by it, keeping them, and is issued
  * with that exact shift; one that can only increase (as a cost that grows)
@@ -1854,6 +1881,7 @@ int main( int argc , char ** argv )
  test_parameters_before_Solver();
  test_parameters_new_Solver();
  test_inner_log();
+ test_same_inner_block();
  test_objective_mods();
 
  while( ! given.empty() )
