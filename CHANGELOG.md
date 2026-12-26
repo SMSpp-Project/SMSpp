@@ -845,6 +845,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `~Block()` gives back the name of each channel still open in the `Block`,
+  as `close_channel()` does: it deleted their `GroupModification`s but kept
+  the names, so that after `Observer::max_channel_name` `Block`s destroyed
+  with an open channel `open_channel()` threw; the unit test of the
+  `Modification`s of `Block` destroys more such `Block`s than there are
+  names
+
 - `PolyhedralFunctionBlock::add_Modification()` passes up a change of the
   weights of the `Block` [see `Block::set_objective_weight()`] in every
   representation: in the "linearized dual" one its `BlockWeightMod` reached

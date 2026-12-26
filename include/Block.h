@@ -946,7 +946,8 @@ class Block : public Observer {
  /** Destructor of Block: it invokes set_BlockConfig() to clean up the
   * BlockConfig of the Block. It also cleans up any currently open
   * GroupModification, deleting the outermost one of each channel, which
-  * owns those nested into it [see open_channel()]. */
+  * owns those nested into it [see open_channel()], and gives back the name
+  * of each channel, as close_channel() does. */
 
  virtual ~Block() {
   set_BlockConfig();
@@ -955,6 +956,7 @@ class Block : public Observer {
    while( root->father() )
     root = root->father();
    delete root;
+   Observer::release_channel_name( el.first );
    }
   }
 

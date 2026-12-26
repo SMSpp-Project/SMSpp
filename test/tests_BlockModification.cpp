@@ -1245,6 +1245,29 @@ static void test_open_nested_channel_deleted( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A Block destroyed with a channel still open, nested or not, gives back
+ * its name: more Blocks than there are names can each open one. */
+
+static void test_open_channel_name_released( void )
+{
+ bool ok = true;
+ try {
+  for( Observer::ChnlName i = 0 ; i <= Observer::max_channel_name ; ++i ) {
+   auto block = new AbstractBlock;
+   block->open_channel( block->open_channel() );
+   delete block;
+   }
+  }
+ catch( std::logic_error & ) {
+  ok = false;
+  }
+ expect( ok , "name of a channel open in a destroyed Block given back" );
+ std::cout << "name of an open channel released with its Block: "
+	   << ( ok ? "OK" : "FAILED" ) << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* close_channel( ch , true ) at depth 3 ships the outermost
  * GroupModification of the channel, the one with no father that holds the
  * whole tree, and closes the channel. */
@@ -2004,6 +2027,7 @@ int main( void )
  test_channel();
  test_nested_channels();
  test_open_nested_channel_deleted();
+ test_open_channel_name_released();
  test_forced_close();
  test_empty_channel();
  test_default_channel();
