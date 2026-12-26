@@ -243,42 +243,40 @@ Change * AbstractChange::apply( Block * block , bool doUndo ,
    auto pv = variable();
    const double value = datum();
    const bool lb = ( f_type == eChgLB );
-   bool found = false;
-   for( Index i = 0 ; i < pv->get_num_active() ; ++i ) {
-    auto dep = pv->get_active( i );
-    if( auto c = memo_cast< BoxConstraint * >( dep ) ) {
-     if( doUndo )
-      ret = undo( f_type , { lb ? c->get_lhs() : c->get_rhs() } );
-     if( lb )
-      c->set_lhs( value , issueAMod );
-     else
-      c->set_rhs( value , issueAMod );
-     found = true;
+
+   // a OneVarConstraint that is relaxed, or of a Block out of the tree of
+   // block, is not a bound of the variable in block [see
+   // BoxSolver::get_box()], and is not changed
+   const auto in_block = [ block ]( const Block * b ) {
+    for( ; b ; b = b->get_f_Block() )
+     if( b == block )
+      return( true );
+    return( false );
+    };
+   OneVarConstraint * c = nullptr;
+   for( auto dep : pv->active_stuff() ) {
+    auto ovc = memo_cast< OneVarConstraint * >( dep );
+    if( ( ! ovc ) || ovc->is_relaxed() || ( ! in_block( ovc->get_Block() ) ) )
+     continue;
+    if( memo_cast< BoxConstraint * >( ovc ) ||
+	( lb ? bool( memo_cast< LBConstraint * >( ovc ) )
+	     : bool( memo_cast< UBConstraint * >( ovc ) ) ) ) {
+     c = ovc;
      break;
      }
-    if( lb )
-     if( auto c = memo_cast< LBConstraint * >( dep ) ) {
-      if( doUndo )
-       ret = undo( f_type , { c->get_lhs() } );
-      c->set_lhs( value , issueAMod );
-      found = true;
-      break;
-      }
-    if( ! lb )
-     if( auto c = memo_cast< UBConstraint * >( dep ) ) {
-      if( doUndo )
-       ret = undo( f_type , { c->get_rhs() } );
-      c->set_rhs( value , issueAMod );
-      found = true;
-      break;
-      }
     }
-   if( ! found )
+   if( ! c )
     throw( std::invalid_argument( std::string( "AbstractChange::apply: " ) +
 				  ( lb ? "eChgLB" : "eChgUB" ) +
 				  " needs a variable with a BoxConstraint or "
-				  "a " + ( lb ? "LB" : "UB" ) +
-				  "Constraint" ) );
+				  "a " + ( lb ? "LB" : "UB" ) + "Constraint "
+				  "of the Block, not relaxed" ) );
+   if( doUndo )
+    ret = undo( f_type , { lb ? c->get_lhs() : c->get_rhs() } );
+   if( lb )
+    c->set_lhs( value , issueAMod );
+   else
+    c->set_rhs( value , issueAMod );
    break;
    }
 

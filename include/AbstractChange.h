@@ -75,8 +75,12 @@ namespace SMSpp_di_unipi_it {
  *
  * - eChgLB, eChgUB: the path of the ColVariable and its new lower (upper)
  *   bound, which is written in the left (right) hand side of the first
- *   BoxConstraint or LBConstraint (UBConstraint) active on the variable;
- *   a variable with none of them is not supported (apply() throws).
+ *   BoxConstraint or LBConstraint (UBConstraint) active on the variable
+ *   that is a bound of it in the Block the Change is applied to, i.e., that
+ *   is not relaxed and is of that Block or of one of its sub-Block,
+ *   recursively, as for BoxSolver::get_box(); one of a Block out of its
+ *   tree, or relaxed, is not changed, and a variable with none of them is
+ *   not supported (apply() throws).
  *
  * A derived class may handle some types by itself, or define new ones from
  * eLastACTtype onwards. */

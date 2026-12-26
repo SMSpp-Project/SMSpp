@@ -963,6 +963,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, and used it after its deletion (`LagBFunction_unit_test`,
   `BendersBFunction_unit_test`)
 
+- `AbstractChange::apply()` with `eChgLB` or `eChgUB` writes the first
+  `BoxConstraint`, `LBConstraint` or `UBConstraint` of the variable that is
+  a bound of it in the `Block` the `Change` is applied to, i.e., not
+  relaxed and of that `Block` or of one of its sub-`Block`, as
+  `BoxSolver::get_box()` reads them; before, it wrote the first one of any
+  `Block` and even if relaxed, so that a branching of a back-end that
+  cannot write the bounds of a column in the solver only (e.g.,
+  `MOSEKMILPSolver`, `DAQPMILPSolver`) could land in a Constraint that the
+  problem ignores, the child being equal to its father
+  (`Misc_unit_test`)
+
 - A `Block` deleted with a nested channel still open deletes the outermost
   `GroupModification` of the channel, which owns the nested ones: it
   deleted the innermost one, owned by a `std::shared_ptr` of its father,

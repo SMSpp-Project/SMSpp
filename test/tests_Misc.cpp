@@ -607,6 +607,76 @@ static void test_AbstractChange_fix( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// eChgLB and eChgUB on a variable whose first BoxConstraint among its active
+/// stuff, which is sorted by address [see ColVariable::add_active()], is
+/// not a bound of it in the Block, being of the father or relaxed: only the
+/// BoxConstraint of the Block, x in [ 0 , 10 ], is changed, and the undo
+/// brings back its side
+
+static void test_AbstractChange_bounds( void )
+{
+ for( int where = 0 ; where < 2 ; ++where ) {
+  auto father = new AbstractBlock;
+  auto block = block_with_x( 1 , father );
+  father->add_nested_Block( block );
+  auto & x = x_of( block );
+  const AbstractPath path( & x[ 0 ] , block );
+  const std::string what = where ? "relaxed" : "of the father";
+
+  auto first = kept( new std::vector< BoxConstraint >( 1 ) );
+  auto second = kept( new std::vector< BoxConstraint >( 1 ) );
+  if( & ( *second )[ 0 ] < & ( *first )[ 0 ] )
+   std::swap( first , second );
+  auto & other = ( *first )[ 0 ];
+  auto & box = ( *second )[ 0 ];
+  other.set_variable( & x[ 0 ] , eNoMod );
+  other.set_lhs( 2 , eNoMod );
+  other.set_rhs( 4 , eNoMod );
+  ( where ? block : father )->add_static_constraint( *first , "other" );
+  if( where )
+   other.relax( true , eNoMod );
+  box.set_variable( & x[ 0 ] , eNoMod );
+  box.set_lhs( 0 , eNoMod );
+  box.set_rhs( 10 , eNoMod );
+  block->add_static_constraint( *second , "box" );
+
+  Change * u = nullptr;
+  expect( ! throws< std::exception >( [ & ]() {
+	   u = AbstractChange( AbstractChange::eChgUB , { 6 } , { path } )
+	        .apply( block , true ); } ) ,
+	  "eChgUB, " + what + ": throws" );
+  expect( ( box.get_rhs() == 6 ) && ( other.get_rhs() == 4 ) ,
+	  "eChgUB, " + what + ": the sides are " +
+	  std::to_string( box.get_rhs() ) + " and " +
+	  std::to_string( other.get_rhs() ) + ", expected 6 and 4" );
+  if( u ) {
+   delete u->apply( block );
+   delete u;
+   }
+  expect( box.get_rhs() == 10 , "eChgUB, " + what + ": the undo gives " +
+	  std::to_string( box.get_rhs() ) + ", expected 10" );
+
+  u = nullptr;
+  expect( ! throws< std::exception >( [ & ]() {
+	   u = AbstractChange( AbstractChange::eChgLB , { 3 } , { path } )
+	        .apply( block , true ); } ) ,
+	  "eChgLB, " + what + ": throws" );
+  expect( ( box.get_lhs() == 3 ) && ( other.get_lhs() == 2 ) ,
+	  "eChgLB, " + what + ": the sides are " +
+	  std::to_string( box.get_lhs() ) + " and " +
+	  std::to_string( other.get_lhs() ) + ", expected 3 and 2" );
+  if( u ) {
+   delete u->apply( block );
+   delete u;
+   }
+  expect( box.get_lhs() == 0 , "eChgLB, " + what + ": the undo gives " +
+	  std::to_string( box.get_lhs() ) + ", expected 0" );
+
+  delete father;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a box model: ColVariable with a BoxConstraint each, a separable Objective
 
 struct BoxModel {
@@ -1895,6 +1965,7 @@ int main( int argc , char ** argv )
  test_DataMapping();
  test_Change();
  test_AbstractChange_fix();
+ test_AbstractChange_bounds();
  test_BoxSolver_LP();
  test_BoxSolver_QP();
  test_BoxSolver_duals();
