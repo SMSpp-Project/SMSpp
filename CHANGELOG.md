@@ -869,6 +869,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Turkish locale made of 'i' a byte beyond 127); `ClassMap_test` checks a
   record with the byte 0xE9 under a Latin-1 locale, if the system has one
 
+- `~Block()` is defined in `src/Block.cpp`, not in `Block.h`: inline, it
+  made each module that destroys a `Block` read the static members of
+  `Observer` that `release_channel_name()` touches, which a DLL does not
+  export, so that the modules did not link with MSVC
+
 - `~Block()` gives back the name of each channel still open in the `Block`,
   as `close_channel()` does: it deleted their `GroupModification`s but kept
   the names, so that after `Observer::max_channel_name` `Block`s destroyed

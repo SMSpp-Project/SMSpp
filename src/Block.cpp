@@ -73,6 +73,24 @@ SMSpp_insert_in_factory_cpp_0( BlockConfig );
 /*-------------------------- METHODS of Block ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+// out of the header, so that the static members of Observer that
+// release_channel_name() touches are reached only from the library that
+// defines them (a DLL exports no data on Windows)
+
+Block::~Block()
+{
+ set_BlockConfig();
+ for( auto & el : v_GroupMod ) {
+  auto root = el.second;
+  while( root->father() )
+   root = root->father();
+  delete root;
+  Observer::release_channel_name( el.first );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 Block * Block::deserialize( const std::string & filename , Block * father ,
                             std::function< void( Block * ) > * f )
 {

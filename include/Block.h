@@ -949,16 +949,7 @@ class Block : public Observer {
   * owns those nested into it [see open_channel()], and gives back the name
   * of each channel, as close_channel() does. */
 
- virtual ~Block() {
-  set_BlockConfig();
-  for( auto & el : v_GroupMod ) {
-   auto root = el.second;
-   while( root->father() )
-    root = root->father();
-   delete root;
-   Observer::release_channel_name( el.first );
-   }
-  }
+ virtual ~Block();
 
 /*--------------------------------------------------------------------------*/
  /// construct a :Block of specific type using the Block factory
