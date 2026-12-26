@@ -833,6 +833,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- a `Block` that no one listens to any longer tells each sub-`Block` whose
+  father is another `Block`, i.e., that it has borrowed (as a
+  `ScenarioReductionBlock` does with a `TwoStageStochasticBlock`, or a
+  `MasterProblemBlock` with an easy component given back), whether anyone
+  listens to its father (`sons_not_there()`), rather than that no one
+  does: when the last `Solver` of the borrower was unregistered, the
+  borrowed sub-`Block` was silenced while its father still listened, and
+  `Block::add_Modification()` dropped its `Modification`;
+  `BlockModification_unit_test` checks it
+
 - Any factory made with the macros `SMSpp_insert_in_factory_cpp_*`, those
   of the modules included (e.g., of `NetworkData`, `Stepsize`, `Deflection`
   and `ScenarioGenerator`), can load the plugin that registers a class it

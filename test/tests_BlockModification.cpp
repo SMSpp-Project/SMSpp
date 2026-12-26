@@ -14,8 +14,9 @@
  * a GroupModification (nested, forced, empty, emptied, discarded, and
  * hijacking the default channel), over the path of a Modification from a
  * sub-Block to the Solver of its father, also for a sub-Block constructed
- * while the Solver is registered, and over the mapping of the Modification
- * to another Block, a mirror among them.
+ * while the Solver is registered, and for one borrowed by a Block that is not
+ * its father, and over the mapping of the Modification to another Block, a
+ * mirror among them.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -1890,6 +1891,67 @@ static void test_Modification_to_a_mirror( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A sub-Block borrowed by a Block that is not its father, i.e., among the
+ * sub-Block of the latter but with its own father, as the
+ * TwoStageStochasticBlock of a ScenarioReductionBlock: when no one listens
+ * to the borrower any longer, the borrowed sub-Block stays listened to by
+ * its father, and its Modification still reach the Solver of the latter.
+ * Both ways are checked: the last Solver of the borrower unregistered, and
+ * the one of the father of the borrower. */
+
+static void test_borrowed_sub_Block( void )
+{
+ auto father = new AbstractBlock;
+ auto son = new AbstractBlock( father );
+ father->add_nested_Block( son );
+ auto s = kept( new std::vector< ColVariable >( 1 ) );
+ son->add_static_variable( *s , "s" );
+ auto & v = ( *s )[ 0 ];
+ auto fslv = new FakeSolver();
+ father->register_Solver( fslv );
+ auto & fmods = fslv->get_Modification_list();
+
+ auto top = new AbstractBlock;
+ auto borrower = new AbstractBlock( top );
+ top->add_nested_Block( borrower );
+ borrower->access_nested_Blocks().push_back( son );  // not its father
+ assert( son->get_f_Block() == father );
+
+ auto bslv = new FakeSolver();
+ borrower->register_Solver( bslv );
+ borrower->unregister_Solver( bslv , true );
+ expect( son->anyone_there() , "a borrowed sub-Block is not listened to "
+	 "after the last Solver of the borrower goes, while its father has "
+	 "one" );
+ fmods.clear();
+ v.is_fixed( true , eNoBlck );
+ expect( fmods.size() == 1 , "the Modification of a borrowed sub-Block "
+	 "do not reach the Solver of its father after the last Solver of the "
+	 "borrower goes" );
+
+ auto tslv = new FakeSolver();
+ top->register_Solver( tslv );
+ top->unregister_Solver( tslv , true );
+ expect( son->anyone_there() , "a borrowed sub-Block is not listened to "
+	 "after the Solver of the father of the borrower goes, while its "
+	 "father has one" );
+ fmods.clear();
+ v.is_fixed( false , eNoBlck );
+ expect( fmods.size() == 1 , "the Modification of a borrowed sub-Block "
+	 "do not reach the Solver of its father after the Solver of the "
+	 "father of the borrower goes" );
+
+ // with no Solver of its father either, no one listens to it
+ father->unregister_Solvers( true );
+ assert( ! son->anyone_there() );
+
+ borrower->access_nested_Blocks().clear();  // given back before deleting
+ delete top;
+ delete father;
+ std::cout << "borrowed sub-Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------------- MAIN ---------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1918,6 +1980,7 @@ int main( void )
  test_map_Modifications();
  test_map_back_to_a_sub_Block();
  test_Modification_to_a_mirror();
+ test_borrowed_sub_Block();
 
  while( ! given.empty() )
   given.pop_back();

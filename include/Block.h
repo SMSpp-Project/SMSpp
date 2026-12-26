@@ -8365,9 +8365,25 @@ class Block : public Observer {
    f_any_Solver.store( false , std::memory_order_release );
    if( ! f_at )
     // this was the last solver listening to me, and nobody is listening
-    // from above
-    for( auto el : v_Block )    // now no one is listening to all my sons
-     el->anyone_there( false );
+    // from above: now no one is listening to my sons through me
+    sons_not_there();
+   }
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// tells the sub-Block that no one listens to them through this Block
+ /** Called when no one listens to this Block any longer: a sub-Block whose
+  * father is this Block is told that no one listens to it, while one whose
+  * father is another Block (a sub-Block this Block has borrowed, as a
+  * ScenarioReductionBlock does with a TwoStageStochasticBlock) is told
+  * whether anyone listens to its father, since that is where its
+  * Modification go [see add_Modification()]. */
+
+ void sons_not_there( void ) {
+  for( auto el : v_Block ) {
+   const auto father = el->get_f_Block();
+   el->anyone_there( ( father != this ) && father &&
+                     father->anyone_there() );
    }
   }
 

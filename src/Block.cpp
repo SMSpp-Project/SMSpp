@@ -728,8 +728,7 @@ void Block::anyone_there( bool isthere )
    return;                    // nothing changes
   if( ! v_Solver.empty() )    // but my sons don't care because there
    return;                    // is still someone listening to me
-  for( auto el : v_Block )    // now no one is listening to all my sons
-   el->anyone_there( false );
+  sons_not_there();           // now no one is listening to my sons
   }
  }  // end( Block::anyone_there )
 
