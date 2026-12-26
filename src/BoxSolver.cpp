@@ -704,7 +704,8 @@ void BoxSolver::check_sense( Block * blck )
 
 void BoxSolver::get_box( ColVariable & var , Block * blck ,
 			 ColVariable::VarValue & l ,
-			 ColVariable::VarValue & u , bool zero_duals )
+			 ColVariable::VarValue & u , bool zero_duals ,
+			 bool integer )
 {
  // initialize upper and lower bound
  if( var.is_fixed() )
@@ -749,7 +750,7 @@ void BoxSolver::get_box( ColVariable & var , Block * blck ,
  // if the variable is integer, appropriately shrink the interval by making
  // the extremes integer; note that if, say, l == u == a fractional number,
  // this immediately makes the interval empty, as it should be
- if( var.is_integer() ) {
+ if( integer && var.is_integer() ) {
   l = std::ceil( l );
   u = std::floor( u );
   }

@@ -963,6 +963,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, and used it after its deletion (`LagBFunction_unit_test`,
   `BendersBFunction_unit_test`)
 
+- The interval of the change of a `LagBFunction` after a change of a cost
+  of the inner `Block` [see `FunctionMod::shift_lower()`] takes the box of
+  each variable with its extremes not made integer, by the new parameter
+  `integer` of `BoxSolver::get_box()`: an inner `Solver` that solves the
+  continuous relaxation (e.g., a `:MILPSolver` with `intRelaxIntVars` 1)
+  can give an integer variable a value beyond its box made integer, so
+  that the interval did not bound the change, and a `BundleSolver` or a
+  `SubGradSolver` could move its linearizations, or its lower bound, by
+  too little (`LagBFunction_unit_test`)
+
 - A `Block` deleted with a nested channel still open deletes the outermost
   `GroupModification` of the channel, which owns the nested ones: it
   deleted the innermost one, owned by a `std::shared_ptr` of its father,

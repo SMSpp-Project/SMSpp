@@ -5465,9 +5465,11 @@ void LagBFunction::cost_change::change( Index j , Index k )
 
  // the term d x_j of the change of the Objective ranges in d times the box
  // of x_j in the inner Block, i.e., from d l to d u if d > 0 and from d u
- // to d l if d < 0
+ // to d l if d < 0; the box is not made integer, since the inner Solver
+ // may solve the continuous relaxation of the inner Block
  ColVariable::VarValue l , u;
- BoxSolver::get_box( *f_rc[ k ].first , f_lbf.get_inner_block() , l , u );
+ BoxSolver::get_box( *f_rc[ k ].first , f_lbf.get_inner_block() , l , u ,
+		     false , false );
  const double lo = d > 0 ? d * l : d * u;
  const double hi = d > 0 ? d * u : d * l;
  f_lo = ( ( f_lo == - INF ) || ( lo == - INF ) ) ? - INF : f_lo + lo;

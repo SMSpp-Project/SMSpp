@@ -3340,11 +3340,13 @@ class LagBFunction : public C05Function , public Block
   * \f]
   * (the optimal x of the new function is feasible for the old one, and
   * vice-versa, whether the inner Block is a min or a max), with X the
-  * feasible region of the inner Block, which is contained in the box of
-  * BoxSolver::get_box(); each term ranges over d_j [ l_j , u_j ], and their
-  * sum is what interval() returns, multiplied by w; since it only bounds
-  * the linear terms, it is [ -INF , INF ] if the quadratic coefficients
-  * change as well (qd not empty). finish() updates the eager constants of
+  * feasible region of the inner Block, or of its continuous relaxation if
+  * that is what the inner Solver solves, which is contained in the box of
+  * BoxSolver::get_box() with its extremes not made integer; each term
+  * ranges over d_j [ l_j , u_j ], and their sum is what interval()
+  * returns, multiplied by w; since it only bounds the linear terms, it is
+  * [ -INF , INF ] if the quadratic coefficients change as well (qd not
+  * empty). finish() updates the eager constants of
   * the global pool, for these changes and for those qd of the quadratic
   * coefficients [see eager_pool_cost_delta()]. */
 

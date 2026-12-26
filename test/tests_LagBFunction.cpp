@@ -2014,6 +2014,46 @@ static void test_fixed_after_cost_change( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* The interval of the change of the LagBFunction after a change of a cost
+ * of the inner Block [see FunctionMod::shift_lower()] has to bound it also
+ * when the inner Solver solves the continuous relaxation of the inner
+ * Block: with x_0 integer in the box [ 0 , 1.5 ] and its cost up by 1, the
+ * change ranges over the weight of the Objective times [ 0 , 1.5 ], not
+ * times [ 0 , 1 ] as the box made integer would say. */
+
+static void test_integer_box_interval( void )
+{
+ Fixture f;
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+ ( *f.x )[ 0 ].is_integer( true , eNoMod );
+ ( *f.box )[ 0 ].set_rhs( 1.5 , eNoMod );
+ f.set_y( { -3 , -1 } );
+ assert( f.lbf->compute() == Solver::kOK );
+ f.fake->get_Modification_list().clear();
+
+ static_cast< LinearFunction * >( f.inner_obj->get_function() )
+  ->modify_coefficient( 0 , c_cost[ 0 ] + 1 );
+
+ bool any = false;
+ for( const auto & mod : f.fake->get_Modification_list() )
+  if( const auto cm = std::dynamic_pointer_cast< C05FunctionMod >( mod ) )
+   if( cm->type() == C05FunctionMod::AlphaChanged ) {
+    any = true;
+    const double lo = cm->shift_lower();
+    const double hi = cm->shift_upper();
+    expect( ( lo <= 0 ) && ( hi >= 0 ) &&
+	    ( std::max( - lo , hi ) >= 1.5 - 1e-12 ) ,
+	    "integer box: the interval of the change is [ " +
+	    std::to_string( lo ) + " , " + std::to_string( hi ) +
+	    " ], which misses 1.5 times the weight" );
+    }
+ expect( any , "integer box: the change of a cost is not told" );
+
+ std::cout << "integer Variable with a fractional box: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A Variable of the inner Block fixed and then no longer fixed, as a Solver
  * above does when it goes down and back up a tree: the fixing shrinks the
  * feasible region of the inner Block, deleting the linearization of the
@@ -3351,6 +3391,7 @@ int main( int argc , char ** argv )
  test_lazy_index_and_log();
  test_pool_sizes_and_no_Solver_estimates();
  test_fixed_after_cost_change();
+ test_integer_box_interval();
  test_unfixing_told( false );
  test_unfixing_told( true );
  test_no_solution_flush();

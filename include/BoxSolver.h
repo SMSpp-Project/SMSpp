@@ -366,10 +366,13 @@ public:
   * any of its sub-Block (recursively), says: those of var itself [see
   * ColVariable::get_lb() and ColVariable::get_ub()], or its value if var is
   * fixed, intersected with those of every OneVarConstraint on var that
-  * belongs to blck and is not relaxed, the extremes made integer if var is.
-  * The set of the values that var takes in the feasible solutions of blck
-  * is contained in [ l , u ], which is empty (l > u) if the bounds
-  * contradict each other. With zero_duals, the dual value of every
+  * belongs to blck and is not relaxed, the extremes made integer if var is
+  * and integer is true. The set of the values that var takes in the
+  * feasible solutions of blck is contained in [ l , u ], which is empty
+  * (l > u) if the bounds contradict each other; with integer false, so is
+  * the set of those it takes in the feasible solutions of the continuous
+  * relaxation of blck, which is what an inner Solver may solve. With
+  * zero_duals, the dual value of every
   * OneVarConstraint on var that belongs to blck is set to 0. This is what
   * BoxSolver reads of each ColVariable, and anyone else can read the same,
   * e.g., to bound how much a linear Objective of blck can change when its
@@ -377,7 +380,8 @@ public:
 
  static void get_box( ColVariable & var , Block * blck ,
 		      ColVariable::VarValue & l ,
-		      ColVariable::VarValue & u , bool zero_duals = false );
+		      ColVariable::VarValue & u , bool zero_duals = false ,
+		      bool integer = true );
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING THE PARAMETERS ------------------*/
