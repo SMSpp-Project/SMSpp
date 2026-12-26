@@ -2334,7 +2334,12 @@ class Block : public Observer {
   * maximal flexibility this method is virtual. */
 
  virtual void read_unlock( void ) {
-  if( ( f_owner != ReadOnlyLock() ) && ( f_owner != v_ownersLock() ) )
+  // f_owner is read once: another reader may turn v_ownersLock() into
+  // ReadOnlyLock() between two reads, and a read-locked Block would look
+  // as if it were not
+  const void * current_owner = f_owner;
+  if( ( current_owner != ReadOnlyLock() ) &&
+      ( current_owner != v_ownersLock() ) )
    throw( std::logic_error(
      "trying to read-unlock a non-read-locked Block" ) );
 

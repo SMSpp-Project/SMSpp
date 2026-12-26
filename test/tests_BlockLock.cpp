@@ -10,6 +10,10 @@
  * test is deterministic: the caller enters lock(), then read_lock(), while
  * the new owner is paused, and either has to succeed.
  *
+ * read_lock() and read_unlock() made at the same time by a few threads, each
+ * many times, never find the Block as if it were not read-locked, and leave
+ * it free.
+ *
  * BoxSolver::compute(), which writes the Variable of its Block, waits for a
  * lock of the Block that another thread holds, returns kBlockLocked under
  * one of another owner in its thread, goes on under one of its identity (as
@@ -125,6 +129,38 @@ static bool lock_in_the_window( bool read )
  }
 
 /*--------------------------------------------------------------------------*/
+/// whether read_lock() and read_unlock() made at the same time by a few
+/// threads, each many times, never throw and leave the Block free
+
+static bool concurrent_read_locks( void )
+{
+ AbstractBlock block;
+ const int nthreads = 4;
+ std::atomic< bool > ok( true );
+ std::latch start( nthreads );
+ std::vector< std::thread > threads;
+ for( int t = 0 ; t < nthreads ; ++t )
+  threads.emplace_back( [ & ]() {
+   start.arrive_and_wait();
+   for( int k = 0 ; ( k < 50000 ) && ok ; ++k ) {
+    if( ! block.read_lock() ) {
+     ok = false;
+     break;
+     }
+    try {
+     block.read_unlock();
+     }
+    catch( ... ) {
+     ok = false;
+     }
+    }
+   } );
+ for( auto & th : threads )
+  th.join();
+ return( ok && block.is_owned_by( nullptr ) );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// whether BoxSolver::compute() waits for a lock of the Block that another
 /// thread holds, returns kBlockLocked under one of another owner in this
 /// thread, goes on under one of its identity, and gives the Block back
@@ -212,6 +248,7 @@ int main( void )
 {
  assert( lock_in_the_window( false ) );
  assert( lock_in_the_window( true ) );
+ assert( concurrent_read_locks() );
  assert( box_solver_lock() );
 
  std::cout << "All tests passed!!" << std::endl;

@@ -862,6 +862,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a child and to change the list or the owner (`PluginDirPerms_test`) [see
   Security]
 
+- `Block::read_unlock()` reads the owner of the `Block` once: between two
+  reads, another thread that read-unlocks or read-locks the `Block` at the
+  same time could turn it from `v_ownersLock()` into `ReadOnlyLock()`, and
+  the `Block`, read-locked, looked as if it were not, so that
+  `std::logic_error` was thrown, which a `BlockLock` swallows, and the
+  read-lock was left in place for good (any later `lock()` then slept
+  forever, or failed in the thread that had it); `test/tests_BlockLock.cpp`
+  checks that 4 threads read-locking and read-unlocking the `Block` 50000
+  times each leave it free
+
 - `BoxSolver::compute()`, which may write the `Variable` of its `Block`,
   `lock()`s the `Block` for the whole call by a `BlockLock`, unless its
   identity owns it already (as lent to it), as `Block.h` asks of a
