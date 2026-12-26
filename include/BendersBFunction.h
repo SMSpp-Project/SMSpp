@@ -1135,8 +1135,7 @@ class BendersBFunction : public C05Function , public Block {
 
   // propagate downwards the id change
   if( ! v_Block.empty() )
-   for( auto s : v_Block.front()->get_registered_solvers() )
-    s->set_id( id );
+   Solver::lend_id( v_Block.front()->get_registered_solvers() , id );
   }
 
 /** @} ---------------------------------------------------------------------*/

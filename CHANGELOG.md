@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Solver::lend_id()` lends an identity to (or, with `nullptr`, takes it
+  back from) each `Solver` of a range, as an entity that has had one lent
+  does with the `Solver` it drives on a `Block` it may own with it;
+  `LagBFunction::set_id()` and `BendersBFunction::set_id()` use it for the
+  `Solver` of their inner `Block`
+
 - the target `<module>_all`, which the first `smspp_keep_module()` of a
   module defines [see `cmake/SMSppModule.cmake`]: it builds every library
   and program of the module but those of its `test/` directory, i.e., what

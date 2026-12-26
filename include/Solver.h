@@ -1027,9 +1027,27 @@ class Solver : public ThinComputeInterface
   * identity") of the Solver to any value; when called with nullptr argument,
   * the id() is reset to the default "this". Note that a Solver should always
   * lend its id() to its sub-Solver, if any, so that "lending can be
-  * propagated downwards" along a chain of sub-Solver. */
+  * propagated downwards" along a chain of sub-Solver [see lend_id()]. */
 
  void set_id( void * id = nullptr ) override { f_id = id ? id : this; }
+
+/*--------------------------------------------------------------------------*/
+ /// lend the "identity" \p id to each Solver in \p solvers
+ /** Calls set_id( \p id ) of each Solver in \p solvers (any range of
+  * pointers to Solver, e.g., the registered Solver of a Block [see
+  * Block::get_registered_solvers()]), which with \p id == nullptr takes
+  * the identity back from them. This is how an entity that has had an
+  * identity lent [see set_id()] propagates it to the Solver it drives on a
+  * Block that it may own with that identity, so that they find it owned
+  * rather than locked by someone else: LagBFunction and BendersBFunction do
+  * so with the Solver of their inner Block, BranchAndXSolver with its
+  * relaxation and heuristic Solver. */
+
+ template< class SolverRange >
+ static void lend_id( const SolverRange & solvers , void * id ) {
+  for( auto s : solvers )
+   s->set_id( id );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR EVENTS HANDLING -----------------------*/
