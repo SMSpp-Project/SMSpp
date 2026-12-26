@@ -759,8 +759,9 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// x_bar_j part of the easy objective correction for a Lagrangian term
  /** In the displacement form, records that the local_i-th Lagrangian term
-  * of the easy component easy_id is on the global coordinate j, adding to
-  * the root DQuadFunction the Variable of the term that are not there yet,
+  * of the easy component easy_id is on the global coordinate j, with its
+  * current coefficients whatever they were before, adding to the root
+  * DQuadFunction the Variable of the term that are not there yet,
   * and writes again with the current x_bar the objective coefficients of
   * the Variable of the term; does nothing in the iterate form. */
 
@@ -804,11 +805,13 @@ class MasterProblemBlock : public Block {
  /// the easy component easy_id now depends on the global Variable j
  /** Called when the easy LagBFunction easy_id has got the Lagrangian term
   * of the global coordinate j, which is already in the master, as its
-  * local_i-th active Variable. The terms of that Lagrangian term are put in
-  * CouplingCns[ j ], those given a 0 coefficient by drop_easy_coupling()
-  * getting theirs back; in the displacement form the x_bar_j part goes in
-  * the Objective coefficients of the same Variable. The map of the
-  * component [see set_easy_local2global()] is the caller's to update. */
+  * local_i-th active Variable, or when the coefficients of that term have
+  * changed. The terms of that Lagrangian term are put in CouplingCns[ j ],
+  * those already there, possibly with the 0 coefficient given by
+  * drop_easy_coupling(), getting the current one; in the displacement form
+  * the x_bar_j part goes in the Objective coefficients of the same
+  * Variable. The map of the component [see set_easy_local2global()] is the
+  * caller's to update. */
 
  void add_easy_coupling( Index easy_id , Index j , Index local_i );
 
@@ -2640,6 +2643,20 @@ class MasterProblemBlock : public Block {
    if( auto c = EasyMirror[ k ]->mirror_of( u ) )
     return( c );
   return( u );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the coefficient in the coupling rows of \p u with \p a in the term
+ /** The coefficients of the Lagrangian terms already are times the
+  * constraints weight of the Block of the Variable [see
+  * Block::get_constraints_weight( const Block * )], by which the Solver of
+  * the master multiplies in turn those of the rows of the master: \p a is
+  * divided by it, unless it is 0 and so is the term. */
+
+ [[nodiscard]] double easy_row_coeff( const ColVariable * u ,
+				      double a ) const {
+  const double w = u->get_Block()->get_constraints_weight( this );
+  return( w == 0 ? 0 : a / w );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
