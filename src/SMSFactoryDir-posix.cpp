@@ -2,9 +2,9 @@
 /*----------------------- File SMSFactoryDir-posix.cpp ---------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Implementation of SMSpp_dir_open_to_others() and of
- * SMSpp_dir_closing_command() where the files are guarded by the
- * permissions of POSIX [see SMSFactoryDir.h].
+ * Implementation of SMSpp_dir_open_to_others(), of
+ * SMSpp_dir_replaced_through() and of SMSpp_dir_closing_command() where the
+ * files are guarded by the permissions of POSIX [see SMSFactoryDir.h].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -37,6 +37,25 @@ bool SMSpp_di_unipi_it::SMSpp_dir_open_to_others( const fs::path & dir )
  return(
    ( ! ec ) && fs::exists( s ) &&
    ( ( s.permissions() & fs::perms::others_write ) != fs::perms::none ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+fs::path
+SMSpp_di_unipi_it::SMSpp_dir_replaced_through( const fs::path & dir )
+{
+ const auto parent = dir.parent_path();
+ std::error_code ec;
+ if( ! parent.has_relative_path() )
+  return( fs::path() );
+ const auto s = fs::status( parent , ec );
+ if( ec || ( ! fs::exists( s ) ) )
+  return( fs::path() );
+ const auto p = s.permissions();
+ if( ( ( p & fs::perms::others_write ) != fs::perms::none ) &&
+     ( ( p & fs::perms::sticky_bit ) == fs::perms::none ) )
+  return( parent );
+ return( fs::path() );
  }
 
 /*--------------------------------------------------------------------------*/

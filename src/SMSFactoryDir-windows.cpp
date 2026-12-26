@@ -2,9 +2,9 @@
 /*---------------------- File SMSFactoryDir-windows.cpp --------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Implementation of SMSpp_dir_open_to_others() and of
- * SMSpp_dir_closing_command() where the files are guarded by the access
- * lists of Windows [see SMSFactoryDir.h].
+ * Implementation of SMSpp_dir_open_to_others(), of
+ * SMSpp_dir_replaced_through() and of SMSpp_dir_closing_command() where the
+ * files are guarded by the access lists of Windows [see SMSFactoryDir.h].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -50,6 +50,15 @@ namespace
 constexpr DWORD write_rights = FILE_WRITE_DATA | FILE_APPEND_DATA |
 			       FILE_DELETE_CHILD | DELETE | WRITE_DAC |
 			       WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
+
+/// the rights by which one may rename a directory, or give himself the
+/// right to
+constexpr DWORD rename_rights = DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
+
+/// the rights by which one may rename an entry of a directory, whatever
+/// the rights of the entry, or give himself the right to
+constexpr DWORD remove_rights =
+  FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
 
 /// a SID, in a buffer of its own
 using Sid = std::vector< unsigned char >;
@@ -152,11 +161,13 @@ struct Security
 
 /*--------------------------------------------------------------------------*/
 /// the SIDs of the others to which an entry of the list that applies to
-/// the directory grants a right to write; all is set if an entry that
-/// grants rights cannot be read, or the list is null (all to everyone)
+/// the directory grants one of the rights (by default, those to write);
+/// all is set if an entry that grants rights cannot be read, or the list
+/// is null (all to everyone)
 
 std::set< std::string > writers( const Security & s , bool & all ,
-				 bool explicit_only )
+				 bool explicit_only ,
+				 DWORD rights = write_rights )
 {
  std::set< std::string > w;
  all = ! s.dacl;
@@ -184,10 +195,28 @@ std::set< std::string > writers( const Security & s , bool & all ,
   // the two types have the same layout
   const auto a = static_cast< ACCESS_ALLOWED_ACE * >( ace );
   const PSID sid = &a->SidStart;
-  if( ( a->Mask & write_rights ) && ( ! is_trusted( sid ) ) )
+  if( ( a->Mask & rights ) && ( ! is_trusted( sid ) ) )
    w.insert( string_of( sid ) );
   }
  return( w );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether the directory dir is there and its owner is another, or an
+/// entry of its list grants to another one of the rights, or its list
+/// cannot be read
+
+bool grants( const fs::path & dir , DWORD rights )
+{
+ const Security s( dir );
+ if( ( s.error == ERROR_FILE_NOT_FOUND ) ||
+     ( s.error == ERROR_PATH_NOT_FOUND ) )
+  return( false );
+ if( ( s.error != ERROR_SUCCESS ) || ( ! s.owner ) ||
+     ( ! is_trusted( s.owner ) ) )
+  return( true );
+ bool all;
+ return( ( ! writers( s , all , false , rights ).empty() ) || all );
  }
 
 }  // end( namespace )
@@ -198,15 +227,22 @@ std::set< std::string > writers( const Security & s , bool & all ,
 
 bool SMSpp_di_unipi_it::SMSpp_dir_open_to_others( const fs::path & dir )
 {
- const Security s( dir );
- if( ( s.error == ERROR_FILE_NOT_FOUND ) ||
-     ( s.error == ERROR_PATH_NOT_FOUND ) )
-  return( false );
- if( ( s.error != ERROR_SUCCESS ) || ( ! s.owner ) ||
-     ( ! is_trusted( s.owner ) ) )
-  return( true );
- bool all;
- return( ( ! writers( s , all , false ).empty() ) || all );
+ return( grants( dir , write_rights ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+fs::path
+SMSpp_di_unipi_it::SMSpp_dir_replaced_through( const fs::path & dir )
+{
+ const auto parent = dir.parent_path();
+ if( parent.empty() || ( parent == dir ) )
+  return( fs::path() );
+ if( grants( dir , rename_rights ) )
+  return( dir );
+ if( parent.has_relative_path() && grants( parent , remove_rights ) )
+  return( parent );
+ return( fs::path() );
  }
 
 /*--------------------------------------------------------------------------*/

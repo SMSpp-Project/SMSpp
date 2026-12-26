@@ -2,9 +2,9 @@
 /*-------------------------- File SMSFactoryDir.h --------------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Header file of the two functions by which SMSpp_load_plugin() tells
- * whether a directory of the tables of the plugins may be written by
- * others [see SMSFactory.h], which depend on how the system guards its
+ * Header file of the three functions by which SMSpp_load_plugin() tells
+ * whether a directory of the tables of the plugins may be written or replaced
+ * by others [see SMSFactory.h], which depend on how the system guards its
  * files: by the permissions of POSIX (SMSFactoryDir-posix.cpp) or by the
  * access lists of Windows (SMSFactoryDir-windows.cpp), the build compiling
  * the one of its system. It is used only by SMSFactory.cpp.
@@ -56,14 +56,40 @@ namespace SMSpp_di_unipi_it
 bool SMSpp_dir_open_to_others( const std::filesystem::path & dir );
 
 /*--------------------------------------------------------------------------*/
+/// the directory by whose rights others may replace the directory dir
+/** Returns the directory whose rights let someone else than the user that
+ * runs (the same others as in SMSpp_dir_open_to_others()) rename the
+ * directory dir, and so put another at its path, or an empty path if none
+ * does: under POSIX, the parent of dir, if anyone may write in it and it
+ * has not the sticky bit (with which only the owner of an entry, the one
+ * of the parent and the superuser may rename the entry, as in /tmp); on
+ * Windows, dir itself, if its owner is another or an entry of its access
+ * list grants another the right to delete it or to change the list or the
+ * owner, or else its parent, if its owner is another or an entry of its
+ * list grants another the right to delete a child or to change the list or
+ * the owner (the right to add a directory, which the Authenticated Users
+ * have in C:\\, does not suffice to take away the one there). A directory
+ * whose access list cannot be read lets it. The root of a file system (/,
+ * or that of a volume of Windows, as C:\\), which cannot be renamed, is
+ * never replaced, and its rights are not asked as those of a parent: they
+ * are the system's (e.g., the owner of the root of a volume of Windows may
+ * be the account that made the image of the system, and every user may add
+ * a directory to it, as in C:\\). The caller asks it for dir and for every
+ * directory above it, as replacing any of them replaces dir. */
+
+std::filesystem::path
+SMSpp_dir_replaced_through( const std::filesystem::path & dir );
+
+/*--------------------------------------------------------------------------*/
 /// the command that makes the directory dir closed to others
-/** The command of the system after which SMSpp_dir_open_to_others() is
- * false for the directory dir, to be told to whom a table in dir is not
- * read: under POSIX, chmod o-w; on Windows, icacls, which takes away the
- * entries inherited and those of the others, and grants the full control
- * to the user that runs, to the administrators and to the system, and the
- * right to read to the Users (preceded by takeown, which only an
- * administrator may run, if the owner is someone else). */
+/** The command of the system after which SMSpp_dir_open_to_others() is false
+ * for the directory dir, and SMSpp_dir_replaced_through() returns dir no
+ * longer for it or for an entry of it, to be told to whom a table in dir is
+ * not read: under POSIX, chmod o-w; on Windows, icacls, which takes away the
+ * entries inherited and those of the others, and grants the full control to
+ * the user that runs, to the administrators and to the system, and the right
+ * to read to the Users (preceded by takeown, which only an administrator may
+ * run, if the owner is someone else). */
 
 std::string SMSpp_dir_closing_command( const std::filesystem::path & dir );
 

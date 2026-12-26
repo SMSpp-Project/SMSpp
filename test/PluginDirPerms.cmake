@@ -10,7 +10,10 @@
 # to change it to the Authenticated Users), reads it again after that         #
 # command, and on Windows also with an entry that lets the Authenticated      #
 # Users read it, refuses it with one that lets them delete the directory      #
-# itself, and reads it after the command again [see SMSFactoryDir.h].         #
+# itself, and reads it after the command again; and that it refuses it once   #
+# others may rename it through its parent, reads it again after the command   #
+# that closes the parent, and, under POSIX, reads it in a parent that anyone  #
+# may write in but that has the sticky bit [see SMSFactoryDir.h].             #
 # --------------------------------------------------------------------------- #
 
 set(_class SMSppPluginDirPermsProbe)
@@ -121,6 +124,36 @@ if (CMAKE_HOST_WIN32)
     file(WRITE "${_work}/close.cmd" "@${CMAKE_MATCH_1}\r\n")
     _run(cmd /c "${_script}")
     _probe(found)
+endif ()
+
+# others may replace the directory through its parent, where they may
+# delete an entry (by the permissions of POSIX, if they may write in it and
+# it has not the sticky bit; on Windows, by an entry that grants the right
+# to delete a child), and the command that the error tells closes the
+# parent; on POSIX the sticky bit, as in /tmp, keeps it closed
+file(TO_NATIVE_PATH "${_work}" _parent)
+if (CMAKE_HOST_WIN32)
+    _run(icacls "${_parent}" /grant "*S-1-5-11:(DC)")
+else ()
+    _run(chmod 0757 "${_work}")
+endif ()
+_probe(refused)
+if (NOT _err MATCHES "closed by: (.*)\\)$")
+    _fail("the error tells no command that closes ${_work}: ${_err}")
+endif ()
+set(_cmd "${CMAKE_MATCH_1}")
+if (CMAKE_HOST_WIN32)
+    file(WRITE "${_work}/close.cmd" "@${_cmd}\r\n")
+    _run(cmd /c "${_script}")
+else ()
+    file(WRITE "${_work}/close.sh" "${_cmd}\n")
+    _run(sh "${_work}/close.sh")
+endif ()
+_probe(found)
+if (NOT CMAKE_HOST_WIN32)
+    _run(chmod 1777 "${_work}")
+    _probe(found)
+    _run(chmod 0755 "${_work}")
 endif ()
 
 file(REMOVE_RECURSE "${_work}")

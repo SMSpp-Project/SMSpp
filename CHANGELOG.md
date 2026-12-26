@@ -1896,6 +1896,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and put at its path a directory of his, with a table that names a library
   of his; the loader now refuses it [see Fixed]
 
+- a directory of the tables, or the map of the classes, was read where
+  another user may rename it, or a directory above it, and put a directory
+  of his at its path, with a table that names a library of his: under
+  POSIX, through a parent that anyone may write in and that has not the
+  sticky bit; on Windows, through a parent whose access list grants
+  another the right to delete a child or to change the list or the owner,
+  or a directory above it that grants him the right to delete it (the
+  root of a file system, whose rights are the system's, is not asked). The
+  loader now refuses it, telling the directory to close, by the new
+  `SMSpp_dir_replaced_through()` of `SMSFactoryDir.h` asked for the
+  directory and for every one above it (`PluginDirPerms_test`)
+
 ## [0.10.0] - 2026-11-16
 
 ### Added

@@ -278,8 +278,11 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * that others may write in is not read either, where on Windows "others"
  * are those that are not the user, the administrators or the system, as
  * its access list tells [see SMSpp_dir_open_to_others() in
- * SMSFactoryDir.h]; a directory that INSTALL.ps1 makes is closed to them,
- * and one that it finds open is closed when it runs again.
+ * SMSFactoryDir.h], nor any directory of the tables that they may replace,
+ * by renaming it or a directory above it and putting another at its path
+ * [see SMSpp_dir_replaced_through() in SMSFactoryDir.h]; a directory that
+ * INSTALL.ps1 makes is closed to them, and one that it finds open is
+ * closed when it runs again.
  *
  * Returns true if a plugin has been loaded, false if no table has the name
  * or its plugin is already loaded (and then the class is not there);

@@ -114,6 +114,26 @@ fs::path open_up_to( const fs::path & dir , const fs::path & anchor )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the directory by whose rights others may replace dir or one above it
+/// (the one of the nearest such), or an empty path if there is none: who
+/// renames a directory puts another at its path, with all below it [see
+/// SMSpp_dir_replaced_through() in SMSFactoryDir.h]
+
+fs::path replaced_through( const fs::path & dir )
+{
+ std::error_code ec;
+ auto d = fs::absolute( dir , ec ).lexically_normal();
+ if( ec )
+  return( fs::path() );
+ if( d.has_relative_path() && d.filename().empty() )
+  d = d.parent_path();  // the trailing separator of a directory
+ for( ; d.has_relative_path() ; d = d.parent_path() )
+  if( auto r = SMSpp_dir_replaced_through( d ); ! r.empty() )
+   return( r );
+ return( fs::path() );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// where the core runs: the file that holds this code (the library of
 /// SMS++, or the program that a static one is linked into), the build tree
 /// of the core if the file is in that tree, and the prefix of the
@@ -231,14 +251,17 @@ std::vector< TableDir > plugin_dirs( void )
 
 /*--------------------------------------------------------------------------*/
 /// reads the tables: a class is taken from the first directory that has it;
-/// a table where others may write could name a library of anyone, and the
-/// classes it names are only kept with the directory open to others, to
-/// tell why they are not there
+/// a table where others may write, or in a directory that they may replace
+/// (or one above it), could name a library of anyone, and the classes it
+/// names are only kept with the directory open to others, to tell why they
+/// are not there
 
 void read_tables( Plugins & p ) {
  for( auto & [ d , open ] : plugin_dirs() ) {
   if( open.empty() && SMSpp_dir_open_to_others( d ) )
    open = d;
+  if( open.empty() )
+   open = replaced_through( d );
   std::error_code ec;
   for( fs::directory_iterator it( d , ec ) , end ;
        ( ! ec ) && ( it != end ) ; it.increment( ec ) ) {
@@ -491,13 +514,15 @@ void read_ways( ClassMap & m , const fs::path & file ) {
 
 /*--------------------------------------------------------------------------*/
 /// reads the map in the subdirectory smspp of the first directory of the
-/// tables that has it, without the records whose fields are not safe(),
-/// and the ways of the channels of channels.tsv next to it
+/// tables that has it, but those that others may write in or replace (or
+/// one above them), without the records whose fields are not safe(), and
+/// the ways of the channels of channels.tsv next to it
 
 void read_map( ClassMap & m ) {
  for( const auto & [ d , open ] : plugin_dirs() ) {
   if( ( ! open.empty() ) || SMSpp_dir_open_to_others( d ) ||
-      SMSpp_dir_open_to_others( d / "smspp" ) )
+      SMSpp_dir_open_to_others( d / "smspp" ) ||
+      ( ! replaced_through( d / "smspp" ).empty() ) )
    continue;
   std::ifstream f( d / "smspp" / "smspp-classes.tsv" );
   if( ! f )
