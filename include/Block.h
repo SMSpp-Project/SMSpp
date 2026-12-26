@@ -6471,10 +6471,12 @@ class Block : public Observer {
  * These could then be freely registered in the methods factory as in
  *
  *     register_method( "NetworkBlock::set_weight_range" ,
- *                      & set_weight_range );
+ *                      new FunctionType< MF_dbl_sp , Range >(
+ *                       & set_weight_range ) );
  *
  *     register_method( "NetworkBlock::set_weight_subset" ,
- *                      & set_weight_subset );
+ *                      new FunctionType< MF_dbl_sp , Subset && , bool >(
+ *                       & set_weight_subset ) );
  *
  * Note that the version taking a generic type F, in this case being a
  * FunctionType< Args ... > for appropriate Args, is being used here,
@@ -6621,7 +6623,9 @@ class Block : public Observer {
   *             "property" of the methods factory.
   *
   * @param function The (pointer to the) function to be added to the
-  *                 corresponding methods factory. */
+  *                 corresponding methods factory, allocated with new: the
+  *                 methods factory becomes its owner, and deletes it when
+  *                 it is replaced or, else, at the end of the program. */
 
  template< class F >
  static void register_method( std::string && name, F * function ) {

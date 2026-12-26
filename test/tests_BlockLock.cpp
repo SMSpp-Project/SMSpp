@@ -219,11 +219,15 @@ static bool box_solver_lock( void )
  auto b = new AbstractBlock();
  auto x = new std::vector< ColVariable >( 1 );
  b->add_static_variable( *x , "x" );
+ b->get_static_variable_groups().back()->set_storage_deleter(
+					       [ x ]( void ) { delete x; } );
  auto box = new std::vector< BoxConstraint >( 1 );
  ( *box )[ 0 ].set_variable( & ( *x )[ 0 ] );
  ( *box )[ 0 ].set_lhs( 0 );
  ( *box )[ 0 ].set_rhs( 1 );
  b->add_static_constraint( *box , "box" );
+ b->get_static_constraint_groups().back()->set_storage_deleter(
+					   [ box ]( void ) { delete box; } );
  LinearFunction::v_coeff_pair cost = { { & ( *x )[ 0 ] , 1 } };
  auto obj = new FRealObjective( b , new LinearFunction( std::move( cost ) ) );
  obj->set_sense( Objective::eMin , eNoMod );
@@ -283,8 +287,11 @@ static bool box_solver_lock( void )
  else
   ok = false;
 
+ // the Objective given to the AbstractBlock is deleted after it [see
+ // Block::set_objective()]
  b->unregister_Solver( bs , true );
  delete b;
+ delete obj;
  return( ok );
  }
 

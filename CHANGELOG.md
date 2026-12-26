@@ -858,6 +858,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the methods factories delete the functions they hold at the end of the
+  program, as they did only for one replaced by another under the same
+  name: the adapters that `register_method()` allocates (e.g., the two of
+  `BendersBFunction::static_initialization()`) were lost when the static
+  maps holding them were destroyed
+
+- `test/tests_BlockLock.cpp` gives its `AbstractBlock` the deleters of its
+  containers and deletes its `Objective` after it, neither of which an
+  `AbstractBlock` deletes
+
 - the loader of the map of the classes takes in its fields only ASCII
   letters, digits and `_+-`, whatever the locale of the program: it asked
   `std::isalnum()`, which under a single-byte locale (e.g., Latin-1) calls

@@ -1162,112 +1162,129 @@ Block::BlockFactoryMap & Block::f_factory( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A methods factory owns the functions in it [see register_method()]: the
+ * replaced ones are deleted when they are replaced, the others at the end of
+ * the program, when the factory is destroyed. */
+
+namespace {
+
+template< class M >
+struct OwningMethodsFactory : public M {
+ ~OwningMethodsFactory() {
+  for( auto & el : this->left )
+   delete el.second;
+  }
+ };
+
+}  // end( unnamed namespace )
+
+/*--------------------------------------------------------------------------*/
 
 Block::MF_rngd_map & Block::methods_rngd_factory( void )
 {
- static MF_rngd_map f;
+ static OwningMethodsFactory< MF_rngd_map > f;
  return( f );
  }
 
 Block::MF_sbst_map & Block::methods_sbst_factory( void )
 {
- static MF_sbst_map f;
+ static OwningMethodsFactory< MF_sbst_map > f;
  return( f );
  }
 
 Block::MF_sp_dbl_rngd_map & Block::methods_sp_dbl_rngd_factory( void )
 {
- static MF_sp_dbl_rngd_map f;
+ static OwningMethodsFactory< MF_sp_dbl_rngd_map > f;
  return( f );
  }
 
 Block::MF_sp_int_rngd_map & Block::methods_sp_int_rngd_factory( void )
 {
- static MF_sp_int_rngd_map f;
+ static OwningMethodsFactory< MF_sp_int_rngd_map > f;
  return( f );
  }
 
 Block::MF_sp_dbl_sbst_map & Block::methods_sp_dbl_sbst_factory( void )
 {
- static MF_sp_dbl_sbst_map f;
+ static OwningMethodsFactory< MF_sp_dbl_sbst_map > f;
  return( f );
  }
 
 Block::MF_sp_int_sbst_map & Block::methods_sp_int_sbst_factory( void )
 {
- static MF_sp_int_sbst_map f;
+ static OwningMethodsFactory< MF_sp_int_sbst_map > f;
  return( f );
  }
 
 Block::MF_sp_dbl2_rngd_map & Block::methods_sp_dbl2_rngd_factory( void )
 {
- static MF_sp_dbl2_rngd_map f;
+ static OwningMethodsFactory< MF_sp_dbl2_rngd_map > f;
  return( f );
  }
 
 Block::MF_sp_dbl2_sbst_map & Block::methods_sp_dbl2_sbst_factory( void )
 {
- static MF_sp_dbl2_sbst_map f;
+ static OwningMethodsFactory< MF_sp_dbl2_sbst_map > f;
  return( f );
  }
 
 Block::MF_qry_dbl_rngd_map & Block::queries_dbl_rngd_factory( void )
 {
- static MF_qry_dbl_rngd_map f;
+ static OwningMethodsFactory< MF_qry_dbl_rngd_map > f;
  return( f );
  }
 
 Block::MF_qry_dbl_sbst_map & Block::queries_dbl_sbst_factory( void )
 {
- static MF_qry_dbl_sbst_map f;
+ static OwningMethodsFactory< MF_qry_dbl_sbst_map > f;
  return( f );
  }
 
 Block::MF_qry_int_rngd_map & Block::queries_int_rngd_factory( void )
 {
- static MF_qry_int_rngd_map f;
+ static OwningMethodsFactory< MF_qry_int_rngd_map > f;
  return( f );
  }
 
 Block::MF_qry_int_sbst_map & Block::queries_int_sbst_factory( void )
 {
- static MF_qry_int_sbst_map f;
+ static OwningMethodsFactory< MF_qry_int_sbst_map > f;
  return( f );
  }
 
 Block::MF_qry_dbl2_rngd_map & Block::queries_dbl2_rngd_factory( void )
 {
- static MF_qry_dbl2_rngd_map f;
+ static OwningMethodsFactory< MF_qry_dbl2_rngd_map > f;
  return( f );
  }
 
 Block::MF_qry_dbl2_sbst_map & Block::queries_dbl2_sbst_factory( void )
 {
- static MF_qry_dbl2_sbst_map f;
+ static OwningMethodsFactory< MF_qry_dbl2_sbst_map > f;
  return( f );
  }
 
 Block::MF_dbl_map & Block::methods_dbl_factory( void )
 {
- static MF_dbl_map f;
+ static OwningMethodsFactory< MF_dbl_map > f;
  return( f );
  }
 
 Block::MF_dbl2_map & Block::methods_dbl2_factory( void )
 {
- static MF_dbl2_map f;
+ static OwningMethodsFactory< MF_dbl2_map > f;
  return( f );
  }
 
 Block::MF_qry_dbl_map & Block::queries_dbl_factory( void )
 {
- static MF_qry_dbl_map f;
+ static OwningMethodsFactory< MF_qry_dbl_map > f;
  return( f );
  }
 
 Block::MF_qry_dbl2_map & Block::queries_dbl2_factory( void )
 {
- static MF_qry_dbl2_map f;
+ static OwningMethodsFactory< MF_qry_dbl2_map > f;
  return( f );
  }
 
