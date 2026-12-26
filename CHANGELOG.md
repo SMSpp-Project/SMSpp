@@ -890,6 +890,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evaluation, while `get_int_par()` returned it in place of the one given
   (`C05SumFunction_test`)
 
+- `BendersBFunction::update_constraints()` puts back the flag that makes
+  it ignore the `Modification`s of the sides also when `set_lhs()`,
+  `set_rhs()` or `set_both()` throws, by a guard: it was put back by hand
+  at the end, so that an exception left the `BendersBFunction` ignoring
+  every `Modification` from then on
+
 - `LagBFunction::compute()` writes the Lagrangian costs with the inner
   `Block` locked, and with it all its sub-`Block`s, as the ignoring of the
   `Modification`s that the writing causes requires (`f_play_dumb`): only

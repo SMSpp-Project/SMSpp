@@ -5112,9 +5112,9 @@ void BendersBFunction::set_zero_threshold( idx_type par , double value )
 
 void BendersBFunction::update_constraints() {
 
- const auto initial_f_ignore_modifications = f_ignore_modifications;
-
- f_ignore_modifications = true;
+ // the Modification of the sides are ignored until the end, also if an
+ // exception crosses it
+ FlagGuard ignore_modifications( f_ignore_modifications , true );
 
  for( Index i = 0 ; i < v_A.size() ; ++i ) {
   auto value = std::inner_product( v_x.begin() , v_x.end() , v_A[ i ].begin() ,
@@ -5131,7 +5131,6 @@ void BendersBFunction::update_constraints() {
    get_constraint( i )->set_both( value );
  }
 
- f_ignore_modifications = initial_f_ignore_modifications;
  f_constraints_are_updated = true;
 }  // end( BendersBFunction::update_constraints )
 
