@@ -248,10 +248,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deleted if infeasible; the `LagBFunctionMod` of type
   `AllLinearizationChanged` with shift() NaN names the moved entries, and
   that of type `GlobalPoolRemoved` the deleted ones, the two in one
-  `GroupModification`; `get_pool_moved()` and `get_pool_purged()` count
-  the entries moved and those deleted by a change of the sides since the
-  construction. `LagBFunction_unit_test` checks it on a `Block` whose
-  `Solution` follows the sides, with `intPoolSides` read from
+  `GroupModification`; `get_pool_moved()` counts the entries moved since
+  the construction, and `get_pool_purged()` those deleted [see Fixed].
+  `LagBFunction_unit_test` checks it on a `Block` whose `Solution` follows
+  the sides, with `intPoolSides` read from
   `LagBFCfg-sides.txt`, `Modification_test` that the base class moves
   nothing, and `Misc_unit_test` the parameter by index and by name
 
@@ -832,6 +832,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `get_pool_purged()` of `LagBFunction`, which `intPoolLog` of
+  `LagrangianDualSolver` reads, counts every entry of the global pool that
+  the `LagBFunction` deletes because a Modification of the inner `Block`
+  makes it invalid: it counted only those deleted by a change of the sides
+  alone, and missed those that a change of the weight of an `Objective`
+  (`BlockWeightMod`), of the quadratic costs (`intPoolQuadMem` 0), of
+  other data, the removal of a Variable or of a Constraint, or `intNoSol`
+  delete; the entries deleted are the same (`LagBFunction_unit_test`)
 
 - the line of `SMSpp_resolve_class()` gives the commands of the build tree
   of the umbrella (`-DBUILD_<module>=ON`) only to a core that is the

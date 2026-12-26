@@ -1993,6 +1993,9 @@ static void test_no_solution_flush( void )
 	 "with intNoSol the fixing of a Variable does not empty the pool" );
  expect( all , "with intNoSol the emptied pool is not told with a "
 	 "GlobalPoolRemoved of all the linearizations" );
+ expect( f.lbf->get_pool_purged() == 1 , "with intNoSol the emptied pool "
+	 "counts " + std::to_string( f.lbf->get_pool_purged() ) +
+	 " entries deleted, expected 1" );
 
  std::cout << "intNoSol, the pool emptied: done" << std::endl;
  }
@@ -2093,6 +2096,10 @@ static void test_quad_cost_change( int extmem , int quadmem )
      told = true;
   expect( told , where + ": the deletion is not told to the Solver" );
   }
+ const unsigned long purged = quadmem ? 0 : 1;
+ expect( f.lbf->get_pool_purged() == purged , where + ": " +
+	 std::to_string( f.lbf->get_pool_purged() ) + " entries counted as "
+	 "deleted, expected " + std::to_string( purged ) );
 
  std::cout << where << ": done" << std::endl;
  }
@@ -2416,6 +2423,48 @@ static void test_switch_PushCostToOwner( void )
 
  std::cout << "intPushCostToOwner changed after compute(): done"
 	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The weight of the Objective of the sub-Block changed with
+ * intPushCostToOwner 0, whence the sub-Block is not one of those whose
+ * weights the LagBFunction keeps: the convex combination of the two
+ * linearizations in the global pool cannot follow the change and is
+ * deleted [see LagBFunction::pool_weight_change()], and get_pool_purged()
+ * has to count it, while the two points stay. The BoxSolver, which refuses
+ * a change of the weights below its Block, is out of the inner Block while
+ * the weight changes. */
+
+static void test_weight_change_purges( void )
+{
+ Nested n( 0 );
+ n.lbf->set_par( C05Function::intGPMaxSz , 3 );
+ const std::vector< std::vector< double > > ys = { { -3 , -1 } ,
+						     { 2 , 0.5 } };
+ for( Index k = 0 ; k < ys.size() ; ++k ) {
+  double v , a;
+  std::vector< double > g;
+  value_at( n , ys[ k ] , v , g , a );
+  n.lbf->store_linearization( k , eNoMod );
+  }
+ n.lbf->store_combination_of_linearizations( { { 0 , 0.5 } , { 1 , 0.5 } } ,
+					     2 , eNoMod );
+
+ const auto box = n.inner->get_registered_solvers().front();
+ n.inner->unregister_Solver( box );
+ n.sub->set_objective_weight( 2 );
+ n.inner->register_Solver( box );
+
+ expect( n.lbf->is_linearization_there( 0 ) &&
+	 n.lbf->is_linearization_there( 1 ) ,
+	 "weight of the sub-Block: a point is deleted" );
+ expect( ! n.lbf->is_linearization_there( 2 ) ,
+	 "weight of the sub-Block: the combination is not deleted" );
+ expect( n.lbf->get_pool_purged() == 1 , "weight of the sub-Block: " +
+	 std::to_string( n.lbf->get_pool_purged() ) + " entries counted as "
+	 "deleted, expected 1" );
+
+ std::cout << "weight of the sub-Block, the pool purged: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -2916,6 +2965,7 @@ int main( int argc , char ** argv )
  test_value_estimate_forwarded();
  test_cutoffs_and_nan();
  test_switch_PushCostToOwner();
+ test_weight_change_purges();
  test_parameters_new_Solver();
  test_lazy_index_and_log();
  test_pool_sizes_and_no_Solver_estimates();

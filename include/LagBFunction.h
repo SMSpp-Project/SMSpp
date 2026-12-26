@@ -1850,13 +1850,17 @@ class LagBFunction : public C05Function , public Block
   }
 
 /*--------------------------------------------------------------------------*/
- /// the entries of the global pool deleted by a change of the sides
- /** Returns how many entries of the global pool have been deleted, since the
-  * LagBFunction was constructed, by a Modification that changes only the
-  * sides of some Constraint of the inner Block [see
-  * Modification::changes_only_sides()], whatever the value of intPoolSides:
-  * those that could not be moved [see intPoolSides] or, with 0, all those
-  * that the new sides make infeasible. */
+ /// the entries of the global pool deleted by a change of the inner Block
+ /** Returns how many entries of the global pool the LagBFunction has
+  * deleted, since it was constructed, because a Modification of the inner
+  * Block made them invalid: those that the change makes infeasible, among
+  * which those that a change of the sides alone could not move [see
+  * intPoolSides], those that cannot follow a Variable or a Constraint added
+  * or removed [see Solution::adapt()], all of them under intNoSol, and
+  * those whose constant cannot follow a change of the quadratic costs [see
+  * intPoolQuadMem] or of the weight of an Objective [see BlockWeightMod].
+  * The entries that the Solver deletes, by delete_linearization(),
+  * delete_linearizations() or a smaller intGPMaxSz, are not counted. */
 
  [[nodiscard]] unsigned long get_pool_purged( void ) const {
   return( f_pool_purged );
@@ -3465,6 +3469,18 @@ class LagBFunction : public C05Function , public Block
 
  Subset pool_weight_change( const std::vector< double > & old_w ,
 			    bool known );
+ 
+ /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// deletes the entries of the global pool that a change makes invalid
+ /** Deletes the entries of the global pool named in \p drop, nonempty and
+  * ordered, that a Modification of the inner Block, received on channel
+  * \p chnl, makes invalid, counting them [see get_pool_purged()]. */
+
+ void purge_linearizations( Subset && drop , ChnlName chnl ) {
+  f_pool_purged += drop.size();
+  delete_linearizations( std::move( drop ) , true ,
+			 Observer::make_par( eModBlck , chnl ) );
+  }
 
  /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the value of v_Obj[ h ] with the original costs, at the current point
@@ -3915,7 +3931,7 @@ class LagBFunction : public C05Function , public Block
                         ///< entries moved to new sides, since construction
 
  unsigned long f_pool_purged = 0;
-                        ///< entries deleted by a change of the sides
+                        ///< entries deleted by a change of the inner Block
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 

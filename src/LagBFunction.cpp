@@ -1631,6 +1631,7 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
     if( g_pool[ i ].sol ) {
      g_pool[ i ].sol = nullptr;
      flushed = true;
+     ++f_pool_purged;
      }
    f_max_glob = 0;
    }
@@ -1690,8 +1691,7 @@ void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
    }
 
   f_pool_moved += moved.size();
-  if( sides )
-   f_pool_purged += which.size();
+  f_pool_purged += which.size();
 
   // if some entries have been moved, issue a LagBFunctionMod of type
   // AllLinearizationChanged naming them, with shift() NaN since the value of
@@ -4211,8 +4211,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    auto drop = pool_weight_change( old_w ,
 				   Block2Idx.count( mod->get_Block() ) > 0 );
    if( ! drop.empty() )
-    delete_linearizations( std::move( drop ) , true ,
-			   Observer::make_par( eModBlck , chnl ) );
+    purge_linearizations( std::move( drop ) , chnl );
 
    if( f_Observer )
     f_Observer->add_Modification( std::make_shared< LagBFunctionMod >(
@@ -4380,8 +4379,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
     // the linearizations whose constant cannot follow the change of the
     // quadratic coefficients are deleted [see intPoolQuadMem]
     if( ! drop.empty() )
-     delete_linearizations( std::move( drop ) , true ,
-			    Observer::make_par( eModBlck , chnl ) );
+     purge_linearizations( std::move( drop ) , chnl );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -4411,8 +4409,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
     // the linearizations whose constant cannot follow the change of the
     // quadratic coefficients are deleted [see intPoolQuadMem]
     if( ! drop.empty() )
-     delete_linearizations( std::move( drop ) , true ,
-			    Observer::make_par( eModBlck , chnl ) );
+     purge_linearizations( std::move( drop ) , chnl );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -4623,8 +4620,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
     // the linearizations whose constant cannot follow the removal of the
     // quadratic terms are deleted [see intPoolQuadMem]
     if( ! drop.empty() )
-     delete_linearizations( std::move( drop ) , true ,
-			    Observer::make_par( eModBlck , chnl ) );
+     purge_linearizations( std::move( drop ) , chnl );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
@@ -4682,8 +4678,7 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
     // the linearizations whose constant cannot follow the removal of the
     // quadratic terms are deleted [see intPoolQuadMem]
     if( ! drop.empty() )
-     delete_linearizations( std::move( drop ) , true ,
-			    Observer::make_par( eModBlck , chnl ) );
+     purge_linearizations( std::move( drop ) , chnl );
 
     // issue a LagBFunctionMod modification of the type AlphaChanged and
     // with what() == 1: the Lagrangian function unpredictably changes
