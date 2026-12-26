@@ -312,6 +312,7 @@ PlanningRelaxationSolver PlanningBlock PlanningBlock planning MCFBlock - -
 PlanningSearchSolver PlanningBlock PlanningBlock planning MCFBlock - -
 PlanningStepChange PlanningBlock PlanningBlock planning MCFBlock - -
 Polyak SubGradSolver SubGradSolver subgrad - - -
+PrimalDual SubGradSolver SubGradSolver subgrad - - -
 PrimalProximalHeur LagrangianDualSolver LagrangianDualSolver lds MILPSolver - -
 ProxQPMILPSolver MILPSolver ProxQPMILPSolver milp - proxsuite -
 QPMADMILPSolver MILPSolver QPMADMILPSolver milp - qpmad -
