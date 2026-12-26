@@ -878,7 +878,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Solver` that writes its `Block`, and returns `kBlockLocked` if it cannot
   be locked; `test/tests_BlockLock.cpp` checks that it waits for a lock of
   another thread, refuses one of another owner of its thread and goes on
-  under its lent identity
+  under its lent identity; the `BoxSolver` that
+  `LagBFunction::compute_Lipschitz_constant()` attaches to the inner `Block`
+  has the identity of the `LagBFunction`, which may own it
 
 - The members of a `C05SumFunction` evaluated together are given an
   `intMaxThread` of 1 each, so that they do not take what each was given
