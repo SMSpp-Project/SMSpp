@@ -787,6 +787,78 @@ static void test_stopped_inner_Solver( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* set_inner_block( nullptr ) detaches the inner Block: with deleteold ==
+ * true the LagBFunction deletes it (a double delete would be found by the
+ * sanitizers), with deleteold == false it gives it back with no father, and
+ * in both cases the LagBFunction is left with no inner Block and can take a
+ * new one. A LagBFunction that has no inner Block is left as it is. */
+
+static void test_detach_inner_block( void )
+{
+ // the inner Block, whose Variable and Objective are deleted after it
+ struct Inner {
+  AbstractBlock * b;
+  std::vector< ColVariable > * x;
+  FRealObjective * obj;
+  Inner( void ) {
+   b = new AbstractBlock();
+   x = new std::vector< ColVariable >( c_cost.size() );
+   b->add_static_variable( *x , "x" );
+   LinearFunction::v_coeff_pair cp;
+   for( Index j = 0 ; j < c_cost.size() ; ++j )
+    cp.push_back( { & ( *x )[ j ] , c_cost[ j ] } );
+   obj = new FRealObjective( b , new LinearFunction( std::move( cp ) ) );
+   b->set_objective( obj , eNoMod );
+   }
+  void release( bool deleted ) {
+   if( ! deleted )
+    delete b;
+   delete obj;
+   delete x;
+   }
+  };
+
+ const auto detached = []( LagBFunction & lbf ) {
+  return( ( ! lbf.get_inner_block() ) &&
+	  ( lbf.get_number_nested_Blocks() == 0 ) );
+  };
+
+ for( bool deleteold : { true , false } ) {
+  const std::string what = std::string( "set_inner_block( nullptr , " ) +
+			   ( deleteold ? "true" : "false" ) + " )";
+
+  // no inner Block yet
+  {
+   LagBFunction lbf;
+   lbf.set_inner_block( nullptr , deleteold );
+   expect( detached( lbf ) , what + " without an inner Block" );
+   }
+
+  // an inner Block, detached and then replaced by another one
+  {
+   Inner in1;
+   auto lbf = new LagBFunction( in1.b );
+   lbf->set_inner_block( nullptr , deleteold );
+   expect( detached( *lbf ) , what + " leaves an inner Block" );
+   if( ! deleteold )
+    expect( ! in1.b->get_f_Block() , what + " leaves the father of the "
+	    "inner Block" );
+   in1.release( deleteold );
+
+   Inner in2;
+   lbf->set_inner_block( in2.b );
+   expect( ( lbf->get_inner_block() == in2.b ) &&
+	   ( in2.b->get_f_Block() == lbf ) , "set_inner_block() after " +
+	   what + " does not take the new inner Block" );
+   delete lbf;
+   in2.release( true );
+   }
+  }
+
+ std::cout << "detach the inner Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* A new LagBFunction has intLPMaxSz at its default, which set_par() takes
  * back, as a ComputeConfig read off the LagBFunction would give it. */
 
@@ -3231,6 +3303,7 @@ int main( int argc , char ** argv )
   for( bool move : { false , true } )
    test_state_pool_Mods( full , move );
  test_stopped_inner_Solver();
+ test_detach_inner_block();
  test_no_inner_Solver();
  test_default_LPMaxSz();
  test_columns_set_dual_pairs();

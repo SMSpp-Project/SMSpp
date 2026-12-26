@@ -364,17 +364,13 @@ void LagBFunction::set_inner_block( Block * innerblock , bool deleteold )
  v_readA.clear();
  v_readb.clear();
 
- // if there is an existing inner Block, cleanup it
- if( ! v_Block.empty() ) {
-  if( ! deleteold ) {
-   if( ! innerblock ) {           // was a cleanup
-    guts_of_destructor( false );  // all done
-    return;
-    }
-   }
-  else
-   guts_of_destructor( deleteold );
-  }
+ // if there is an existing inner Block, cleanup it, unless it is kept
+ // [see switch_PushCostToOwner()]
+ if( ( ! v_Block.empty() ) && ( deleteold || ( ! innerblock ) ) )
+  guts_of_destructor( deleteold );
+
+ if( ! innerblock )  // the LagBFunction is left with no inner Block
+  return;
 
  v_Block.resize( 1 );
  v_Block.front() = innerblock;

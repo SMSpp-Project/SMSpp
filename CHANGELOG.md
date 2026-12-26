@@ -932,6 +932,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a change of an original cost, was ignored, and the `LagBFunction` kept
   the old cost; `LagBFunction_unit_test` checks it
 
+- `LagBFunction::set_inner_block( nullptr )` detaches the inner `Block`
+  and leaves the `LagBFunction` with none: with `deleteold == true`, or
+  with no inner `Block` at all, it dereferenced the `nullptr`
+  (`LagBFunction_unit_test`)
+
 - A `Block` deleted with a nested channel still open deletes the outermost
   `GroupModification` of the channel, which owns the nested ones: it
   deleted the innermost one, owned by a `std::shared_ptr` of its father,
