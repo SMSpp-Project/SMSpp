@@ -18,9 +18,10 @@
  * rejected. Then, the global pools of the members are shared with somebody
  * else, as those of the components of a Block with more than one Solver
  * are: the sum keeps to its own entries, and two sums on the same members
- * can be destroyed in either order. Last, a member that throws while the
+ * can be destroyed in either order. Then, a member that throws while the
  * members are computed together is given to the caller only after the
- * others have ended.
+ * others have ended. Last, the members computed together have one thread
+ * each, and the intMaxThread given to the sum when computed alone.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -445,6 +446,96 @@ static void test_exception_waits_for_all( void )
   for( auto & t : threads )
    t.join();
   }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a Slow that writes down the intMaxThread it is given, and the one it
+/// holds when computed
+
+class ThreadRecorder : public Slow
+{
+ public:
+
+ using Slow::Slow;
+ using Slow::set_par;
+
+ void set_par( idx_type par , int value ) override {
+  if( par == intMaxThread )
+   f_thread = value;
+  Slow::set_par( par , value );
+  }
+
+ int compute( bool changedvars = true ) override {
+  f_seen = f_thread;
+  return( Slow::compute( changedvars ) );
+  }
+
+ int f_thread = -1;  ///< the last intMaxThread given
+ int f_seen = -1;    ///< the intMaxThread held at the last compute()
+ };
+
+/*--------------------------------------------------------------------------*/
+/* The intMaxThread given to the sum is what each member spends on itself
+ * when computed alone; computed together, the members are given one thread
+ * each, and they get back the one given to the sum when computed one at a
+ * time again and when the sum is destroyed. */
+
+static void test_member_threads( void )
+{
+ std::vector< ColVariable > x( 1 );
+ ThreadRecorder a( { & x[ 0 ] } , { { 1 } } , { 0 } );
+ ThreadRecorder b( { & x[ 0 ] } , { { 2 } } , { 0 } );
+ ThreadRecorder c( { & x[ 0 ] } , { { 3 } } , { 0 } );
+ const std::vector< ThreadRecorder * > all{ & a , & b , & c };
+ auto seen = [ & all ]( int n ) {
+  for( auto m : all )
+   if( m->f_seen != n )
+    return( false );
+  return( true );
+  };
+
+ {
+  C05SumFunction sum( { & a , & b , & c } , false );
+  sum.set_members_at_once( 3 );
+  sum.set_par( ThinComputeInterface::intMaxThread , 4 );
+  assert( sum.get_int_par( ThinComputeInterface::intMaxThread ) == 4 );
+
+  // the first compute() is one member at a time: each has its 4 threads
+  assert( sum.compute( true ) == Function::kOK );
+  assert( seen( 4 ) );
+
+  // the members, worth a thread each, are computed together: one thread
+  // each, while the sum still says 4
+  assert( sum.compute( true ) == Function::kOK );
+  assert( seen( 1 ) );
+  assert( sum.get_int_par( ThinComputeInterface::intMaxThread ) == 4 );
+
+  // one at a time again: the 4 threads are back
+  sum.set_members_at_once( 1 );
+  assert( sum.compute( true ) == Function::kOK );
+  assert( seen( 4 ) );
+
+  // together again, then a new intMaxThread while they hold one thread:
+  // it is what they have from then on when alone
+  sum.set_members_at_once( 3 );
+  assert( sum.compute( true ) == Function::kOK );
+  assert( seen( 1 ) );
+  sum.set_par( ThinComputeInterface::intMaxThread , 2 );
+  assert( sum.compute( true ) == Function::kOK );
+  assert( seen( 1 ) );
+  assert( sum.get_int_par( ThinComputeInterface::intMaxThread ) == 2 );
+  sum.set_members_at_once( 1 );
+  assert( sum.compute( true ) == Function::kOK );
+  assert( seen( 2 ) );
+
+  // destroyed while the members hold one thread each
+  sum.set_members_at_once( 3 );
+  assert( sum.compute( true ) == Function::kOK );
+  assert( seen( 1 ) );
+  }
+
+ for( auto m : all )
+  assert( m->f_thread == 2 );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -907,6 +998,7 @@ int main( void )
  test_what_is_not_allowed();
  test_shared_pools();
  test_exception_waits_for_all();
+ test_member_threads();
 
  std::cout << "All tests passed!!" << std::endl;
 

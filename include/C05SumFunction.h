@@ -281,7 +281,10 @@ class C05SumFunction : public C05Function , public Observer
   * not read from intMaxThread because the threads are either spent by the
   * group on its members or by each member on itself: the solver that drives
   * the group is the only one that knows how many of them are not already
-  * spent on evaluating the groups themselves. */
+  * spent on evaluating the groups themselves. Hence, the members evaluated
+  * together are given an intMaxThread of 1 each, and get back the one they
+  * had [see set_par( idx_type , int )] when they are evaluated one at a
+  * time again, or when the group is destroyed. */
 
   void set_members_at_once( int n ) {
   f_max_thread = n > 1 ? n : 1;
@@ -404,7 +407,13 @@ class C05SumFunction : public C05Function , public Observer
 
  void set_ComputeConfig( const ComputeConfig * scfg = nullptr ) override;
 
+ /// any int parameter is that of the first member, every member having
+ /// been given the same, but intMaxThread is the one it has when computed
+ /// alone, rather than the 1 it is given when computed with the others
+
  [[nodiscard]] int get_int_par( idx_type par ) const override {
+  if( ( par == intMaxThread ) && ( f_together || f_thread_given ) )
+   return( v_alone_thread.front() );
   return( v_members.front()->get_int_par( par ) );
   }
 
@@ -676,6 +685,10 @@ class C05SumFunction : public C05Function , public Observer
  void update_member_time( const std::chrono::system_clock::time_point & from ,
                           Index howmany );
 
+ /// gives the members back the intMaxThread they had before being computed
+ /// together, if they have been [see compute_parallel()]
+ void give_back_threads( void );
+
  /// evaluates the members together, as many at a time as the threads the
  /// group is allowed [see compute()]
  int compute_parallel( bool changedvars ,
@@ -819,6 +832,18 @@ class C05SumFunction : public C05Function , public Observer
  ///< how many members the group evaluates at once: one, i.e. one at a time,
  ///< unless whoever drives the group says otherwise
  ///< [see set_members_at_once()]
+
+ bool f_together = false;
+ ///< whether the members hold the intMaxThread of 1 they are given when
+ ///< computed together, rather than their own [see compute_parallel()]
+
+ bool f_thread_given = false;
+ ///< whether the group has been given an intMaxThread, which is then what
+ ///< the members have when computed alone [see set_par( idx_type , int )]
+
+ std::vector< int > v_alone_thread;
+ ///< the intMaxThread each member has when computed alone, given back to
+ ///< it after being computed together [see give_back_threads()]
 
  MemberRunner f_run_member;
  ///< what runs a member on a thread of whoever drives the group, if any:

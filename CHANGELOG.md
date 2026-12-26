@@ -833,6 +833,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The members of a `C05SumFunction` evaluated together are given an
+  `intMaxThread` of 1 each, so that they do not take what each was given
+  times the members run at once, and get back the one given to the group
+  when they are evaluated one at a time again or the group is destroyed:
+  the 1 stayed, and wrote over the `intMaxThread` of every later
+  evaluation, while `get_int_par()` returned it in place of the one given
+  (`C05SumFunction_test`)
 - A `Block` deleted with a nested channel still open deletes the outermost
   `GroupModification` of the channel, which owns the nested ones: it
   deleted the innermost one, owned by a `std::shared_ptr` of its father,

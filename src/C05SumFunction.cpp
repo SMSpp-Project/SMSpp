@@ -173,6 +173,10 @@ C05SumFunction::C05SumFunction( std::vector< C05Function * > && members ,
 
 C05SumFunction::~C05SumFunction()
 {
+ // the members are left with the intMaxThread they had, as they are left
+ // with their Observer
+ give_back_threads();
+
  /* The members are given back the Observer they had, if it was taken. A sum
   * built later on the same member has taken it from this one, and holds this
   * one as the Observer the member had: the chain of the sums is walked from
@@ -745,13 +749,22 @@ void C05SumFunction::translate_Modification( const sp_Mod & mod ,
 
 void C05SumFunction::set_par( idx_type par , int value )
 {
- /* intMaxThread is handed down as everything else is: the threads a member
-  * spends on itself are its own business. How many members the group
-  * evaluates at once is a different number, which only the solver driving
-  * the group knows, and it says so through set_members_at_once(). */
+ /* intMaxThread is handed down as everything else is, and it is what a
+  * member spends on itself when it is computed alone. How many members the
+  * group evaluates at once is a different number, which only the solver
+  * driving the group knows, and it says so through set_members_at_once();
+  * the members computed together are given one thread each, so that k of
+  * them do not take k times what each was given [see compute_parallel()],
+  * and get back what they had when they are computed alone again. */
 
  for( auto m : v_members )
   m->set_par( par , value );
+
+ if( par == intMaxThread ) {  // the members hold it now, not one thread
+  v_alone_thread.assign( v_members.size() , value );
+  f_thread_given = true;
+  f_together = false;
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -882,6 +895,17 @@ void C05SumFunction::update_member_time(
 
 /*--------------------------------------------------------------------------*/
 
+void C05SumFunction::give_back_threads( void )
+{
+ if( ! f_together )
+  return;
+ for( Index h = 0 ; h < v_alone_thread.size() ; ++h )
+  v_members[ h ]->set_par( intMaxThread , v_alone_thread[ h ] );
+ f_together = false;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int C05SumFunction::compute_parallel( bool changedvars ,
                                        const std::vector< double > & shares )
 {
@@ -894,6 +918,19 @@ int C05SumFunction::compute_parallel( bool changedvars ,
 
  const Index k = v_members.size();
  const Index at_once = std::min( Index( f_max_thread ) , k );
+
+ // the intMaxThread the members have when computed alone, which is the one
+ // given to the group if any and otherwise what each member says it has, is
+ // to be given back to them by the first compute() that evaluates them one
+ // at a time
+ if( ! f_together ) {
+  if( ! f_thread_given ) {
+   v_alone_thread.resize( k );
+   for( Index h = 0 ; h < k ; ++h )
+    v_alone_thread[ h ] = v_members[ h ]->get_int_par( intMaxThread );
+   }
+  f_together = true;
+  }
 
  int status = kOK;
  auto start = std::chrono::system_clock::now();
@@ -1014,6 +1051,9 @@ int C05SumFunction::compute( bool changedvars )
 
  if( ( f_max_thread > 1 ) && ( f_member_time > worth ) )
   return( compute_parallel( changedvars , shares ) );
+
+ // one at a time, each member spends on itself what it was given
+ give_back_threads();
 
  const auto t0 = std::chrono::system_clock::now();
 
