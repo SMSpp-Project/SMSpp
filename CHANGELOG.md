@@ -886,6 +886,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BlockSolverConfig::apply()` deletes the `Solver` it has created when
+  `Block::register_Solver()` throws out of its `set_Block()`, which leaves
+  it registered nowhere and was leaked (e.g., the three
+  `LagrangianDualSolver` of the cone test of
+  `LagrangianDualSolver_unit_test`), and `Block::register_Solver()` tells
+  the sons that nobody listens to them through the `Block` when the
+  `Solver` that throws was to be its first one
+
 - `MasterProblemBlock::get_FiBLambda()` with no index takes the global lower
   bound into account in the primal form whatever the sense given to
   `configure()`, which is that of the dual one: with a `Solver` that gives

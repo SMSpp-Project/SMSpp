@@ -288,6 +288,19 @@ void BlockSolverConfig::apply( Block * block ,
   return( slvr.release() );
   };
 
+ // registers a new Solver to the Block, deleting it if its set_Block()
+ // throws, which leaves it registered nowhere: every Solver::set_Block()
+ // leaves the Solver deletable when it throws
+ const auto register_or_delete = [ block ]( Solver * slvr ) {
+  try {
+   block->register_Solver( slvr );
+   }
+  catch( ... ) {
+   delete slvr;
+   throw;
+   }
+  };
+
  auto & recorded = v_Registered[ block ];  // the record for this Block
 
  if( f_diff == eAddMode ) {  // additive mode- - - - - - - - - - - - - - - - -
@@ -300,7 +313,7 @@ void BlockSolverConfig::apply( Block * block ,
        ++nit , ++cit ) {
    auto slvr = new_solver( *nit , *cit );
 
-   block->register_Solver( slvr );          // only then pass it to the Block
+   register_or_delete( slvr );              // only then pass it to the Block
    recorded.push_back( slvr );              // and record it
    }
 
@@ -384,7 +397,7 @@ void BlockSolverConfig::apply( Block * block ,
 
   auto slvr = new_solver( *nit , *cit );
 
-  block->register_Solver( slvr );          // only then pass it to the Block
+  register_or_delete( slvr );              // only then pass it to the Block
   recorded.push_back( slvr );
   }
 
