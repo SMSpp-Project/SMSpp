@@ -858,6 +858,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the loader of the map of the classes takes in its fields only ASCII
+  letters, digits and `_+-`, whatever the locale of the program: it asked
+  `std::isalnum()`, which under a single-byte locale (e.g., Latin-1) calls
+  letters some bytes beyond 127, so that a field with them went into the
+  commands of the line of `SMSpp_resolve_class()`; also the blanks that
+  `SMSpp_classname_normalise()` takes away and those after the file of a
+  table of the plugins are those of the "C" locale, and the option of an
+  external for `INSTALL.ps1` puts in upper case only an ASCII letter (a
+  Turkish locale made of 'i' a byte beyond 127); `ClassMap_test` checks a
+  record with the byte 0xE9 under a Latin-1 locale, if the system has one
+
 - `~Block()` gives back the name of each channel still open in the `Block`,
   as `close_channel()` does: it deleted their `GroupModification`s but kept
   the names, so that after `Observer::max_channel_name` `Block`s destroyed

@@ -236,8 +236,11 @@ static_assert( std::string_view( normalised_name( "MyBlock" ).str ) ==
  * parentheses. */
 
 inline std::string && SMSpp_classname_normalise( std::string && str ) {
- str.erase( std::remove_if( str.begin() , str.end() , ::isspace ) ,
-            str.end() );
+ // the blanks of the "C" locale, whatever the one of the program
+ str.erase( std::remove_if( str.begin() , str.end() , []( char c ) {
+	     return( ( c == ' ' ) || ( c == '\t' ) || ( c == '\n' ) ||
+		     ( c == '\v' ) || ( c == '\f' ) || ( c == '\r' ) );
+	     } ) , str.end() );
  while( ( ! str.empty() ) && ( str.front() == '(' ) ) {
   str.pop_back();
   str.erase( 0 , 1 );
@@ -338,11 +341,11 @@ bool SMSpp_load_plugin( const std::string & classname );
  * The line is written once per name, and nothing is written for a name
  * that the map has not (e.g., one of a class of the program), or whose
  * record has a module, a target, an acronym or a list with characters
- * other than letters, digits and "_+-" (and the ":run" of an external),
- * since they go into commands and
- * the map may come from any directory of SMSpp_PLUGIN_PATH. Returns
- * whether the class has been made available, which the caller then looks
- * for again: it is not, hence false, and the caller throws. */
+ * other than ASCII letters, digits and "_+-" (and the ":run" of an
+ * external), whatever the locale of the program, since they go into
+ * commands and the map may come from any directory of SMSpp_PLUGIN_PATH.
+ * Returns whether the class has been made available, which the caller then
+ * looks for again: it is not, hence false, and the caller throws. */
 
 bool SMSpp_resolve_class( const std::string & classname );
 

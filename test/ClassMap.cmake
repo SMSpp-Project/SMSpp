@@ -11,8 +11,9 @@
 # not built, as a Block, as a Solver, in a file and twice; the class of a     #
 # target that a built module lacks, which needs an external at build time and #
 # one at run time; a module with no package, and the packages of some         #
-# channels; a class that the map has not, two whose records are not safe, and #
-# Solver::has_Solver(), which write nothing.                                  #
+# channels; a class that the map has not, two whose records are not safe, one #
+# whose module has the byte 0xE9, which is not safe also under a Latin-1      #
+# locale, and Solver::has_Solver(), which write nothing.                      #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -21,6 +22,8 @@ file(MAKE_DIRECTORY "${_dir}")
 # the loader skips a directory that anyone may write in
 file(CHMOD "${_dir}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 file(MAKE_DIRECTORY "${_dir}/smspp")
+# the byte 0xE9, a letter for std::isalnum() under a Latin-1 locale
+string(ASCII 233 _e9)
 file(CHMOD "${_dir}/smspp" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 file(WRITE "${_dir}/smspp/smspp-classes.tsv" "\
 # a map for the test
@@ -33,6 +36,7 @@ SMSppTestUnsafeSolver SMSppTestModule SMSppTestModule smspptest - \\
     gurobi:run=SMSppTest;RUNTIME -
 SMSppTestNoPackageBlock SMSppTestNoPackage SMSppTestNoPackage - - - private
 SMSppTestUnsafeBlock SMSppTest;Module SMSppTestModule smspptest - - -
+SMSppTestLatin1Block SMSppTest${_e9}Module SMSppTestModule smspptest - - -
 ")
 # the channels of the core, and one that only the test has, which needs no
 # change of the code
@@ -128,6 +132,20 @@ _check(block SMSppNoSuchBlock "thrown" "")
 _check(block SMSppTestUnsafeBlock "thrown" "")
 _check(solver SMSppTestUnsafeSolver "thrown" "")
 _check(has SMSppTestSolver "false" "")
+
+# a record with the byte 0xE9, which says nothing also under a Latin-1
+# locale, if the system has one
+execute_process(COMMAND "${PROBE}" latin1 SMSppTestLatin1Block
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+string(STRIP "${_out}" _out)
+string(STRIP "${_err}" _err)
+if (NOT (_rc EQUAL 0 AND _err STREQUAL "" AND
+         (_out STREQUAL "thrown" OR _out STREQUAL "skipped")))
+    file(REMOVE_RECURSE "${_dir}")
+    message(FATAL_ERROR "latin1 SMSppTestLatin1Block: exit ${_rc}, "
+            "std::cout\n${_out}\nstd::cerr\n${_err}")
+endif ()
+message(STATUS "latin1 SMSppTestLatin1Block: ${_out}")
 
 # the channels, which a static core does not look at
 # @SC@ is the semicolon, which would split the cases

@@ -35,7 +35,6 @@
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/dll/shared_library.hpp>
 
-#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -61,6 +60,32 @@ namespace fs = std::filesystem;
 
 namespace {
 
+/// whether c is an ASCII letter or digit, whatever the locale: std::isalnum()
+/// follows the one of the program, and a single-byte one calls letters some
+/// of the bytes beyond 127
+
+constexpr bool ascii_alnum( char c ) {
+ return( ( ( c >= 'a' ) && ( c <= 'z' ) ) ||
+	 ( ( c >= 'A' ) && ( c <= 'Z' ) ) ||
+	 ( ( c >= '0' ) && ( c <= '9' ) ) );
+ }
+
+/// whether c is a blank of the "C" locale, whatever the locale
+
+constexpr bool ascii_space( char c ) {
+ return( ( c == ' ' ) || ( c == '\t' ) || ( c == '\n' ) || ( c == '\v' ) ||
+	 ( c == '\f' ) || ( c == '\r' ) );
+ }
+
+/// c in upper case if it is an ASCII letter, c otherwise, whatever the
+/// locale (std::toupper() makes 'i' a byte beyond 127 in a Turkish one)
+
+constexpr char ascii_upper( char c ) {
+ return( ( ( c >= 'a' ) && ( c <= 'z' ) ) ?
+	 static_cast< char >( c - 'a' + 'A' ) : c );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// the tables, read once, and the plugins loaded, under the lock of the
 /// factories
 struct Plugins {
@@ -274,8 +299,7 @@ void read_tables( Plugins & p ) {
     if( ! ( ls >> name ) )
      continue;
     std::getline( ls >> std::ws , file );
-    while( ( ! file.empty() ) && std::isspace(
-				  static_cast< unsigned char >( file.back() ) ) )
+    while( ( ! file.empty() ) && ascii_space( file.back() ) )
      file.pop_back();
     if( file.empty() )
      continue;
@@ -423,15 +447,17 @@ ClassMap & class_map( void ) {
  }
 
 /*--------------------------------------------------------------------------*/
-/// whether a field of the map, which goes into a command, has only letters,
-/// digits and "_+-" (and ',' if it is a list): the map may come from any
-/// directory of SMSpp_PLUGIN_PATH
+/// whether a field of the map, which goes into a command, has only ASCII
+/// letters, digits and "_+-" (and ',' if it is a list): the map may come
+/// from any directory of SMSpp_PLUGIN_PATH; the test does not depend on the
+/// locale, so that a single-byte one set by the program does not let in
+/// the bytes beyond 127 that it calls letters
 
 bool safe( const std::string & field , bool list ) {
  if( field.empty() )
   return( false );
  for( const char c : field )
-  if( ! ( std::isalnum( static_cast< unsigned char >( c ) ) ||
+  if( ! ( ascii_alnum( c ) ||
 	  ( c == '_' ) || ( c == '+' ) || ( c == '-' ) ||
 	  ( list && ( c == ',' ) ) ) )
    return( false );
@@ -726,8 +752,7 @@ std::string message( const std::string & name , const Record & r ,
   for( std::size_t i = 0 ; i < ext.size() ; ++i ) {
    auto opt = ext[ i ];
    if( on_windows() )
-    opt = "-without" + std::string( 1 , static_cast< char >(
-	   std::toupper( static_cast< unsigned char >( opt[ 0 ] ) ) ) ) +
+    opt = "-without" + std::string( 1 , ascii_upper( opt[ 0 ] ) ) +
           opt.substr( 1 );
    else
     opt = "--without-" + opt;
