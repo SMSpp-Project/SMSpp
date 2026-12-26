@@ -4491,18 +4491,26 @@ char LagBFunction::guts_of_guts_of_add_Modification( p_Mod mod ,
    // been completely dealt with previously
    assert( ! PushCostToOwner );
 
+   // a finite shift() == a predictable change == the whole Objective has
+   // changed by shift(), and the LagBFunction by it times the weight of the
+   // Objective in the LagBFunction, unless the walk up from its Block does
+   // not meet the inner Block (a sub-Block moved under another father), in
+   // which case that weight is not known and the change is unpredictable
+   double sh = NaN;
    if( ( ! std::isnan( tmod->shift() ) ) &&
        ( tmod->shift() < INF ) && ( tmod->shift() > -INF ) ) {
-    // a finite shift() == a predictable change == the whole Objective has
-    // changed by shift(), and the LagBFunction by it times the weight of the
-    // Objective in the LagBFunction: like in the case of obj, issue a
-    // LagBFunctionMod with type() == NothingChanged, what() == 1 and that
-    // shift(), and shift the constants of the global pool by it
     double w = inner_weight();
     auto b = memo_cast< Objective * >( f->get_Observer() )->get_Block();
     for( ; b && ( b != v_Block.front() ) ; b = b->get_f_Block() )
      w *= b->get_objective_weight();
-    const auto sh = w * tmod->shift();
+    if( b )
+     sh = w * tmod->shift();
+    }
+
+   if( ! std::isnan( sh ) ) {
+    // like in the case of obj, issue a LagBFunctionMod with type() ==
+    // NothingChanged, what() == 1 and that shift, and shift the constants
+    // of the global pool by it
     eager_pool_shift( sh );
 
     if( f_Observer )

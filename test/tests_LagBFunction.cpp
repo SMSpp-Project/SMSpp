@@ -124,6 +124,7 @@
 #include <limits>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -3036,6 +3037,71 @@ static void test_concurrent_cost_change( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A finite change of the constant of the Objective of a sub-Block of the
+ * inner Block, with intPushCostToOwner 0, shifts the LagBFunction by it
+ * times the weights from that sub-Block up to the inner Block; when the
+ * sub-Block has been moved under another father, the walk up never meets
+ * the inner Block, the weight is not known and the change is an
+ * unpredictable one (an AlphaChanged LagBFunctionMod with NaN shift). */
+
+static void test_shift_from_moved_sub_Block( void )
+{
+ // what the sub-Block does not own, deleted after it
+ std::vector< ColVariable > xs( 1 );
+ std::unique_ptr< FRealObjective > sobj;
+
+ Fixture f;
+ f.lbf->set_par( LagBFunction::intPushCostToOwner , 0 );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+
+ auto sb = new AbstractBlock( f.inner );
+ f.inner->add_nested_Block( sb );
+ sb->add_static_variable( xs , "xs" );
+ auto lf = new LinearFunction( LinearFunction::v_coeff_pair(
+                                             { { & xs[ 0 ] , 1.0 } } ) );
+ sobj.reset( new FRealObjective( sb , lf ) );
+ sobj->set_sense( Objective::eMin , eNoMod );
+ sb->set_objective( sobj.get() , eNoMod );
+
+ // the sub-Block given to another father, which keeps its Modification
+ const auto father = sb->get_f_Block();
+ const bool there = sb->anyone_there();
+ AbstractBlock other;
+ auto keep = new FakeSolver();
+ other.register_Solver( keep );
+ sb->set_f_Block( & other );
+ sb->anyone_there( true );
+ lf->set_constant_term( 2 );
+ const auto mods = keep->get_Modification_list();
+ keep->get_Modification_list().clear();
+
+ f.fake->get_Modification_list().clear();
+ for( const auto & mod : mods )
+  f.lbf->add_Modification( mod );
+ sb->set_f_Block( father );
+ sb->anyone_there( there );
+
+ bool exact = false;
+ bool any = false;
+ for( const auto & mod : f.fake->get_Modification_list() )
+  if( auto lmod = std::dynamic_pointer_cast< const LagBFunctionMod >( mod ) )
+   {
+   any = true;
+   if( ! std::isnan( lmod->shift() ) )
+    exact = true;
+   }
+ f.fake->get_Modification_list().clear();
+ expect( any , "a change of the constant of a moved sub-Block issued no "
+	 "LagBFunctionMod" );
+ expect( ! exact , "a change of the constant of a sub-Block moved under "
+	 "another father is taken as an exact shift" );
+
+ other.unregister_Solvers( true );
+ std::cout << "shift from a moved sub-Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* cleanup_inner_objective() that throws halfway, here because the inner
  * Block throws after the first cost written back, stops ignoring the
  * Modification of the inner Block: a change of a cost afterwards reaches
@@ -3180,6 +3246,7 @@ int main( int argc , char ** argv )
  test_weight_change_purges();
  test_concurrent_cost_change();
  test_cleanup_throws();
+ test_shift_from_moved_sub_Block();
  test_parameters_new_Solver();
  test_lazy_index_and_log();
  test_pool_sizes_and_no_Solver_estimates();

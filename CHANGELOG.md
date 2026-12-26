@@ -890,6 +890,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evaluation, while `get_int_par()` returned it in place of the one given
   (`C05SumFunction_test`)
 
+- With `intPushCostToOwner` 0, a finite change of the `Objective` of a
+  sub-`Block` of the inner `Block` of a `LagBFunction` whose walk up to the
+  inner `Block` reaches no father (a sub-`Block` moved under another
+  father) is an unpredictable change, an `AlphaChanged` `LagBFunctionMod`
+  with NaN shift, as in `BendersBFunction` and `InvestmentFunction`: it
+  was an exact shift by a weight missing the `Block`s above the inner one;
+  `LagBFunction_unit_test` checks it
+
 - `LagBFunction::cleanup_inner_objective()` stops ignoring the
   `Modification`s of the inner `Block` also when writing back a cost
   throws, by a guard, and writes with the inner `Block` owned, unless
