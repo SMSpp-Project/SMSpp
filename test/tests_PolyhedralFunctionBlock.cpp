@@ -517,6 +517,31 @@ static void test_columns_whole( void )
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+static void test_weights( void )
+{
+ // a change of the weights changes nothing of either representation, and
+ // goes up in all of them, the dual one comprised, which refused it as a
+ // Modification of its abstract representation that it does not know
+ for( int rep : { 0 , 1 , dual_global } ) {
+  Father f;
+  SimpleConfiguration< int > cfg( rep );
+  f.pfb->generate_abstract_variables( & cfg );
+  f.pfb->generate_abstract_constraints();
+  f.pfb->generate_objective();
+
+  f.pfb->set_objective_weight( 0.5 );
+  f.pfb->set_constraints_weight( 2 );
+  f.pfb->set_weight( 3 );
+  assert( f.pfb->get_objective_weight() == 3 );
+  assert( f.pfb->get_constraints_weight() == 3 );
+  assert( f.pfb->get_PolyhedralFunction().get_nrows() == 2 );
+  }
+
+ std::cout << "weights: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 int main( void )
 {
  test_before();
@@ -526,6 +551,7 @@ int main( void )
  test_primal();
  test_row_multiplier();
  test_columns_whole();
+ test_weights();
 
  std::cout << "All tests passed!!" << std::endl;
 

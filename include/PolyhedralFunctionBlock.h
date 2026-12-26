@@ -1266,6 +1266,10 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * operation of its own can use it rather than reading the change one row
   * at a time [see MILPSolver::process_group_modification()].
   *
+  * A BlockWeightMod [see Block::set_objective_weight()] changes neither
+  * representation, and it is passed up as it is, whatever the
+  * representation.
+  *
   * Note that while PolyhedralFunctionBlock regards itself as "leaf" Block,
   * i.e., it does not handle any sub-Block, these may actually can be there;
   * but if thet are, they must be handled either by AbstractBlock (which does
@@ -1293,12 +1297,15 @@ class PolyhedralFunctionBlock : public AbstractBlock
 
   // if the "natural" representation is used (bit 0 of f_rep is 0), or this
   // Block is "playing dumb" (see set_play_dumb()), or the Modification comes
-  // from a sub-Block, or it does not concern the Block any longer, just pass
-  // it up. With the "linearized primal" ("01") and "linearized dual" ("11")
-  // encodings this method intercepts Modifications and mirrors them between
-  // PF() and the (primal or dual) abstract representation.
+  // from a sub-Block, or it does not concern the Block any longer, or it is
+  // a change of the weights (see Block::set_objective_weight()), which
+  // changes nothing of either representation, just pass it up. With the
+  // "linearized primal" ("01") and "linearized dual" ("11") encodings this
+  // method intercepts Modifications and mirrors them between PF() and the
+  // (primal or dual) abstract representation.
   if( is_natural() || f_play_dumb || ( mod->get_Block() != this ) ||
-      ( ! mod->concerns_Block() ) ) {
+      ( ! mod->concerns_Block() ) ||
+      std::dynamic_pointer_cast< const BlockWeightMod >( mod ) ) {
    AbstractBlock::add_Modification( mod , chnl );  // just pass it up
    return;
    }

@@ -845,6 +845,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PolyhedralFunctionBlock::add_Modification()` passes up a change of the
+  weights of the `Block` [see `Block::set_objective_weight()`] in every
+  representation: in the "linearized dual" one its `BlockWeightMod` reached
+  `guts_of_add_Modification_LR_dual()`, which threw as not supported; the
+  unit test changes the weights in the natural, primal and dual
+  representations
+
 - `get_pool_purged()` of `LagBFunction`, which `intPoolLog` of
   `LagrangianDualSolver` reads, counts every entry of the global pool that
   the `LagBFunction` deletes because a Modification of the inner `Block`
