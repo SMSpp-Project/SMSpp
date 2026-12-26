@@ -190,6 +190,16 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   a package recipe does), and again in the one built against a core
   installed as INSTALL.sh does, with the tree in the prefix, unless anyone
   may write in that directory [see `SMSFactory.h`].
+- `PluginFactories_test` puts in a directory of `SMSpp_PLUGIN_PATH` a
+  plugin that registers one class in each of the factories of
+  `Configuration`, `Solution`, `Change` and `State`, with the table that the
+  build writes for it, and checks that the table names the four classes,
+  that a program not linked to the plugin constructs them by name, that it
+  does not without the directory, and that the first directory whose tables
+  name a class gives its plugin, so that a table that names the classes
+  with a plugin that does not exist makes the factories throw
+  `std::runtime_error` if it comes first and is passed over if it comes
+  after [see `SMSFactory.h`].
 - `ClassMap_test` puts in a directory of `SMSpp_PLUGIN_PATH` a map of
   classes of modules that are not there, and checks the line that
   `SMSpp_resolve_class()` writes when a program of the build tree asks for

@@ -248,12 +248,14 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
 /*--------------------------------------------------------------------------*/
 /// loads the shared library that registers the class with the given name
 /** A class may be in a shared library that the program is not linked to,
- * a "plugin": the factories call this function with the (normalised) name
- * of a class that they do not hold, and if a plugin registers it, the
- * plugin is loaded, which registers its classes as if it were linked, and
- * kept loaded until the end. Which plugin registers which class is told by
- * the tables, the files with extension .smspp, each next to its plugin
- * and written by the build [see smspp_plugin() in SMSppModule.cmake]; every
+ * a "plugin": the factories (of Block, Solver, Configuration, Solution,
+ * Change and State) call this function with the (normalised) name of a
+ * class that they do not hold [see SMSpp_find_or_load()], and if a plugin
+ * registers it, the plugin is loaded, which registers its classes as if it
+ * were linked, and kept loaded until the end. Which plugin registers which
+ * class is told by the tables, the files with extension .smspp, each next
+ * to its plugin and written by the build [see smspp_plugin() in
+ * SMSppModule.cmake], which lists the classes of all the six factories; every
  * line of one is the name of a class and the file of the plugin, relative
  * to the directory of the table. The tables are looked for in the
  * directories of the environment variable SMSpp_PLUGIN_PATH (separated as
@@ -291,9 +293,9 @@ bool SMSpp_load_plugin( const std::string & classname );
 
 /*--------------------------------------------------------------------------*/
 /// says how to get the class with the given name, which no plugin has
-/** Block::new_Block() and Solver::new_Solver() call this function with the
- * (normalised) name of a class that neither the factory nor a plugin has
- * [see SMSpp_load_plugin()], before throwing. The map of the classes of the
+/** The factories call this function with the (normalised) name of a class
+ * that neither the factory nor a plugin has [see SMSpp_load_plugin() and
+ * SMSpp_find_or_load()], before throwing. The map of the classes of the
  * modules, the file smspp-classes.tsv, written by the umbrella out of the
  * sources of the modules, installed with the core and looked for in the
  * subdirectory smspp of the directories of the tables, gives the module
@@ -403,6 +405,61 @@ bool SMSpp_is_usable( const std::string & classname );
  * the classes linked into the program, made before main(), take no lock. */
 
 std::shared_mutex & SMSpp_factory_mutex( void );
+
+/*--------------------------------------------------------------------------*/
+/// the constructor of the named class in a factory, empty if none
+/** Read under the lock of the factories [see SMSpp_factory_mutex()], and
+ * returned so that the object is constructed out of it; factory is the map
+ * of a base class (e.g., Solution::f_factory()), and classname is
+ * normalised [see SMSpp_classname_normalise()]. */
+
+template< class F >
+F SMSpp_find_in_factory( const std::map< std::string , F > & factory ,
+			 const std::string & classname ) {
+ std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+ const auto it = factory.find( classname );
+ return( it == factory.end() ? F() : it->second );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the constructor of the named class, from the plugin that has it if any
+/** As SMSpp_find_in_factory(), but if the factory does not hold the class,
+ * the plugin that registers it is loaded [see SMSpp_load_plugin()], and if
+ * no plugin has it, SMSpp_resolve_class() says how to get it; the factory
+ * is then looked at again, since another thread may have just loaded the
+ * plugin. This is what the factories of Block, Solver, Configuration,
+ * Solution, Change and State do with a name that they do not hold, before
+ * throwing; the std::runtime_error of SMSpp_load_plugin() goes through. */
+
+template< class F >
+F SMSpp_find_or_load( const std::map< std::string , F > & factory ,
+		      const std::string & classname ) {
+ auto f = SMSpp_find_in_factory( factory , classname );
+ if( ! f ) {
+  SMSpp_load_plugin( classname );
+  f = SMSpp_find_in_factory( factory , classname );
+  }
+ if( ( ! f ) && SMSpp_resolve_class( classname ) )
+  f = SMSpp_find_in_factory( factory , classname );
+ return( f );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the names of the classes in a factory, in alphabetical order
+/** The names that the factory holds now, i.e., those of the classes linked
+ * into the program and of those of the plugins loaded so far, read under
+ * the lock of the factories. */
+
+template< class F >
+std::vector< std::string > SMSpp_factory_names(
+			    const std::map< std::string , F > & factory ) {
+ std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+ std::vector< std::string > names;
+ names.reserve( factory.size() );
+ for( const auto & el : factory )
+  names.push_back( el.first );
+ return( names );
+ }
 
 /*--------------------------------------------------------------------------*/
 /** The macros SMSpp_insert_in_factory_cpp_* do five things for the class

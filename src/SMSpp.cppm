@@ -334,6 +334,9 @@ export namespace SMSpp_di_unipi_it {
  // SMSFactory.h
  using SMSpp_di_unipi_it::SMSpp_classname_normalise;
  using SMSpp_di_unipi_it::SMSpp_factory_mutex;
+ using SMSpp_di_unipi_it::SMSpp_find_in_factory;
+ using SMSpp_di_unipi_it::SMSpp_find_or_load;
+ using SMSpp_di_unipi_it::SMSpp_factory_names;
  using SMSpp_di_unipi_it::SMSpp_load_plugin;
  using SMSpp_di_unipi_it::SMSpp_load_library;
  using SMSpp_di_unipi_it::SMSpp_library_function;

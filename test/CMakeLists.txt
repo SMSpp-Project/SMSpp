@@ -251,6 +251,32 @@ add_test(NAME PluginDirPerms_test
          -DPROBE=$<TARGET_FILE:PluginBuildDir_probe>
          -P ${CMAKE_CURRENT_SOURCE_DIR}/PluginDirPerms.cmake)
 
+# The factories of Configuration, Solution, Change and State load the plugin
+# that registers a class they do not hold, as those of Block and Solver do
+# [see PluginFactories.cmake]; the plugin and its table stay out of the
+# directory of the plugins of the build tree, which every program reads, and
+# a static core makes no plugin.
+if (NOT _static AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(PluginFactories_probe tests_PluginFactories.cpp)
+    target_link_libraries(PluginFactories_probe PRIVATE SMS++::SMS++)
+    smspp_install(PluginFactories_probe)
+    add_library(PluginFactories_plugin SHARED tests_PluginFactories_plugin.cpp)
+    target_link_libraries(PluginFactories_plugin PRIVATE SMS++::SMS++)
+    set(_out "${CMAKE_CURRENT_BINARY_DIR}/PluginFactories")
+    set_target_properties(PluginFactories_plugin PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY "${_out}$<0:>"
+            RUNTIME_OUTPUT_DIRECTORY "${_out}$<0:>")
+    _smspp_plugin_tables(PluginFactories_plugin
+            "$<TARGET_FILE_DIR:PluginFactories_plugin>/PluginFactories.smspp")
+    add_dependencies(PluginFactories_probe PluginFactories_plugin)
+    add_test(NAME PluginFactories_test
+             COMMAND ${CMAKE_COMMAND}
+             -DPROBE=$<TARGET_FILE:PluginFactories_probe>
+             -DPLUGIN=$<TARGET_FILE:PluginFactories_plugin>
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/PluginFactories.cmake)
+    unset(_out)
+endif ()
+
 # A class of a module that is not there gives the line that says how to get
 # it [see ClassMap.cmake].
 add_executable(ClassMap_probe tests_ClassMap.cpp)

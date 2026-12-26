@@ -833,6 +833,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The factories of `Configuration`, `Solution`, `Change` and `State` load
+  the plugin that registers a class they do not hold, and otherwise say
+  which module has it, as those of `Block` and `Solver` do, by
+  `SMSpp_find_or_load()` of `SMSFactory.h`, which all six now call;
+  `smspp_plugin_names` lists in the table of a plugin the classes of all
+  six factories, which have `get_factory_names()`: a program that read a
+  `:Solution`, a `:State` or a `:Configuration` of a module that it does not
+  link (e.g., `UCBlockSolution`, `BundleSolverState`) before any `:Block` or
+  `:Solver` of that module did not find it (`PluginFactories_test`, which
+  also checks that a class is taken from the first directory of the search
+  path whose tables name it).
+
 - `LagBFunction` with `intPushCostToOwner` 1 computes the weights of the
   `Objective`s of the `Block`s of its inner `Block` again, after a
   `BlockWeightMod`, along the sub-`Block`s of each one, as in

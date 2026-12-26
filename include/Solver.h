@@ -609,16 +609,9 @@ class Solver : public ThinComputeInterface
  static Solver * new_Solver( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  auto f = find_in_factory( classname_ );
-  // not linked: the plugin that registers it, if any [see SMSFactory.h],
-  // which another thread may have just loaded
-  if( ! f ) {
-   SMSpp_load_plugin( classname_ );
-   f = find_in_factory( classname_ );
-   }
-  // in no plugin: says which module has it [see SMSFactory.h]
-  if( ( ! f ) && SMSpp_resolve_class( classname_ ) )
-   f = find_in_factory( classname_ );
+  // not linked: the plugin that registers it, if any, else says which
+  // module has it [see SMSFactory.h]
+  const auto f = SMSpp_find_or_load( Solver::f_factory() , classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Solver factory" ) );
@@ -647,7 +640,7 @@ class Solver : public ThinComputeInterface
  static bool has_Solver( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  if( find_in_factory( classname_ ) )
+  if( SMSpp_find_in_factory( Solver::f_factory() , classname_ ) )
    return( SMSpp_is_usable( classname_ ) );
   // not linked: the plugin that registers it, if any [see SMSFactory.h]
   try {
@@ -656,7 +649,8 @@ class Solver : public ThinComputeInterface
   catch( const std::runtime_error & ) {
    return( false );
    }
-  return( find_in_factory( classname_ ) && SMSpp_is_usable( classname_ ) );
+  return( SMSpp_find_in_factory( Solver::f_factory() , classname_ ) &&
+	  SMSpp_is_usable( classname_ ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -666,12 +660,7 @@ class Solver : public ThinComputeInterface
   * [see SMSpp_load_plugin()]. */
 
  static std::vector< std::string > get_factory_names( void ) {
-  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-  std::vector< std::string > names;
-  names.reserve( Solver::f_factory().size() );
-  for( const auto & el : Solver::f_factory() )
-   names.push_back( el.first );
-  return( names );
+  return( SMSpp_factory_names( Solver::f_factory() ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2447,17 +2436,6 @@ class Solver : public ThinComputeInterface
   * Use Idiom" that solves the "static initialization order problem". */
 
  static SolverFactoryMap & f_factory( void );
-
-/*--------------------------------------------------------------------------*/
- /// the constructor of the named :Solver in the factory, empty if none
- /** Read under the lock of the factories [see SMSpp_factory_mutex()], and
-  * returned so that the :Solver is constructed out of it. */
-
- static SolverFactory find_in_factory( const std::string & classname ) {
-  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-  const auto it = Solver::f_factory().find( classname );
-  return( it == Solver::f_factory().end() ? SolverFactory() : it->second );
-  }
 
 /*--------------------------------------------------------------------------*/
  /// empty placeholder for class-specific static initialization

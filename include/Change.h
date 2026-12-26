@@ -150,22 +150,35 @@ class Change {
   * pass "MyChange<int>" or "MyChange< int >" (even " M y C h a n g e < int >
   * would work).
   *
+  * If there is no class with the given name, also in the plugins [see
+  * SMSpp_load_plugin()], std::invalid_argument is thrown, after a line on
+  * std::cerr that says which module has it, if a module of SMS++ does, and
+  * how to get it [see SMSpp_resolve_class()]; thus, e.g., a :Change of a
+  * module that the program is not linked to is constructed (and
+  * deserialized) also before any :Block or :Solver of that module.
+  *
   * @param classname The name of the :Change class that must be constructed */
 
  static Change * new_Change( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
         std::string( classname ) ) );
-  ChangeFactory f;
-  {
-   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-   const auto it = Change::f_factory().find( classname_ );
-   if( it != Change::f_factory().end() )
-    f = it->second;
-   }
+  // not linked: the plugin that registers it, if any, else says which
+  // module has it [see SMSFactory.h]
+  const auto f = SMSpp_find_or_load( Change::f_factory() , classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
                                  " not present in Change factory" ) );
   return( f() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the names of the :Change in the factory, in alphabetical order
+ /** The names of the :Change classes that the factory holds now, i.e., of
+  * those linked into the program and of those of the plugins loaded so far
+  * [see SMSpp_load_plugin()]. */
+
+ static std::vector< std::string > get_factory_names( void ) {
+  return( SMSpp_factory_names( Change::f_factory() ) );
   }
 
  /*--------------------------------------------------------------------------*/
