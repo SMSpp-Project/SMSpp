@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Solver::get_num_estimate_limits()` and `get_num_estimate_retries()`,
+  virtual, 0 in the base class: the `compute()` in which the estimate of
+  `set_value_estimate()` has limited the search, and those of them that
+  have solved again without it, which `MILPSolver` and the dynamic
+  programs of the thermal units of UCBlock count, so that a caller reads
+  them out of any `Solver`
+
 - `MasterProblemBlock::get_model_values()`, the value at a point of the model
   of each component, that of its rows and of its lower bound, and the total
   one, as opposed to those of `get_FiBLambda()`, which are what the solution
