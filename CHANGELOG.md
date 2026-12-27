@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `RelaxationSolver::get_true_solution_source()`, virtual, and the enum
+  `true_solution_source`: whether the true solution of the last
+  `compute()` is the solution of the relaxation, a rounding of it or the
+  outcome of a heuristic, so that a caller that keeps an incumbent (as
+  `BranchAndXSolver` does) can tell what has produced it; by default the
+  solution of the relaxation if `has_true_var_solution()`, none otherwise
+
 - `Solver::get_num_estimate_limits()` and `get_num_estimate_retries()`,
   virtual, 0 in the base class: the `compute()` in which the estimate of
   `set_value_estimate()` has limited the search, and those of them that

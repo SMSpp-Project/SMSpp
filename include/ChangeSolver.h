@@ -319,6 +319,33 @@ class RelaxationSolver : public virtual ChangeSolver
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the possible sources of a true solution [see get_true_solution_source()]
+
+ enum true_solution_source {
+  eNoTrueSolution = 0 ,  ///< no true solution is available
+  eRelaxationSolution ,  ///< the solution of the relaxation is a true one
+  eRoundedSolution ,     ///< a rounding of the solution of the relaxation
+  eHeuristicSolution ,   ///< a heuristic run along with the relaxation
+  eNumTrueSolutionSources  ///< the number of the sources above
+  };
+
+/*--------------------------------------------------------------------------*/
+ /// tells where the current true solution comes from
+ /** Called after compute(), this method returns the source of the true
+  * solution that has_true_var_solution() says available, as a value of
+  * true_solution_source: eNoTrueSolution if there is none, otherwise
+  * whether it is the solution of the relaxation itself, a rounding of it
+  * or the outcome of a heuristic (say, a feasibility pump or a local
+  * search). A caller that keeps an incumbent can then tell what has
+  * produced it. The default implementation returns eRelaxationSolution
+  * if has_true_var_solution() returns true and eNoTrueSolution otherwise,
+  * which is OK for relaxations that have no rounding nor heuristic. */
+
+ [[nodiscard]] virtual int get_true_solution_source( void ) {
+  return( has_true_var_solution() ? eRelaxationSolution : eNoTrueSolution );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// returns true if it is possible to generate a new true solution
  /** This method must be called each time the user wants the
   * RelaxationSolver to produce a *new* true solution of the not-relaxed
