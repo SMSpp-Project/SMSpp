@@ -942,6 +942,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finite, as that of a `BendersDecompositionSolver` with a bundle-type master
   may be, where it gave a linearization with an infinite constant
 
+- `smspp_copy_runtime()` puts each DLL in the directory of a target by a
+  copy aside and a rename, tried again while another program holds the
+  file open: the applocal step of vcpkg of another target in the same
+  directory, which reads the DLLs without the lock of the copy, found one
+  being written and failed with "permission denied" (MSVC, parallel
+  builds)
+
 - the loader of the map of the classes takes in its fields only ASCII
   letters, digits and `_+-`, whatever the locale of the program: it asked
   `std::isalnum()`, which under a single-byte locale (e.g., Latin-1) calls
