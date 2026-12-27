@@ -313,7 +313,7 @@ void BlockSolverConfig::apply( Block * block ,
        ++nit , ++cit ) {
    auto slvr = new_solver( *nit , *cit );
 
-   register_or_delete( slvr );              // only then pass it to the Block
+   register_or_delete( slvr );  // only then pass it to the Block
    recorded.push_back( slvr );              // and record it
    }
 
@@ -397,7 +397,7 @@ void BlockSolverConfig::apply( Block * block ,
 
   auto slvr = new_solver( *nit , *cit );
 
-  register_or_delete( slvr );              // only then pass it to the Block
+  register_or_delete( slvr );  // only then pass it to the Block
   recorded.push_back( slvr );
   }
 
