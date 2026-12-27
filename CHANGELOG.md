@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MasterProblemBlock::get_model_values()`, the value at a point of the model
+  of each component, that of its rows and of its lower bound, and the total
+  one, as opposed to those of `get_FiBLambda()`, which are what the solution
+  of the master says that they are; `MasterProblemModelValueSolver`, the
+  trait of a `Solver` of the master that has them at its solution
+
 - `MasterProblemBlock::Sensitivity`, the solution of the master as a function
   of t (the multipliers, d, the value of the model, the optimal value) with
   the interval of t where it is exact and the bounds that hold elsewhere, and
@@ -879,6 +885,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `MasterProblemBlock::get_FiBLambda()` with no index takes the global lower
+  bound into account in the primal form whatever the sense given to
+  `configure()`, which is that of the dual one: with a `Solver` that gives
+  the values of the rows alone it returned a value below that bound
 
 - the methods factories delete the functions they hold at the end of the
   program, as they did only for one replaced by another under the same

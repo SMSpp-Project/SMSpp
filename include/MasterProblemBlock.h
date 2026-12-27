@@ -1299,6 +1299,37 @@ class MasterProblemBlock : public Block {
  [[nodiscard]] double get_FiBLambda( int k = -1 ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// returns the value of the model of each component at a point
+ /** Writes in v[ k ] the value of the model of component \p k, k being the
+  * index among all the components as in get_FiBLambda(), and in v.back() that
+  * of the model of the whole function, hence v has one element more than the
+  * components. All the values have the sign and the reference of the ones of
+  * get_FiBLambda(), of which they are the same if the MP is solved exactly.
+  * But the latter are what the solution of the MP says, which is as accurate
+  * as the Solver is, while these are computed out of the linearizations:
+  *
+  * - for a hard component it is the largest value of its diagonal
+  *   linearizations and of its lower bound (0 for the fictitious one, see
+  *   set_fictitious_LB()), - Inf if it has none of them; the vertical ones
+  *   have no value, and whether the point satisfies them is not checked;
+  *
+  * - for an easy one it is get_FiBLambda( k ), whatever \p d is, since its
+  *   value is in the solution of the MP only;
+  *
+  * - the total has the 0-th component too, and it is not below the global
+  *   lower bound.
+  *
+  * The point is \f$ \bar{x} + d \f$, where \p d has the frame of
+  * get_d_vector(), which is what is used if \p d is empty. The call takes the
+  * product of all the linearizations by \p d; a Solver of the MP that is a
+  * MasterProblemModelValueSolver may have the values already. Without \p d,
+  * or with easy components, the solution of the MP must have been written in
+  * it by its Solver. */
+
+ void get_model_values( std::vector< double > & v ,
+                        const std::vector< double > & d = {} ) const;
+
+/*--------------------------------------------------------------------------*/
  /// returns the aggregated subgradient z* in a fresh std::vector
  /** Returns the dense, global aggregate. In the dual MP it is Var_z divided
   * by aggregate_mass(), i.e., lambda + r, or the multiplier of the level row
@@ -3904,6 +3935,40 @@ class MasterProblemSensitivitySolver
             int what = MasterProblemBlock::Sensitivity::kAll ) = 0;
 
  };  // end( class MasterProblemSensitivitySolver )
+
+/*--------------------------------------------------------------------------*/
+/*------------------ CLASS MasterProblemModelValueSolver -------------------*/
+/*--------------------------------------------------------------------------*/
+/// the trait of a Solver that knows the value of the model at its solution
+/** Trait, i.e., a further base class, of the :Solver of a MasterProblemBlock
+ * that after compute() can give the value of the model of each component at
+ * the point d* it has found, computed out of the linearizations rather than
+ * taken from the solution of the master, for less than what
+ * MasterProblemBlock::get_model_values() takes, which is the product of all
+ * the linearizations by d*.
+ *
+ * A Solver may have it or not, and whoever needs the information checks it
+ * with a dynamic_cast: if the Solver does not have it, or there is none,
+ * what is left is MasterProblemBlock::get_model_values(). */
+
+class MasterProblemModelValueSolver
+{
+ public:
+
+ virtual ~MasterProblemModelValueSolver() = default;
+
+ /// the value of the model of each component at the d* of the last compute()
+ /** Writes in \p v what MasterProblemBlock::get_model_values( v ) does, save
+  * for the rounding, and also by calling it if the Solver does not have the
+  * values. If there is no solution \p v is empty at the end.
+  *
+  * To be called when the solution of the last compute() has been written in
+  * the MasterProblemBlock with get_var_solution() (and get_dual_solution(),
+  * if there is a dual one), before anything in the latter is changed. */
+
+ virtual void get_model_values( std::vector< double > & v ) = 0;
+
+ };  // end( class MasterProblemModelValueSolver )
 
 /** @} end( group( MasterProblemBlock_CLASSES ) ) --------------------------*/
 

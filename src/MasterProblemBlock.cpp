@@ -3579,8 +3579,9 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
 
   // the model is max{ f_B , LB }: a Solver of the master that gives the
   // v^k of the pieces alone, with the global lower bound row active above
-  // them, leaves the value of the model at that of the row
-  if( IsConvex && std::isfinite( f_global_LB_xbar ) )
+  // them, leaves the value of the model at that of the row, which is a
+  // lower bound whatever the sense, that of the dual master only
+  if( std::isfinite( f_global_LB_xbar ) )
    sum = std::max( sum , global_LB_displacement() );
 
   return( sum );
@@ -3641,6 +3642,84 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
 
  return( - ( get_aggregated_alpha( -1 ) +
              step_scale * get_dual_norm_squared() ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::get_model_values( std::vector< double > & v ,
+                                           const std::vector< double > & d )
+ const
+{
+ const auto dstar = d.empty() ? get_d_vector() : std::vector< double >();
+ const auto & dd = d.empty() ? dstar : d;
+
+ const Index NC = IsEasyCmp.empty() ? Index( HardCmps.size() )
+                                    : Index( IsEasyCmp.size() );
+ v.assign( NC + 1 , - Inf< double >() );
+
+ // the rows are  v_k >= A_i d + b_i  in the primal form, where the iterate
+ // one has x_bar + d in place of d and is not translated by F_k( x_bar ); the
+ // dual form has A_i = - g_i and as b_i the linearization error at the point
+ // the rows are written at: x_bar, or the reference of the lazy form, or 0
+ // in the iterate one, with the sign of the sense of the master
+ const auto & xref = cut_ref();
+ const bool iterate = ( f_v2_form != 0 );
+ const bool lazy = ( ! IsPrimal ) && ( ! iterate ) && ( f_xref_tol > 0.0 ) &&
+                   ( xref.size() == f_x_bar.size() ) &&
+                   ( &xref != &f_x_bar );
+ std::vector< double > x( dd );  // the point in the frame of the rows
+ if( iterate || lazy )
+  for( std::size_t j = 0 ; j < std::min( x.size() , f_x_bar.size() ) ; ++j )
+   x[ j ] += f_x_bar[ j ] - ( lazy ? xref[ j ] : 0.0 );
+
+ double sum = 0.0;
+ for( Index k = 0 , h = 0 ; k < NC ; ++k ) {
+  if( ( ! IsEasyCmp.empty() ) && IsEasyCmp[ k ] ) {
+   v[ k ] = get_FiBLambda( int( k ) );
+   sum += v[ k ];
+   continue;
+   }
+
+  const auto Fk = h < f_F_at_x_bar.size() ? f_F_at_x_bar[ h ] : 0.0;
+  if( auto pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ h ] ) ) {
+   auto & pf = pfb->get_PolyhedralFunction();
+   const auto & A = pf.get_A();
+   const auto & b = pf.get_b();
+   for( std::size_t i = 0 ; i < std::min( A.size() , b.size() ) ; ++i ) {
+    if( pf.is_row_vertical( PolyhedralFunction::Index( i ) ) )
+     continue;
+    const auto n = std::min( A[ i ].size() , x.size() );
+    const auto Ax = std::inner_product( A[ i ].begin() , A[ i ].begin() + n ,
+                                        x.begin() , 0.0 );
+    const auto val = IsPrimal ? Ax + b[ i ] - ( iterate ? Fk : 0.0 )
+                              : - Ax - ( IsConvex ? b[ i ] : - b[ i ] );
+    v[ k ] = std::max( v[ k ] , val );
+    }
+   // a bound that is not that of set_LB() is that of set_fictitious_LB()
+   if( ( h < f_LB_raw.size() ) && std::isfinite( f_LB_raw[ h ] ) )
+    v[ k ] = std::max( v[ k ] , f_LB_raw[ h ] - Fk );
+   else
+    if( std::isfinite( pf.get_global_bound() ) )
+     v[ k ] = std::max( v[ k ] , 0.0 );
+   }
+
+  sum += v[ k ];
+  ++h;
+  }
+
+ // the change of the 0-th component from x_bar to x_bar + d
+ for( std::size_t j = 0 ; j < std::min( dd.size() , f_linear_part.size() ) ;
+      ++j )
+  sum += f_linear_part[ j ] * dd[ j ];
+ for( std::size_t j = 0 ; j < std::min( { dd.size() , f_x_bar.size() ,
+                                          f_rho.size() } ) ; ++j )
+  sum += f_rho[ j ] * dd[ j ] * ( f_x_bar[ j ] + dd[ j ] / 2.0 );
+
+ // the model is max{ f_B , LB } [see get_FiBLambda()]
+ if( std::isfinite( f_global_LB_xbar ) )
+  sum = std::max( sum , global_LB_displacement() );
+
+ v.back() = sum;
  }
 
 /*--------------------------------------------------------------------------*/
