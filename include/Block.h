@@ -6075,7 +6075,8 @@ class Block : public Observer {
   * and add_Modification() passes the Modification to the Solver; hence
   * Solver can be registered and unregistered while other threads issue
   * Modification of the Block. Solver::set_Block() is called outside that
-  * lock. */
+  * lock; if it throws, the Solver is not registered and the exception is
+  * thrown again, the Solver being still the caller's. */
 
  virtual void register_Solver( Solver * newSolver , bool tofront = false ) {
   if( ! newSolver )
@@ -6096,7 +6097,17 @@ class Block : public Observer {
     }
    }
 
-  newSolver->set_Block( this );
+  try {
+   newSolver->set_Block( this );
+   }
+  catch( ... ) {
+   // the Solver is not registered: if it was to be the first one, nobody
+   // listens to the sons through this Block
+   std::scoped_lock lck( f_Solver_mutex );
+   if( v_Solver.empty() && ( ! f_at ) )
+    sons_not_there();
+   throw;
+   }
 
   std::scoped_lock lck( f_Solver_mutex );
   if( tofront )
