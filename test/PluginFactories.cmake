@@ -11,7 +11,11 @@
 # of SMSpp_PLUGIN_PATH whose tables name it, as the tables are read once and  #
 # their first entry kept, so that a table that names the classes with a       #
 # plugin that does not exist hides the good one if it comes first and is      #
-# passed over if it comes after [see SMSFactory.h].                           #
+# passed over if it comes after [see SMSFactory.h]; and that the table        #
+# begins with the version and the build identifier of its core, and is not    #
+# read with another version or build identifier, the error telling why,       #
+# while it is with fields that are not known (-) or with no such line, as an  #
+# older core writes it [see SMSpp_core_identity()].                           #
 # --------------------------------------------------------------------------- #
 
 set(_classes SMSppPluginTestConfiguration SMSppPluginTestSolution
@@ -126,5 +130,29 @@ _probe(made "${_good}")
 _probe(absent)
 _probe(made "${_good}" "${_bad}")
 _probe(error "${_bad}" "${_good}")
+
+# the table of another core
+file(READ "${_dir}/PluginFactories.smspp" _table)
+string(REPLACE "\r" "" _table "${_table}")
+if (NOT _table MATCHES "^@core ([^ \n]+) ([^ \n]+)\n")
+    _fail("the table of ${PLUGIN} does not begin with its core:\n${_table}")
+endif ()
+set(_version "${CMAKE_MATCH_1}")
+set(_build "${CMAKE_MATCH_2}")
+message(STATUS "the core of the table: ${_version} ${_build}")
+string(REGEX REPLACE "^@core [^\n]*\n" "" _classes_only "${_table}")
+set(_kept "${_good}/PluginFactories.smspp")
+if (NOT _version STREQUAL "-")
+    file(WRITE "${_kept}" "@core 0.0.0-other ${_build}\n${_classes_only}")
+    _probe(error "${_good}")
+endif ()
+if (NOT _build STREQUAL "-")
+    file(WRITE "${_kept}" "@core ${_version} 0${_build}\n${_classes_only}")
+    _probe(error "${_good}")
+endif ()
+file(WRITE "${_kept}" "@core - -\n${_classes_only}")
+_probe(made "${_good}")
+file(WRITE "${_kept}" "${_classes_only}")
+_probe(made "${_good}")
 
 file(REMOVE_RECURSE "${_work}")

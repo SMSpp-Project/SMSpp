@@ -43,6 +43,7 @@ module;
 #include "R3BSolver.h"
 #include "RBlockConfig.h"
 #include "SMSFactoryDir.h"
+#include "SMSFactoryId.h"
 #include "SMSTerminate.h"
 #include "UpdateSolver.h"
 
@@ -338,6 +339,7 @@ export namespace SMSpp_di_unipi_it {
 
  // SMSFactory.h
  using SMSpp_di_unipi_it::SMSpp_classname_normalise;
+ using SMSpp_di_unipi_it::SMSpp_core_identity;
  using SMSpp_di_unipi_it::SMSpp_factory_mutex;
  using SMSpp_di_unipi_it::SMSpp_factory_names;
  using SMSpp_di_unipi_it::SMSpp_find_in_factory;
@@ -356,6 +358,9 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::SMSpp_dir_closing_command;
  using SMSpp_di_unipi_it::SMSpp_dir_open_to_others;
  using SMSpp_di_unipi_it::SMSpp_dir_replaced_through;
+
+ // SMSFactoryId.h
+ using SMSpp_di_unipi_it::SMSpp_build_id;
 
  // SMSStreams.h
  using SMSpp_di_unipi_it::eatcomments;

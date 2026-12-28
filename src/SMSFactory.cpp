@@ -6,8 +6,9 @@
  * that registers a class that the factories do not hold, of
  * SMSpp_record_class() and SMSpp_recorded_classes(), which know the
  * classes registered in any factory, of
- * SMSpp_resolve_class(), which says how to get one that no plugin has, and
- * of SMSpp_load_library(), which loads an external library that a class
+ * SMSpp_resolve_class(), which says how to get one that no plugin has, of
+ * SMSpp_core_identity(), which the tables record, and of
+ * SMSpp_load_library(), which loads an external library that a class
  * opens when it is used.
  *
  * \author Antonio Frangioni \n
@@ -31,6 +32,7 @@
 
 #include "SMSFactory.h"
 #include "SMSFactoryDir.h"
+#include "SMSFactoryId.h"
 
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/dll/shared_library.hpp>
@@ -44,6 +46,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 /*--------------------------------------------------------------------------*/
@@ -93,6 +96,8 @@ struct Plugins {
  std::map< std::string , fs::path > table;  ///< class -> plugin
  /// class -> the directory open to others by which its table is not read
  std::map< std::string , fs::path > refused;
+ /// class -> the table of another core that has it, and its core
+ std::map< std::string , std::pair< fs::path , std::string > > stale;
  std::map< fs::path , boost::dll::shared_library > loaded;
  };
 
@@ -275,11 +280,32 @@ std::vector< TableDir > plugin_dirs( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the core of a table, given by its line "@core <version> <build>", if it
+/// is another than the one that runs, else an empty string: a field that
+/// either does not know ("-") is not compared [see SMSpp_core_identity()]
+
+std::string other_core( const std::string & line ) {
+ std::istringstream mine( SMSpp_core_identity() ) , its( line );
+ std::string mv , mb , tag , tv , tb;
+ mine >> mv >> mb;
+ its >> tag >> tv >> tb;
+ const auto differ = []( const std::string & a , const std::string & b ) {
+  return( ( ! a.empty() ) && ( a != "-" ) && ( ! b.empty() ) &&
+	  ( b != "-" ) && ( a != b ) );
+  };
+ if( differ( tv , mv ) || differ( tb , mb ) )
+  return( "version " + tv + ", build " + tb + ", while this core has " +
+	  mv + ", " + mb );
+ return( "" );
+ }
+
+/*--------------------------------------------------------------------------*/
 /// reads the tables: a class is taken from the first directory that has it;
 /// a table where others may write, or in a directory that they may replace
 /// (or one above it), could name a library of anyone, and the classes it
 /// names are only kept with the directory open to others, to tell why they
-/// are not there
+/// are not there, and so are those of a table of another core, with its
+/// core [see other_core()]
 
 void read_tables( Plugins & p ) {
  for( auto & [ d , open ] : plugin_dirs() ) {
@@ -293,20 +319,29 @@ void read_tables( Plugins & p ) {
    if( it->path().extension() != ".smspp" )
     continue;
    std::ifstream f( it->path() );
+   std::string other;
    for( std::string line ; std::getline( f , line ) ; ) {
     std::istringstream ls( line );
     std::string name , file;
     if( ! ( ls >> name ) )
+     continue;
+    // the core of the table, and any other line of the kind of a later
+    // core, which is no class
+    if( name == "@core" )
+     other = other_core( line );
+    if( name.front() == '@' )
      continue;
     std::getline( ls >> std::ws , file );
     while( ( ! file.empty() ) && ascii_space( file.back() ) )
      file.pop_back();
     if( file.empty() )
      continue;
-    if( open.empty() )
-     p.table.emplace( name , it->path().parent_path() / file );
-    else
+    if( ! open.empty() )
      p.refused.emplace( name , open );
+    else if( ! other.empty() )
+     p.stale.emplace( name , std::make_pair( it->path() , other ) );
+    else
+     p.table.emplace( name , it->path().parent_path() / file );
     }
    }
   }
@@ -376,14 +411,19 @@ bool SMSpp_di_unipi_it::SMSpp_load_plugin( const std::string & classname )
 
  const auto it = p.table.find( classname );
  if( it == p.table.end() ) {
-  const auto r = p.refused.find( classname );
-  if( r == p.refused.end() )
-   return( false );
-  throw( std::runtime_error( "SMSpp_load_plugin: " + classname +
-			     " is only in tables that are not read, since"
-			     " others may write in " +
-			     r->second.string() + " (closed by: " +
-			     SMSpp_dir_closing_command( r->second ) + ")" ) );
+  if( const auto r = p.refused.find( classname ) ; r != p.refused.end() )
+   throw( std::runtime_error( "SMSpp_load_plugin: " + classname +
+			      " is only in tables that are not read, since"
+			      " others may write in " +
+			      r->second.string() + " (closed by: " +
+			      SMSpp_dir_closing_command( r->second ) + ")" ) );
+  if( const auto o = p.stale.find( classname ) ; o != p.stale.end() )
+   throw( std::runtime_error( "SMSpp_load_plugin: " + classname +
+			      " is only in tables of another build of the"
+			      " core, as " + o->second.first.string() +
+			      " (" + o->second.second + "): build its module"
+			      " again against this core" ) );
+  return( false );
   }
  if( p.loaded.count( it->second ) )
   return( false );
@@ -406,6 +446,25 @@ bool SMSpp_di_unipi_it::SMSpp_load_plugin( const std::string & classname )
   }
 
  return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+#ifndef SMSpp_CORE_VERSION
+ #define SMSpp_CORE_VERSION ""
+#endif
+
+std::string SMSpp_di_unipi_it::SMSpp_core_identity( void )
+{
+ // an object of the core, whose file is the one of its build identifier
+ static const char anchor = 0;
+ static const std::string identity = [] {
+  std::string version = SMSpp_CORE_VERSION;
+  std::string build = SMSpp_build_id( & anchor );
+  return( ( version.empty() ? "-" : version ) + " " +
+	  ( build.empty() ? "-" : build ) );
+  }();
+ return( identity );
  }
 
 /*--------------------------------------------------------------------------*/

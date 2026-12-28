@@ -210,6 +210,24 @@ else ()
     target_sources(${modName} PRIVATE src/SMSFactoryDir-posix.cpp)
 endif ()
 
+# The build identifier of the core, which the tables of the plugins record
+# [see SMSpp_core_identity() in SMSFactory.h], is read in the loaded file
+# by the means of its format: PE on Windows, Mach-O on macOS, ELF where the
+# dynamic linker has dl_iterate_phdr(), none elsewhere [see SMSFactoryId.h].
+include(CheckCXXSymbolExists)
+if (WIN32)
+    target_sources(${modName} PRIVATE src/SMSFactoryId-windows.cpp)
+elseif (APPLE)
+    target_sources(${modName} PRIVATE src/SMSFactoryId-macos.cpp)
+else ()
+    check_cxx_symbol_exists(dl_iterate_phdr link.h SMSpp_HAVE_DL_ITERATE_PHDR)
+    if (SMSpp_HAVE_DL_ITERATE_PHDR)
+        target_sources(${modName} PRIVATE src/SMSFactoryId-elf.cpp)
+    else ()
+        target_sources(${modName} PRIVATE src/SMSFactoryId-none.cpp)
+    endif ()
+endif ()
+
 # When using target_include_directories(), PUBLIC means that any targets
 # that link to this target also need that include directory.
 # Other options are PRIVATE (only affect the current target, not dependencies),
@@ -338,7 +356,8 @@ unset(_git)
 # and --install, so that a generator of several configurations builds the
 # module as the core
 set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-        "SMSpp_BUILD_CONFIG=\"$<CONFIG>\"")
+        "SMSpp_BUILD_CONFIG=\"$<CONFIG>\""
+        "SMSpp_CORE_VERSION=\"${PROJECT_VERSION}\"")
 set(SMSpp_CHANNEL "" CACHE STRING
         "The channel whose package this is (e.g., apt), empty if none")
 if (SMSpp_CHANNEL)

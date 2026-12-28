@@ -12,7 +12,10 @@
  * each class that the plugin has put in any factory made with the macros
  * of SMSFactory.h [see SMSpp_recorded_classes()], those of the modules
  * included, and the path of the plugin relative to the directory of the
- * table (its file name, where the table is next to it).
+ * table (its file name, where the table is next to it), after a first line
+ * with "@core" and the version and the build identifier of the core that
+ * the tool links [see SMSpp_core_identity()], by which the loader reads the
+ * table only with that core.
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
@@ -96,6 +99,7 @@ int main( int argc , char ** argv )
    file = std::filesystem::absolute( plugin );
 
   std::ofstream table( path );
+  table << "@core " << SMSpp_core_identity() << "\n";
   for( const auto & n : own )
    table << n << " " << file.generic_string() << "\n";
   if( ! table ) {

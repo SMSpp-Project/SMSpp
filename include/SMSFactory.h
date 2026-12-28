@@ -260,7 +260,14 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * to its plugin and written by the build [see smspp_plugin() in
  * SMSppModule.cmake], which lists the classes of all the six factories; every
  * line of one is the name of a class and the file of the plugin, relative
- * to the directory of the table. The tables are looked for in the
+ * to the directory of the table, but the first, "@core" followed by the
+ * version and the build identifier of the core that wrote it [see
+ * SMSpp_core_identity()]. A table whose core is another than the one that
+ * runs (a field that either does not know, "-", is not compared) is not
+ * read, as its plugin is linked to another build of the core, with which it
+ * may not work, or which it may load beside the one that runs (e.g., a DLL
+ * of another release, whose name has no version); a table with no such
+ * line, written by an older core, is read. The tables are looked for in the
  * directories of the environment variable SMSpp_PLUGIN_PATH (separated as
  * in PATH), then in that of the plugins of the build tree, then in that of
  * the library of SMS++ and in that of the libraries of its installation
@@ -293,9 +300,26 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * an external library it needs is not found, and if the name is only in
  * tables that are not read since others may write in their directory (or
  * in one above it, for that of the build tree), the error telling the
- * directory and the command that closes it. */
+ * directory and the command that closes it, or only in tables of another
+ * core, the error telling the table and its core. */
 
 bool SMSpp_load_plugin( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
+/// the version and the build identifier of the core that runs
+/** Returns the version of the library of SMS++ that runs (of the program,
+ * where it is static) and its build identifier, separated by a blank, each
+ * "-" if it is not known: the version is the one that CMake derives for
+ * the project, which the makefiles do not know, and the build identifier
+ * is the one that the linker writes in the file [see SMSpp_build_id() in
+ * SMSFactoryId.h], which a new link of the library changes and a change of
+ * its run paths keeps (e.g., by cmake --install or by conda), and which
+ * some linkers do not write unless asked (e.g., those of Windows without
+ * /DEBUG). The tool smspp_plugin_names writes it in the first line of each
+ * table, after "@core", and SMSpp_load_plugin() reads a table only if it is
+ * the one of the core that runs. */
+
+std::string SMSpp_core_identity( void );
 
 /*--------------------------------------------------------------------------*/
 /// says how to get the class with the given name, which no plugin has

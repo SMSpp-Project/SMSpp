@@ -18,6 +18,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invalidates the signature); `FindGUROBI` uses it, and so does `FindMOSEK`
   of MILPSolver
 
+- the first line of each table of the plugins, `@core` followed by the
+  version and the build identifier of the core that has written it, which
+  `SMSpp_core_identity()` gives; `SMSpp_load_plugin()` reads a table only
+  if it is of the core that runs, as a plugin linked to another build of
+  the core may not work with it, or (a DLL, whose name has no version) may
+  load that core beside the one that runs, and a class named only in
+  tables of another core makes it throw `std::runtime_error`, telling the
+  table and its core; a field that either side does not know (`-`) is not
+  compared, and a table with no such line is read as before. The build
+  identifier, read by `SMSpp_build_id()` of `SMSFactoryId.h`, is the GNU
+  build-id of an ELF file, the `LC_UUID` of a Mach-O file or the GUID of
+  the CodeView record of a DLL, by one source per format that CMake and
+  the makefiles choose, which a change of the run paths keeps (e.g., by
+  `cmake --install` or by conda); `PluginFactories_test` checks the line
+  and the tables of another version or build
+
 - `RelaxationSolver::get_true_solution_source()`, virtual, and the enum
   `true_solution_source`: whether the true solution of the last
   `compute()` is the solution of the relaxation, a rounding of it or the

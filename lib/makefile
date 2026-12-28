@@ -71,6 +71,7 @@ SMS++OBJ = $(SMS++SDR)/obj/AbstractBlock.o \
 	$(SMS++SDR)/obj/RowConstraintSolution.o \
 	$(SMS++SDR)/obj/SMSFactory.o \
 	$(SMS++SDR)/obj/SMSFactoryDir.o \
+	$(SMS++SDR)/obj/SMSFactoryId.o \
 	$(SMS++SDR)/obj/SMSnetCDF.o \
 	$(SMS++SDR)/obj/Solver.o \
 	$(SMS++SDR)/obj/Solution.o \
@@ -125,6 +126,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/RowConstraintSolution.h \
 	$(SMS++SDR)/include/SMSFactory.h \
 	$(SMS++SDR)/include/SMSFactoryDir.h \
+	$(SMS++SDR)/include/SMSFactoryId.h \
 	$(SMS++SDR)/include/SMSnetCDF.h \
 	$(SMS++SDR)/include/SMSStreams.h \
 	$(SMS++SDR)/include/SMSTerminate.h \
@@ -227,7 +229,8 @@ $(SMS++SDR)/obj/Block.o: $(SMS++SDR)/src/Block.cpp $(intBlockINC) \
 	$(CC) -c $(SMS++SDR)/src/Block.cpp -o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/SMSFactory.o: $(SMS++SDR)/src/SMSFactory.cpp \
-	$(SMS++SDR)/include/SMSFactory.h $(SMS++SDR)/include/SMSFactoryDir.h
+	$(SMS++SDR)/include/SMSFactory.h $(SMS++SDR)/include/SMSFactoryDir.h \
+	$(SMS++SDR)/include/SMSFactoryId.h
 	$(CC) -c $(SMS++SDR)/src/SMSFactory.cpp -o $@ $(SMS++INC) $(SW) \
 	$(SMSppMKTREE)
 
@@ -243,6 +246,23 @@ $(SMS++SDR)/obj/SMSFactoryDir.o: \
 	$(SMS++SDR)/src/SMSFactoryDir-$(SMSppFACTORYDIR).cpp \
 	$(SMS++SDR)/include/SMSFactoryDir.h
 	$(CC) -c $(SMS++SDR)/src/SMSFactoryDir-$(SMSppFACTORYDIR).cpp -o $@ \
+	$(SMS++INC) $(SW)
+
+# the build identifier of the core, read by the means of the format of the
+# executable files: PE on Windows, Mach-O on macOS, ELF elsewhere [see
+# SMSFactoryId.h]
+ifeq ($(OS),Windows_NT)
+    SMSppFACTORYID = windows
+else ifeq ($(shell uname -s),Darwin)
+    SMSppFACTORYID = macos
+else
+    SMSppFACTORYID = elf
+endif
+
+$(SMS++SDR)/obj/SMSFactoryId.o: \
+	$(SMS++SDR)/src/SMSFactoryId-$(SMSppFACTORYID).cpp \
+	$(SMS++SDR)/include/SMSFactoryId.h
+	$(CC) -c $(SMS++SDR)/src/SMSFactoryId-$(SMSppFACTORYID).cpp -o $@ \
 	$(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/SMSnetCDF.o: $(SMS++SDR)/src/SMSnetCDF.cpp $(intTypedefsINC)
