@@ -1481,14 +1481,14 @@ void AbstractBlock::read_mps( std::istream & file )
  // the comment lines, which start with '*', may be anywhere: before the
  // sections and among the lines of any of them (e.g., Gurobi writes one
  // in BOUNDS), and they are skipped wherever a line starts
- auto comments = [ & file , max ]() {
+ auto comments = [ &file , max ]() {
   while( file.peek() == file.widen( '*' ) )
-   file.ignore( max, '\n' );
+   file.ignore( max , '\n' );
   };
 
  // whether a line of the current section follows, i.e., one that starts
  // with a blank after the comment lines, if any
- auto entry = [ & file , & comments ]() {
+ auto entry = [ &file , &comments ]() {
   comments();
   return( file.peek() == file.widen( ' ' ) );
   };
