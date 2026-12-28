@@ -131,6 +131,10 @@ quadprog      dep   @MILPSolver/milp_backends:quadprog  - \
 clarabel      dep   @MILPSolver/milp_backends:clarabel  - \
     @MILPSolver/milp_backends:clarabel  @MILPSolver/milp_backends:clarabel  - \
     @MILPSolver/milp_backends:clarabel  -  clarabel  clarabel
+# the CPU device of PDHCG needs OpenMP and a BLAS, its CUDA one the CUDA
+# Toolkit, which it uses where it is there; it is not built on Windows
+pdhcg         dep   @MILPSolver/milp_backends:pdhcg  -  - \
+    @MILPSolver/milp_backends:pdhcg  -  -  -  pdhcg  -
 pips          dep   @MILPSolver/milp_backends:pips  -  - \
     @MILPSolver/milp_backends:pips  -  -  -  pips-ipmpp  -
 cadical       dep   @SATBlock/sat_solvers:cadical  cadical  - \
@@ -159,7 +163,8 @@ fastdownward  dep   @PlanningBlock/fast_downward  -  - \
     fast-downward  fast-downward
 
 # --- what the installers of the modules build with ---------------------------
-# OpenBLAS, the BLAS of the HiPO of HiGHS (on macOS that of Accelerate)
+# OpenBLAS, the BLAS of the HiPO of HiGHS and of PDHCG (on macOS that of
+# Accelerate)
 openblas      build  libopenblas-dev  -  -  +  -  -  -  -  -
 # gfortran and TBB, for SCIP and PaPILO, and MPI, LAPACK, METIS and MUMPS,
 # for PIPS-IPM++
@@ -183,7 +188,8 @@ ablemon-tap   build  -  -  -  dmeoli/ablemon/ablemon  -  -  -  -  -
 minizinc-bundle  build \
 libgl1,libegl1,libxkbcommon0,libfontconfig1,libx11-6,libglib2.0-0,libdbus-1-3 \
     -  -  cask:minizincide  -  -  -  -  -
-# zlib, BZip2 and Boost.MPI (with Boost.Timer and Boost.Random), for StOpt
+# zlib, BZip2 and Boost.MPI (with Boost.Timer and Boost.Random), for StOpt,
+# and zlib for PDHCG too
 zlib          build  zlib1g-dev  -  -  zlib  -  -  -  -  -
 libbz2        build  libbz2-dev  -  -  +  -  -  -  -  -
 boost-mpi     build  libboost-timer-dev,libboost-random-dev,libboost-mpi-dev \
