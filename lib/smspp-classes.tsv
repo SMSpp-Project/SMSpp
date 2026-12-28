@@ -301,6 +301,7 @@ NuclearUnitExtDPSolver UCBlock UCBlock ucblock - - -
 OSQPMILPSolver MILPSolver OSQPMILPSolver milp - osqp -
 OTSNetworkBlock UCBlock UCBlock ucblock - - -
 OTSNetworkData UCBlock UCBlock ucblock - - -
+PDHCGMILPSolver MILPSolver PDHCGMILPSolver milp - pdhcg -
 PERMONMILPSolver MILPSolver PERMONMILPSolver milp - permon -
 PIPSMILPSolver MILPSolver PIPSMILPSolver milp - pips -
 PIQPMILPSolver MILPSolver PIQPMILPSolver milp - piqp -

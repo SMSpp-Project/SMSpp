@@ -61,9 +61,9 @@ fastflow      head     {gh}/fastflow/fastflow.git  master  - \
     d476f66ab924d8d122f54b4b90aee00ef979aea8  -  -  -
 # PBeFS and ADS have no release; ADS is at the commit that PBeFS pins
 pbefs         commit   {gh}/dmeoli/PBeFS.git  main  - \
-    920e22eff79e7cc0847bcb86f6e1a56dd2bc4b75  -  -  -
+    048542802ce55aa64dabcc6e9968dcdcbb6d7132  -  -  -
 ads           commit   {gh}/dmeoli/ADS.git    main  - \
-    832fea8bd57fd4559adc950a867afbe8b1e371b2  -  -  -
+    f58eda3dc34365071257d35564eadcfae8a72039  -  -  -
 netcdf-cxx4   tag      {gh}/Unidata/netcdf-cxx4.git  ^v([0-9.]+)$  -  4.3.1 \
     -  -  -
 # the port lemon-ng of the registry, from an older release of abLEMON
@@ -124,6 +124,8 @@ quadprog      tag      {gh}/quadprog/quadprog.git  ^v([0-9.]+)$  -  0.1.14 \
     -  -  -
 clarabel      tag      {gh}/oxfordcontrol/Clarabel.cpp.git  ^v([0-9.]+)$ \
     -  0.11.1  -  -  -
+pdhcg         tag      {gh}/pdhcg/PDHCG.git      ^v([0-9.]+)$  -  0.4.1 \
+    -  -  -
 
 # --- SATBlock, SDDPBlock, MCFLemonSolver, BinaryKnapsackBlock ----------------
 cadical       tag      {gh}/arminbiere/cadical.git  ^rel-([0-9.]+)$ \
