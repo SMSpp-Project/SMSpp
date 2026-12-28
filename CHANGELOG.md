@@ -907,6 +907,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- with two `BundleSolver` on the same `Block`, whose master problems share
+  the inner `Block` of the easy components and only the last of which is
+  its father, the first one threw out of `add_easy_coupling()` ("the Block
+  are not in the same tree") when a Lagrangian term was added or changed,
+  and, with a sized copy of the inner `Block`, did not follow in it the
+  changes of the inner `Block`, returning a wrong value: the constraints
+  weight is computed up to the `Block` of the component, and
+  `forward_to_mirrors()` looks for it all along the fathers
+
 - `BlockSolverConfig::apply()` deletes the `Solver` it has created when
   `Block::register_Solver()` throws out of its `set_Block()`, which leaves
   it registered nowhere and was leaked (e.g., the three

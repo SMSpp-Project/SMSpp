@@ -2178,7 +2178,8 @@ void MasterProblemBlock::add_LBF_to_coupling_rows(
    for( Function::Index h = 0 ; h < gi->get_num_active_var() ; ++h ) {
     auto * u = easy_var( easy_id , static_cast< ColVariable * >(
                                                   gi->get_active_var( h ) ) );
-    const double a = easy_row_coeff( u , gi->get_coefficient( h ) );
+    const double a = easy_row_coeff( easy_id , u ,
+                                     gi->get_coefficient( h ) );
 
     // Append the new term to the coupling constraint terms associated
     // with the j-th global variable
@@ -2281,7 +2282,8 @@ void MasterProblemBlock::add_easy_coupling( Index easy_id , Index j ,
   for( Function::Index h = 0 ; h < gi->get_num_active_var() ; ++h ) {
    auto * u = easy_var( easy_id , static_cast< ColVariable * >(
                                                   gi->get_active_var( h ) ) );
-   const double a = easy_sign * easy_row_coeff( u , gi->get_coefficient( h ) );
+   const double a = easy_sign * easy_row_coeff( easy_id , u ,
+                                                gi->get_coefficient( h ) );
    const auto idx = lf->is_active( u );
    if( idx < lf->get_num_active_var() )
     lf->modify_coefficient( idx , a , cpar );
@@ -2547,17 +2549,14 @@ sp_Mod MasterProblemBlock::forward_to_mirrors(
 {
  static constexpr Index none = std::numeric_limits< Index >::max();
 
- // the copy, if any, of the easy inner Block a Modification comes from
+ // the copy, if any, of the easy inner Block a Modification comes from: the
+ // inner Block is looked for all along the fathers, as the last of them is
+ // not this master if that of another Solver has registered it after this
  const auto copy_of = [ this ]( const Block * origin ) -> Index {
-  auto root = origin;
-  while( root && ( root != this ) && ( root->get_f_Block() != this ) )
-   root = root->get_f_Block();
-  if( ( ! root ) || ( root == this ) )
-   return( none );
-  for( Index k = 0 ; k < EasyCmps_SB.size() ; ++k )
-   if( ( EasyCmps_SB[ k ] == root ) && ( k < EasyMirror.size() ) &&
-       EasyMirror[ k ] )
-    return( k );
+  for( auto b = origin ; b && ( b != this ) ; b = b->get_f_Block() )
+   for( Index k = 0 ; k < EasyCmps_SB.size() ; ++k )
+    if( EasyCmps_SB[ k ] == b )
+     return( ( k < EasyMirror.size() ) && EasyMirror[ k ] ? k : none );
   return( none );
   };
 

@@ -2756,11 +2756,17 @@ class MasterProblemBlock : public Block {
   * constraints weight of the Block of the Variable [see
   * Block::get_constraints_weight( const Block * )], by which the Solver of
   * the master multiplies in turn those of the rows of the master: \p a is
-  * divided by it, unless it is 0 and so is the term. */
+  * divided by it, unless it is 0 and so is the term. \p u is the Variable
+  * in the master of the \p k-th easy component [see easy_var()]: its weight
+  * is the product up to the Block of the component, that comprised, rather
+  * than up to the master, which is not the father of the inner Block if the
+  * master problem of another Solver has registered it after this one. */
 
- [[nodiscard]] double easy_row_coeff( const ColVariable * u ,
+ [[nodiscard]] double easy_row_coeff( Index k , const ColVariable * u ,
 				      double a ) const {
-  const double w = u->get_Block()->get_constraints_weight( this );
+  const Block * top = easy_block( k );
+  const double w = u->get_Block()->get_constraints_weight( top ) *
+		   top->get_constraints_weight();
   return( w == 0 ? 0 : a / w );
   }
 
