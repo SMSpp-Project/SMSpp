@@ -2038,30 +2038,6 @@ class Solver : public ThinComputeInterface
   }
 
 /*--------------------------------------------------------------------------*/
- /// the compute() that have used the estimate of set_value_estimate()
- /** The number of compute(), since the Solver was constructed, in which
-  * the estimate of the optimal value given by
-  * ThinComputeInterface::set_value_estimate() has limited the search of
-  * the solutions (say, as a cutoff). The base class, which ignores the
-  * estimate, returns 0, and so does any :Solver that does not use it. */
-
- [[nodiscard]] virtual long get_num_estimate_limits( void ) const {
-  return( 0 );
-  }
-
-/*--------------------------------------------------------------------------*/
- /// the compute() that have solved again without the estimate
- /** The number of compute(), among those of get_num_estimate_limits(),
-  * whose search limited by the estimate has found no solution within it,
-  * the estimate being wrong (or right but for the accuracy), and that have
-  * then solved the problem again without it, as
-  * ThinComputeInterface::set_value_estimate() asks; 0 in the base class. */
-
- [[nodiscard]] virtual long get_num_estimate_retries( void ) const {
-  return( 0 );
-  }
-
-/*--------------------------------------------------------------------------*/
  /// getting the "identity" of this Solver
 
  [[nodiscard]] virtual void * id( void ) { return( f_id ); }
