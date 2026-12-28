@@ -1478,10 +1478,22 @@ void AbstractBlock::read_mps( std::istream & file )
  std::string word;
  auto max = std::numeric_limits< std::streamsize >::max();
 
- // Eat initial comments
- while( file.peek() == file.widen( '*' ) ) {
-  file.ignore( max, '\n' );
- }
+ // the comment lines, which start with '*', may be anywhere: before the
+ // sections and among the lines of any of them (e.g., Gurobi writes one
+ // in BOUNDS), and they are skipped wherever a line starts
+ auto comments = [ & file , max ]() {
+  while( file.peek() == file.widen( '*' ) )
+   file.ignore( max, '\n' );
+  };
+
+ // whether a line of the current section follows, i.e., one that starts
+ // with a blank after the comment lines, if any
+ auto entry = [ & file , & comments ]() {
+  comments();
+  return( file.peek() == file.widen( ' ' ) );
+  };
+
+ comments();
 
  auto trim = []( std::string & s ) {
   s.erase( 0 , s.find_first_not_of( " \t\r" ) );
@@ -1497,6 +1509,7 @@ void AbstractBlock::read_mps( std::istream & file )
  std::getline( file , problem_name );
  trim( problem_name );
 
+ comments();
  file >> word;
 
  // Read the optional OBJSENSE section; the sense is found either on the
@@ -1507,13 +1520,16 @@ void AbstractBlock::read_mps( std::istream & file )
   std::string sense;
   std::getline( file , sense );
   trim( sense );
-  if( sense.empty() )
+  if( sense.empty() ) {
+   comments();
    file >> sense;
+   }
   if( ( sense == "MAX" ) || ( sense == "MAXIMIZE" ) )
    of_sense = Objective::eMax;
   else
    if( ( sense != "MIN" ) && ( sense != "MINIMIZE" ) )
     throw( std::invalid_argument( "Invalid OBJSENSE in MPS file" ) );
+  comments();
   file >> word;
  }
 
@@ -1527,7 +1543,7 @@ void AbstractBlock::read_mps( std::istream & file )
  }
  file.ignore( max, '\n' );
  auto pos = file.tellg(); // Save it for later
- while( file.peek() == file.widen( ' ' ) ) {
+ while( entry() ) {
   file >> word;
   if( word == "E" || word == "L" || word == "G" ) {
    ++num_rows;
@@ -1546,7 +1562,7 @@ void AbstractBlock::read_mps( std::istream & file )
  }
  file.ignore( max, '\n' );
  std::string tmp;
- while( file.peek() == file.widen( ' ' ) ) {
+ while( entry() ) {
   std::string row;
 
   file >> word;
@@ -1598,7 +1614,7 @@ void AbstractBlock::read_mps( std::istream & file )
  // Read ROWS
  file.seekg( pos, file.beg ); // Go back to line after "ROWS"
  int i = 0;
- while( file.peek() == file.widen( ' ' ) ) {
+ while( entry() ) {
 
   file >> word;
   if( word == "E" || word == "L" || word == "G" ) {
@@ -1625,7 +1641,7 @@ void AbstractBlock::read_mps( std::istream & file )
  tmp.clear();
  ColVariable * v = nullptr;
  LinearFunction * f;
- while( file.peek() == file.widen( ' ' ) ) {
+ while( entry() ) {
   std::string row;
   std::string value;
 
@@ -1704,7 +1720,7 @@ void AbstractBlock::read_mps( std::istream & file )
   throw( std::invalid_argument( "Invalid syntax in MPS file" ) );
  }
  file.ignore( max, '\n' );
- while( file.peek() == file.widen( ' ' ) ) {
+ while( entry() ) {
 
   // RHS name
   file >> word;
@@ -1748,7 +1764,7 @@ void AbstractBlock::read_mps( std::istream & file )
  file >> word;
  if( word == "RANGES" ) {
   file.ignore( max, '\n' );
-  while( file.peek() == file.widen( ' ' ) ) {
+  while( entry() ) {
 
    // RANGES name
    file >> word;
@@ -1837,7 +1853,7 @@ void AbstractBlock::read_mps( std::istream & file )
   */
  if( word == "BOUNDS" ) {
   file.ignore( max, '\n' );
-  while( file.peek() == file.widen( ' ' ) ) {
+  while( entry() ) {
 
    std::string type;
    file >> type;
