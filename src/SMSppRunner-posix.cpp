@@ -177,6 +177,13 @@ fs::path SMSppRunner::search_path( const std::string & name ,
 
 /*--------------------------------------------------------------------------*/
 
+std::vector< std::string > SMSppRunner::path_extensions( void )
+{
+ return( std::vector< std::string >() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
 				      const std::vector< std::string > & args ,
 				      const Options & options )
@@ -223,11 +230,17 @@ SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
   err = posix_spawn_file_actions_adddup2( & sp.actions , nul.fd , 0 );
  if( ! err )
   err = posix_spawn_file_actions_adddup2( & sp.actions , wr.fd , 1 );
- if( ! err )
-  err = posix_spawn_file_actions_adddup2( & sp.actions , wr.fd , 2 );
+ // the standard error: the output, or a copy of that of the program, by
+ // which it reaches the command also where POSIX_SPAWN_CLOEXEC_DEFAULT
+ // closes all that no action names (nothing if the program has none)
+ Fd fd2( options.merge_error ? -1 : fcntl( 2 , F_DUPFD_CLOEXEC , 3 ) );
+ const int to2 = options.merge_error ? wr.fd : fd2.fd;
+ if( ( ! err ) && ( to2 >= 0 ) )
+  err = posix_spawn_file_actions_adddup2( & sp.actions , to2 , 2 );
  // after the copies, which the closing of all the others would undo
  if( ! err )
-  err = SMSpp_runner_close_others( flags , sp.actions , { wr.fd , nul.fd } );
+  err = SMSpp_runner_close_others( flags , sp.actions ,
+				   { wr.fd , nul.fd , to2 } );
  if( ! err )
   err = posix_spawnattr_setflags( & sp.attr , flags );
  if( err )
@@ -251,6 +264,7 @@ SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
   return( fail( program.string() , err ) );
  wr.reset();
  nul.reset();
+ fd2.reset();
 
  // the end of the runner only is non-blocking, never that of the command
  fcntl( rd.fd , F_SETFL , fcntl( rd.fd , F_GETFL ) | O_NONBLOCK );

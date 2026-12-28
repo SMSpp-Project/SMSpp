@@ -4,7 +4,8 @@
  * command does:
  *
  * - "echo": writes "out" on the standard output and "err" on the standard
- *   error, and exits with 3, which the runner gives with both texts;
+ *   error, and exits with 3, which the runner gives with both texts, or
+ *   with the first only when the standard error is not merged;
  * - "env": writes the value of SMSpp_RUNNER_TEST, which only the
  *   environment given by the runner has;
  * - "input": writes how many bytes the standard input gives, none from the
@@ -121,6 +122,13 @@ int main( int argc , char ** argv )
  assert( ! r.success() );
  assert( ( out == "outerr" ) || ( out == "errout" ) );
 
+ // the standard error kept apart, as that of this program
+ Runner::Options e;
+ e.merge_error = false;
+ r = run( self , "echo" , out , e );
+ assert( ( r.status == Runner::Status::exited ) && ( r.code == 3 ) );
+ assert( out == "out" );
+
  // the environment given, and only that
  Runner::Options o;
  o.environment = Runner::environment();
@@ -180,6 +188,8 @@ int main( int argc , char ** argv )
 
  // the PATH has no such name
  assert( Runner::search_path( "smspp-no-such-program-in-path" ).empty() );
+ assert( Runner::search_path( "smspp-no-such-program-in-path" ,
+			      Runner::path_extensions() ).empty() );
 
  std::cout << "Runner_test: OK" << std::endl;
  return( 0 );

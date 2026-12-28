@@ -200,6 +200,21 @@ fs::path SMSppRunner::search_path( const std::string & name ,
 
 /*--------------------------------------------------------------------------*/
 
+std::vector< std::string > SMSppRunner::path_extensions( void )
+{
+ const auto ext = _wgetenv( L"PATHEXT" );
+ if( ( ! ext ) || ( ! * ext ) )
+  return( std::vector< std::string >{ ".exe" } );
+ std::vector< std::string > exts;
+ std::wstringstream ss( ext );
+ for( std::wstring e ; std::getline( ss , e , L';' ) ; )
+  if( ! e.empty() )
+   exts.push_back( narrowed( e ) );
+ return( exts );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
 				      const std::vector< std::string > & args ,
 				      const Options & options )
@@ -239,8 +254,28 @@ SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
 			  OPEN_EXISTING , 0 , nullptr ) );
  if( ! nul.h )
   return( fail( "NUL" , GetLastError() ) );
+ // the standard error: the output, or an inheritable copy of that of the
+ // program, or else the null device (e.g., in a program with no console)
+ Handle err;
+ if( ! options.merge_error ) {
+  HANDLE eh = nullptr;
+  const auto own = GetStdHandle( STD_ERROR_HANDLE );
+  if( own && ( own != INVALID_HANDLE_VALUE ) &&
+      DuplicateHandle( GetCurrentProcess() , own , GetCurrentProcess() ,
+		       & eh , 0 , TRUE , DUPLICATE_SAME_ACCESS ) )
+   err.reset( eh );
+  else {
+   eh = CreateFileW( L"NUL" , GENERIC_WRITE ,
+		     FILE_SHARE_READ | FILE_SHARE_WRITE , & sa , OPEN_EXISTING ,
+		     0 , nullptr );
+   if( eh != INVALID_HANDLE_VALUE )
+    err.reset( eh );
+   }
+  if( ! err.h )
+   return( fail( "NUL" , GetLastError() ) );
+  }
 
- // only these two handles are inherited
+ // only these handles are inherited
  SIZE_T size = 0;
  InitializeProcThreadAttributeList( nullptr , 1 , 0 , & size );
  std::unique_ptr< char[] > list( new char[ size ] );
@@ -252,18 +287,18 @@ SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
   LPPROC_THREAD_ATTRIBUTE_LIST a;
   ~Attrs() { DeleteProcThreadAttributeList( a ); }
   } attrs_guard{ attrs };
- HANDLE inherited[ 2 ] = { wr.h , nul.h };
+ HANDLE inherited[ 3 ] = { wr.h , nul.h , err.h };
  if( ! UpdateProcThreadAttribute( attrs , 0 ,
 				  PROC_THREAD_ATTRIBUTE_HANDLE_LIST ,
-				  inherited , sizeof( inherited ) , nullptr ,
-				  nullptr ) )
+				  inherited , ( err.h ? 3 : 2 ) * sizeof( HANDLE ) ,
+				  nullptr , nullptr ) )
   return( fail( "UpdateProcThreadAttribute" , GetLastError() ) );
  STARTUPINFOEXW si{};
  si.StartupInfo.cb = sizeof( si );
  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
  si.StartupInfo.hStdInput = nul.h;
  si.StartupInfo.hStdOutput = wr.h;
- si.StartupInfo.hStdError = wr.h;
+ si.StartupInfo.hStdError = err.h ? err.h : wr.h;
  si.lpAttributeList = attrs;
 
  // the job, which kills its processes when it is closed and which none of
@@ -294,6 +329,7 @@ SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
  ResumeThread( thread.h );
  wr.reset();
  nul.reset();
+ err.reset();
 
  // the output, read by a thread of its own
  Output out;

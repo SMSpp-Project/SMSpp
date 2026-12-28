@@ -37,7 +37,11 @@
 #                                                                             #
 # where the names of an optional header whose library is not in the build     #
 # are kept as they are. With --check the interfaces are not written: the      #
-# differences are printed, and the exit status is 1 if there are any.         #
+# differences are printed, and the exit status is 1 if there are any. With    #
+# --beside an interface that the build does not compile (e.g., one of any     #
+# generator, or of a compiler that does not build the module) takes the       #
+# flags of a source next to it, so that the interface of the core is checked  #
+# by a configuration of SMS++ alone, which builds nothing.                    #
 ###############################################################################
 
 import argparse
@@ -372,15 +376,22 @@ def read_interface( path ):
     return name , imports , optional , excluded , authors , names
 
 
-def flags_from( compdb , path ):
+def flags_from( compdb , path , beside = False ):
     """Returns the -I, -isystem, -D and -std flags with which the
-    compile_commands.json compdb compiles the file path."""
+    compile_commands.json compdb compiles the file path or, with beside,
+    the first source of its directory that compdb compiles (a build that
+    does not build the module, e.g., with a generator other than Ninja,
+    compiles the sources of the library with the same flags)."""
     path = os.path.realpath( path )
     for e in json.load( open( compdb ) ):
         f = e[ "file" ]
         if not os.path.isabs( f ):
             f = os.path.join( e[ "directory" ] , f )
-        if os.path.realpath( f ) != path:
+        f = os.path.realpath( f )
+        if beside:
+            if os.path.dirname( f ) != os.path.dirname( path ):
+                continue
+        elif f != path:
             continue
         args = e.get( "arguments" ) or shlex.split( e[ "command" ] )
         out , i = [] , 1
@@ -479,6 +490,9 @@ def main():
     ap.add_argument( "--compdb" ,
                      help = "the compile_commands.json of a build of the "
                             "modules with Clang and Ninja" )
+    ap.add_argument( "--beside" , action = "store_true" ,
+                     help = "with --update, the flags of a source next to "
+                            "an interface that --compdb does not compile" )
     ap.add_argument( "--check" , action = "store_true" ,
                      help = "with --update, prints the differences instead "
                             "of writing the interfaces" )
@@ -504,6 +518,8 @@ def main():
     for cppm in args.update:
         cppm = os.path.abspath( cppm )
         flags = flags_from( args.compdb , cppm )
+        if ( flags is None ) and args.beside:
+            flags = flags_from( args.compdb , cppm , beside = True )
         if flags is None:
             print( f"{cppm}: not in {args.compdb}, skipped" )
             continue

@@ -5,12 +5,13 @@
  * Header file of SMSppRunner, which runs an external command and waits for
  * it with a timeout: with no shell, the arguments as a vector and an
  * explicit environment, the standard input from the null device and the
- * standard output and error merged and given to the caller as they come,
- * in a group of processes of its own (a Job Object on Windows), so that
- * at the timeout, or when the caller asks it to stop, the command is ended
- * with all the processes it has started. It is an interface of the core
- * for the classes that run a program (e.g., a solver given as an
- * executable), not one of the modeling, hence its directory.
+ * standard output and error (or the output only, if asked) given to the
+ * caller as they come, in a group of processes of its own (a Job Object
+ * on Windows), so that at the timeout, or when the caller asks it to stop,
+ * the command is ended with all the processes it has started. It is an
+ * interface of the core for the classes that run a program (e.g., a
+ * solver given as an executable), not one of the modeling, hence its
+ * directory.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -125,6 +126,10 @@ class SMSppRunner {
   std::chrono::milliseconds timeout = std::chrono::milliseconds( 0 );
   /// between SIGTERM and SIGKILL at the timeout or at a stop (POSIX only)
   std::chrono::milliseconds grace = std::chrono::milliseconds( 5000 );
+  /// whether the standard error of the command goes into its output, as
+  /// its standard output does, or else is that of the program (e.g., when
+  /// the output is parsed, and the warnings of the command must stay out)
+  bool merge_error = true;
   /// called with each piece of the output of the command, as it comes
   std::function< void( const char * , std::size_t ) > output;
   /// called every 10 ms while the command runs: true ends it
@@ -170,6 +175,14 @@ class SMSppRunner {
 
  static std::filesystem::path search_path( const std::string & name ,
 		       const std::vector< std::string > & extensions = {} );
+
+/*--------------------------------------------------------------------------*/
+ /// the extensions that a shell tries after a name, for search_path()
+ /** On Windows those of the environment variable PATHEXT, in its order
+  * (".exe" if it is not set); none under POSIX, where search_path() takes
+  * no extension. */
+
+ static std::vector< std::string > path_extensions( void );
 
 /*--------------------------------------------------------------------------*/
 

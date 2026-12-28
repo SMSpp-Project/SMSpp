@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invalidates the signature); `FindGUROBI` uses it, and so does `FindMOSEK`
   of MILPSolver
 
+- `--beside` of `cmake/smspp_module_exports.py`: with `--update`, an
+  interface that the `compile_commands.json` does not compile (e.g., of a
+  build with Unix Makefiles, or with a compiler that does not build the
+  module) takes the flags of a source next to it, so that `--check` of
+  `src/SMSpp.cppm` needs only a configuration of SMS++ alone, which builds
+  nothing
+
 - The resolver, off by default: with the environment variable
   `SMSpp_RESOLVE` on, `SMSpp_resolve_class()` builds the module of a
   missing class in the build tree of the umbrella (and in the installation
@@ -34,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SMSppRunner` (`include/details/SMSppRunner.h`), which runs an external
   command with no shell, the arguments as a vector and an explicit
   environment, the standard input from the null device and the two
-  outputs merged and given to the caller as they come, in a group of
-  processes of its own (a Job Object on Windows), ended with all its
+  outputs merged (or, by `Options::merge_error` false, the standard error
+  left as that of the program) and given to the caller as they come, in a
+  group of processes of its own (a Job Object on Windows), ended with all its
   processes at a timeout (`SIGTERM`, then `SIGKILL` after a grace) or when
   a function of the caller asks it to stop, and when its leader ends;
   under POSIX by `posix_spawn()`, with no descriptor of the program but the
@@ -45,9 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handler of `SIGCHLD`, as `waitid()` is asked every 10 ms; on Windows by
   `CreateProcessW()`, suspended until it is in the job, which only the
   handles of its streams reach. `search_path()` finds an executable in
-  the `PATH`. `Runner_test` and, under POSIX, `RunnerPosix_test` (also
-  with `SMSpp_RUNNER_CLOSE` 1 and 2, the two ways of closing that a recent
-  glibc never takes) check it
+  the `PATH`, with the extensions that `path_extensions()` gives (those of
+  `PATHEXT` on Windows). `Runner_test` and, under POSIX, `RunnerPosix_test` (also with
+  `SMSpp_RUNNER_CLOSE` 1 and 2, the two ways of closing that a recent glibc
+  never takes) check it
 
 - the first line of each table of the plugins, `@core` followed by the
   version and the build identifier of the core that has written it, which
