@@ -1270,52 +1270,24 @@ void MasterProblemBlock::generate_primal_objective( void )
  // nested Objective is suppressed. The one-shot proximal probe therefore
  // places the f_v[k] terms in the root Objective, then removes them.
 
- const bool pure_level = ( StblType == kLevel );
- const bool level_probe = pure_level;
- const bool has_quad =
-  pure_level || ( StblType == kProximal ) || ( StblType == kDoublyStabilized );
+ // the pure level starts from the proximal probe, whose model terms come
+ // right after those of the coordinates
+ level_model_obj_idx = ( StblType == kLevel ) ? NumVars : -1;
+ level_model_obj_num = 0;
+ const bool level_probe = has_initial_level_objective();
 
  DQuadFunction::v_coeff_triple triples;
  triples.reserve( NumVars + ( level_probe ? NoHardCmps : 0 ) );
  d_obj_idx.clear();
  d_obj_idx.reserve( NumVars );
 
- /* The quadratic 0-th component is absorbed into the stabilization
-  * [see set_zeroth_quadratic()]: the quadratic coefficient of coordinate j
-  * becomes 1 / ( 2 t'_j ) with t'_j = t / ( 1 + rho_j t ), or rho_j / 2
-  * under the trust region and with no stabilization, and in the translated
-  * form the linear one is shifted by rho_j * x_bar_j, the term
-  * ( rho_j / 2 ) x_bar_j^2 being a constant that only the value sees. With
-  * rho == 0 nothing changes. */
-
- const double quad_coeff = level_probe ? 1.0 / ( 2.0 * t_stab )
-                                       : pure_level ? 0.5
-                                       : ( has_quad ? 1.0 / ( 2.0 * t_stab )
-                                                    : 0.0 );
  for( int i = 0 ; i < NumVars ; ++i ) {
-  double lin_coeff = level_probe
-                     ? ( f_linear_part[ i ] +
-                         ( f_v2_form ? - f_x_bar[ i ] / t_stab : 0.0 ) )
-                     : pure_level ? ( f_v2_form ? - f_x_bar[ i ] : 0.0 )
-                     : ( ( f_v2_form && has_quad )
-                         ? - f_x_bar[ i ] / t_stab : 0.0 );
-  /* The linear part b is not here at build time, being installed by
-   * set_linear_part() into the Objective once it exists: the rho * x_bar
-   * shift that goes with it is therefore added by refresh_primal_objective(),
-   * which has both and runs before every solve. */
-  double q = quad_coeff + ( f_rho.empty() ? 0.0 : f_rho[ i ] / 2.0 );
-  if( is_binary( Index( i ) ) ) {  // x_i^2 = x_i [see is_binary()]
-   lin_coeff += q;
-   q = 0;
-   }
-  d_obj_idx.push_back( int( triples.size() ) );
-  triples.emplace_back( Var_d_idx[ i ] , lin_coeff , q );
+  const auto [ lin , quad ] = primal_objective_term( Index( i ) );
+  d_obj_idx.push_back( i );
+  triples.emplace_back( Var_d_idx[ i ] , lin , quad );
   }
 
- level_model_obj_idx = -1;
- level_model_obj_num = 0;
- if( level_probe ) {
-  level_model_obj_idx = int( triples.size() );
+ if( level_probe )
   for( int k = 0 ; k < NoHardCmps ; ++k ) {
    auto * pfb = memo_cast< PolyhedralFunctionBlock * >( HardCmps[ k ] );
    if( pfb ) {
@@ -1323,14 +1295,12 @@ void MasterProblemBlock::generate_primal_objective( void )
     ++level_model_obj_num;
     }
    }
-  }
 
  // Keep the root Function dynamically extensible even when it is initially
  // empty (NumVars == 0 and there is no level-probe term).
  auto * obj = objective_for_rebuild();
  obj->set_function( new DQuadFunction( std::move( triples ) ) , eNoMod );
  obj->set_sense( Objective::eMin , eNoMod );
- f_primal_objective_dirty = false;
 }
 
 /*--------------------------------------------------------------------------*/
@@ -5514,11 +5484,10 @@ void MasterProblemBlock::set_x_bar( const std::vector< double > & x_bar )
  // marked dynamic by the original ConstraintSide; the static side(s)
  // keep their snapshot from absorb_BBF_into_primal_MP()
  if( IsPrimal ) {
-  // In raw form x_bar changes the linear part of
-  // ||x-x_bar||^2/(2t). Defer the abstract objective update until the next
-  // actual solve, where it is batched with any intervening t / b changes.
+  // in raw form x_bar is in the linear part of ||x-x_bar||^2/(2t), in the
+  // translated one in that of the quadratic 0-th component
   if( f_v2_form || ( ! f_rho.empty() ) )
-   f_primal_objective_dirty = true;
+   refresh_primal_objective();
 
   // the box moves with x_bar in translated form, and with the trust region:
   // two sides per coordinate, in one channel
@@ -5751,7 +5720,7 @@ void MasterProblemBlock::set_linear_part( std::vector< double > b ,
 
  if( IsPrimal ) {
   if( ! Var_d.empty() ) {
-   f_primal_objective_dirty = true;
+   refresh_primal_objective();
    refresh_primal_level_linear_part( range );
    }
   }
@@ -5832,7 +5801,7 @@ void MasterProblemBlock::set_linear_part( std::vector< double > b ,
 
  if( IsPrimal ) {
   if( ! Var_d.empty() ) {
-   f_primal_objective_dirty = true;
+   refresh_primal_objective();
    refresh_primal_level_linear_part( subset );
    }
   }
@@ -6117,26 +6086,9 @@ void MasterProblemBlock::append_coordinate_objective( int first , int n ,
   d_obj_idx.reserve( last );
   triples.reserve( n );
 
-  const bool pure_level = ( StblType == kLevel );
-  const bool level_probe = has_initial_level_objective();
-  const bool has_quad = pure_level || ( StblType == kProximal ) ||
-                        ( StblType == kDoublyStabilized );
-  const double quad = level_probe ? 1.0 / ( 2.0 * t_stab )
-                                  : pure_level ? 0.5
-                                  : has_quad ? 1.0 / ( 2.0 * t_stab ) : 0.0;
-
   for( int j = first ; j < last ; ++j ) {
-   double linear = ( pure_level && ! level_probe )
-                   ? 0.0 : f_linear_part[ j ];
-   if( f_v2_form && has_quad )
-    linear -= ( pure_level && ! level_probe )
-              ? f_x_bar[ j ] : f_x_bar[ j ] / t_stab;
-   if( ( ! f_v2_form ) && ( ! f_rho.empty() ) )
-    linear += f_rho[ j ] * f_x_bar[ j ];
-
-   triples.emplace_back( Var_d_idx[ j ] , linear ,
-                         quad + ( f_rho.empty() ? 0.0
-                                                : f_rho[ j ] / 2.0 ) );
+   const auto [ lin , quad ] = primal_objective_term( Index( j ) );
+   triples.emplace_back( Var_d_idx[ j ] , lin , quad );
    }
 
   dqf->add_variables( std::move( triples ) , issueMod );
@@ -6903,28 +6855,11 @@ void MasterProblemBlock::remove_initial_level_objective( void )
                                                   level_model_obj_num ) ) );
   }
 
- std::vector< double > linear( NumVars );
- std::vector< double > quadratic( NumVars , 0.5 );
- for( int j = 0 ; j < NumVars ; ++j ) {
-  linear[ j ] = f_v2_form ? - f_x_bar[ j ] : 0.0;
-  if( is_binary( Index( j ) ) ) {  // x_j^2 = x_j [see is_binary()]
-   linear[ j ] += quadratic[ j ];
-   quadratic[ j ] = 0;
-   }
-  }
-
- if( NumVars > 0 ) {
-  Subset terms;
-  terms.reserve( NumVars );
-  for( const auto idx : d_obj_idx )
-   terms.push_back( DQuadFunction::Index( idx ) );
-  dqf->modify_terms( quadratic.cbegin() , linear.cbegin() ,
-                     std::move( terms ) , true );
-  }
-
- f_primal_objective_dirty = false;
+ // without the model terms this is the true level [see
+ // has_initial_level_objective()]
  level_model_obj_idx = -1;
  level_model_obj_num = 0;
+ refresh_primal_objective();
 }
 
 /*--------------------------------------------------------------------------*/
@@ -6972,21 +6907,63 @@ void MasterProblemBlock::restore_initial_level_objective( void )
   ++level_model_obj_num;
   dqf->modify_term( idx , 1.0 , 0.0 , eNoBlck );
   }
- f_primal_objective_dirty = true;
  refresh_primal_objective();
 }
 
 /*--------------------------------------------------------------------------*/
 
-void MasterProblemBlock::refresh_primal_objective( void )
+std::pair< double , double > MasterProblemBlock::primal_objective_term(
+                                                             Index j ) const
 {
- if( ! IsPrimal || ! f_primal_objective_dirty )
-  return;
+ const bool level_probe = has_initial_level_objective();
+ const bool pure_level = ( StblType == kLevel ) && ( ! level_probe );
+ const bool prox = level_probe || ( StblType == kProximal ) ||
+                   ( StblType == kDoublyStabilized );
 
- if( NumVars == 0 ) {
-  f_primal_objective_dirty = false;
-  return;
+ // with the pure level the linear part is in the level row, and the term is
+ // 1/2 || x - x_bar ||^2
+ double lin = pure_level ? 0.0 : f_linear_part[ j ];
+ double quad = pure_level ? 0.5 : prox ? 1.0 / ( 2.0 * t_stab ) : 0.0;
+
+ if( f_v2_form ) {
+  if( pure_level )
+   lin -= f_x_bar[ j ];
+  else
+   if( prox )
+    lin -= f_x_bar[ j ] / t_stab;
   }
+
+ /* The quadratic 0-th component is absorbed into the stabilization
+  * [see set_zeroth_quadratic()]: the quadratic coefficient of coordinate j
+  * becomes 1 / ( 2 t'_j ) with t'_j = t / ( 1 + rho_j t ), or rho_j / 2
+  * under the trust region and with no stabilization, and in the translated
+  * form the linear one is shifted by rho_j * x_bar_j, the term
+  * ( rho_j / 2 ) x_bar_j^2 being a constant that only the value sees. */
+ if( ! f_rho.empty() ) {
+  quad += f_rho[ j ] / 2.0;
+  if( ! f_v2_form )
+   lin += f_rho[ j ] * f_x_bar[ j ];
+  }
+
+ if( is_binary( j ) ) {  // x_j^2 = x_j [see is_binary()]
+  lin += quad;
+  quad = 0;
+  }
+
+ return( std::make_pair( lin , quad ) );
+
+ }  // end( MasterProblemBlock::primal_objective_term )
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::refresh_primal_objective( ModParam issueMod )
+{
+ // before the Objective is there, generate_primal_objective() reads all of
+ // this when it writes it; while coordinates are being added or removed,
+ // add_vars() and remove_vars() write the terms
+ if( ( ! IsPrimal ) || ( ! ( f_abs_rep & k_mpb_built_obj ) ) ||
+     ( int( d_obj_idx.size() ) != NumVars ) || ( NumVars == 0 ) )
+  return;
 
  auto * obj = memo_cast< FRealObjective * >( get_objective() );
  auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
@@ -6996,63 +6973,30 @@ void MasterProblemBlock::refresh_primal_objective( void )
        "MasterProblemBlock::refresh_primal_objective: expected "
        "DQuadFunction" ) );
 
- if( int( d_obj_idx.size() ) != NumVars )
-  throw( std::logic_error(
-       "MasterProblemBlock::refresh_primal_objective: inconsistent "
-       "coordinate-to-objective map" ) );
-
- const bool pure_level = ( StblType == kLevel );
- const bool level_probe = has_initial_level_objective();
- const bool has_quad = pure_level || ( StblType == kProximal ||
-                                      StblType == kDoublyStabilized );
- const double quad = level_probe ? 1.0 / ( 2.0 * t_stab )
-                                 : pure_level ? 0.5
-                                : ( has_quad ? 1.0 / ( 2.0 * t_stab )
-                                             : 0.0 );
-
  std::vector< double > linear( NumVars );
- std::vector< double > quadratic( NumVars , quad );
- if( ! f_rho.empty() )
-  for( int j = 0 ; j < NumVars ; ++j )
-   quadratic[ j ] += f_rho[ j ] / 2.0;
+ std::vector< double > quadratic( NumVars );
  bool changed = false;
 
  for( int j = 0 ; j < NumVars ; ++j ) {
-  linear[ j ] = ( pure_level && ! level_probe ) ? 0.0 : f_linear_part[ j ];
-  if( f_v2_form && has_quad ) {
-   if( pure_level && ! level_probe )
-    linear[ j ] -= f_x_bar[ j ];
-   else
-    linear[ j ] -= f_x_bar[ j ] / t_stab;
-   }
-  if( ( ! f_v2_form ) && ( ! f_rho.empty() ) )
-   linear[ j ] += f_rho[ j ] * f_x_bar[ j ];  // only the translated form
-
-  if( is_binary( Index( j ) ) ) {  // x_j^2 = x_j [see is_binary()]
-   linear[ j ] += quadratic[ j ];
-   quadratic[ j ] = 0;
-   }
-
-  changed = changed ||
-   ( linear[ j ] !=
-     dqf->get_linear_coefficient(
-                           DQuadFunction::Index( d_obj_idx[ j ] ) ) ) ||
-   ( quadratic[ j ] !=
-     dqf->get_quadratic_coefficient(
-                           DQuadFunction::Index( d_obj_idx[ j ] ) ) );
+  const auto [ lin , quad ] = primal_objective_term( Index( j ) );
+  linear[ j ] = lin;
+  quadratic[ j ] = quad;
+  const auto i = DQuadFunction::Index( d_obj_idx[ j ] );
+  changed = changed || ( lin != dqf->get_linear_coefficient( i ) ) ||
+            ( quad != dqf->get_quadratic_coefficient( i ) );
   }
 
- if( changed ) {
-  Subset terms;
-  terms.reserve( NumVars );
-  for( const auto idx : d_obj_idx )
-   terms.push_back( DQuadFunction::Index( idx ) );
-  dqf->modify_terms( quadratic.cbegin() , linear.cbegin() ,
-                     std::move( terms ) , true );
-  }
+ if( ! changed )
+  return;
 
- f_primal_objective_dirty = false;
-}
+ Subset terms;
+ terms.reserve( NumVars );
+ for( const auto idx : d_obj_idx )
+  terms.push_back( DQuadFunction::Index( idx ) );
+ dqf->modify_terms( quadratic.cbegin() , linear.cbegin() ,
+                    std::move( terms ) , true , issueMod );
+
+ }  // end( MasterProblemBlock::refresh_primal_objective )
 
 /*--------------------------------------------------------------------------*/
 
@@ -7130,8 +7074,6 @@ int MasterProblemBlock::solve_master( void )
   throw( std::logic_error(
        "MasterProblemBlock::solve_master: no Solver registered" ) );
  auto * slv = solvers.front();
-
- refresh_primal_objective();
 
  // the cutoff of set_improvement_cutoff() moves with the centre and the
  // stabilization, hence it is given again at each solve
@@ -7260,10 +7202,10 @@ void MasterProblemBlock::set_zeroth_quadratic( const std::vector< double > &
 
  f_rho = rho;
 
- // the term is absorbed into the stabilization [see set_zeroth_quadratic()]:
- // both the quadratic coefficient, which becomes 1 / ( 2 t' ), and the linear
- // one, which is shifted by rho * x_bar, are rebuilt at the next solve
- f_primal_objective_dirty = true;
+ // the term is absorbed into the stabilization: both the quadratic
+ // coefficient, which becomes 1 / ( 2 t' ), and the linear one, which is
+ // shifted by rho * x_bar, change [see primal_objective_term()]
+ refresh_primal_objective();
 
  }  // end( MasterProblemBlock::set_zeroth_quadratic )
 
@@ -7303,7 +7245,8 @@ void MasterProblemBlock::set_integer( std::vector< bool > integer )
  f_integer = std::move( integer );
  f_has_integer = any;
 
- // which coordinates are binary may have changed
+ // which coordinates are binary may have changed, comprised that none is
+ refresh_primal_objective( eNoBlck );
  refresh_local_branching( eNoBlck );
 
  }  // end( MasterProblemBlock::set_integer )
@@ -7366,8 +7309,8 @@ void MasterProblemBlock::refresh_local_branching( ModParam issueMod ,
 {
  // which coordinates are binary, and so have a linear proximal term, may
  // have changed [see is_binary()]
- if( IsPrimal && f_has_integer )
-  f_primal_objective_dirty = true;
+ if( f_has_integer )
+  refresh_primal_objective( issueMod );
 
  if( ( ! IsPrimal ) ||
      ( ( ! building ) && ( ! ( f_abs_rep & k_mpb_built_cnst ) ) ) )
@@ -8061,14 +8004,12 @@ void MasterProblemBlock::set_t( double t )
   }
 
  if( ! ( f_abs_rep & k_mpb_built_obj ) ) {
-  if( IsPrimal )
-   f_primal_objective_dirty = true;
   issue_t_mod();
   return;
   }
 
  if( IsPrimal ) {
-  f_primal_objective_dirty = true;
+  refresh_primal_objective();
   // t is the radius of the trust region, which lives in the box
   if( ( StblType == kTrustRegion ) && ( int( Bounds_d.size() ) == NumVars ) )
    for( int j = 0 ; j < NumVars ; ++j )
@@ -8229,7 +8170,7 @@ void MasterProblemBlock::set_b( const std::vector< double > & b )
  if( ! IsPrimal || Var_d.empty() )
   return;
 
- f_primal_objective_dirty = true;
+ refresh_primal_objective();
  refresh_primal_level_linear_part();
 
  }  // end( MasterProblemBlock::set_b )

@@ -153,6 +153,12 @@ smspp_install(PolyhedralFunctionBlock_unit_test)
 add_test(NAME PolyhedralFunctionBlock_unit_test
          COMMAND PolyhedralFunctionBlock_unit_test)
 
+add_executable(MasterProblemBlock_unit_test tests_MasterProblemBlock.cpp)
+target_link_libraries(MasterProblemBlock_unit_test PRIVATE SMS++::SMS++)
+smspp_install(MasterProblemBlock_unit_test)
+add_test(NAME MasterProblemBlock_unit_test
+         COMMAND MasterProblemBlock_unit_test)
+
 add_executable(Modification_test tests_Modification.cpp)
 target_link_libraries(Modification_test PRIVATE SMS++::SMS++)
 smspp_install(Modification_test)

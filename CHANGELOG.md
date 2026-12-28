@@ -627,6 +627,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LagBFunction` as father (`LagBFunction_unit_test`,
   `BendersBFunction_unit_test`)
 
+- the `Objective` of the primal form of `MasterProblemBlock` is updated by
+  each method that changes it (`set_t()`, `set_x_bar()`,
+  `set_linear_part()`, ...), as that of the dual form is, rather than at the
+  next `solve_master()`: before, calling `compute()` of the `Solver`
+  directly after one of these solved the old problem
+  (`MasterProblemBlock_unit_test`)
+
 - `MasterProblemBlock::concerned()` asks the fathers of the easy inner
   `Block` only until all the kinds of `Modification` are read, since what
   the other ones read then changes nothing of which `Modification` are

@@ -1685,8 +1685,8 @@ class MasterProblemBlock : public Block {
   * the box of d (in the displacement form, and with the trust region), the
   * local branching, the sides of the linear constraints, of the rows
   * binding the hosted Block and of the absorbed BendersBFunction rows, and
-  * marks the objective to be rebuilt before the next solve in the iterate
-  * form and with a quadratic 0-th component. */
+  * the linear part of the Objective in the iterate form and with a
+  * quadratic 0-th component. */
 
  void set_x_bar( const std::vector< double > & x_bar );
 
@@ -2512,10 +2512,8 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// update the proximal stabilization parameter t
  /** Sets the proximal stabilization parameter t used in the quadratic /
-  * linear term of the MP Objective. The new value is stored in #t_stab. In the
-  * primal MP the abstract Objective update is deferred and batched with any
-  * intervening centre / linear-part changes immediately before the next actual
-  * solve; in the dual MP the quadratic coefficient is updated immediately.
+  * linear term of the MP Objective. The new value is stored in #t_stab, and
+  * the Objective is updated at once in both the primal and the dual MP.
   *
   * With #kTrustRegion t is instead the radius of the trust region
   * \f$ \| x - \bar{x} \|_\infty \leq t \f$, which is part of the box and
@@ -2595,9 +2593,7 @@ class MasterProblemBlock : public Block {
  /** Sets the linear coefficient on every d_i of the primal MP Objective
   * to the value \p b[i] (i.e. the "b" of the paper's primal MP b * d + sum_k
   * v^k + (1/(2t)) || d ||^2_2). \p b must have size #NumVars. The call is a
-  * no-op under the dual MP. The abstract primal Objective is synchronized
-  * immediately before the next actual master solve, together with any pending
-  * t / centre change. */
+  * no-op under the dual MP. The primal Objective is updated at once. */
 
  void set_b( const std::vector< double > & b );
 
@@ -3105,10 +3101,6 @@ class MasterProblemBlock : public Block {
 
  std::list< ColVariable > Var_mu_minus;  ///< and those of the right-hand ones
 
- bool f_primal_objective_dirty = false;
-                    ///< whether the primal objective must be synchronized
-                    ///< before the next actual master solve
-
  double f_C = 0.0;  ///< additive shift used to express LB_xbar = LB + C
                     ///< and Lvl_xbar = Lvl + C, with C = -f^0( x_bar )
                     ///< - sum_H f^{k,H}( x_bar ); refreshed by set_C() at
@@ -3336,9 +3328,19 @@ class MasterProblemBlock : public Block {
                     ///< already exist, while coupling rows and PFB columns
                     ///< are external
 
- void refresh_primal_objective();
-                    ///< emit one batched objective Modification from the
-                    ///< current t, x_bar and linear-part state
+ [[nodiscard]] std::pair< double , double > primal_objective_term(
+                                                            Index j ) const;
+                    ///< the linear and quadratic coefficient that the j-th
+                    ///< coordinate has in the primal Objective given the
+                    ///< current t, x_bar, linear part, quadratic 0-th
+                    ///< component and binary coordinates
+
+ void refresh_primal_objective( ModParam issueMod = eModBlck );
+                    ///< writes the coefficients of all the coordinates in
+                    ///< the primal Objective, in one Modification, if any
+                    ///< has changed: called by whatever changes the data of
+                    ///< primal_objective_term(), so that the Objective is
+                    ///< always up to date
 
  void refresh_primal_level_linear_part();
                     ///< refresh the b coefficients in the primal level row

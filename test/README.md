@@ -87,6 +87,9 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   functions with no row or no `Variable`, the vertical rows, the names of
   the global pool, which follow the rows and the `State` puts back, and the
   netCDF round trip of the vertical flags.
+- `MasterProblemBlock_unit_test` covers the `Objective` of the primal master
+  problem of a `MasterProblemBlock`, which has the right coefficients after
+  each change of the data, for each stabilization and form.
 - `PolyhedralFunctionBlock_unit_test` covers the size variable of a
   `PolyhedralFunctionBlock`, given before or after its abstract
   representation exists and kept in step by a change of the global scale,
