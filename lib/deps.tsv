@@ -78,10 +78,14 @@ torch         release  pytorch/pytorch     ^v([0-9.]+)$          -     2.16.0 \
     {pytorch-cpu}/libtorch-win-shared-with-deps-{v}%2Bcpu.zip
 
 # --- MILPSolver --------------------------------------------------------------
-# SCIP 10 changes the API that SCIPMILPSolver uses
+# SCIP up to 9 builds its LP solver SoPlex by itself, SCIP 10 needs it
+# installed, which install_milp_backends.sh does from the record soplex
 scip          probe    -                   -                     9.2   9.2.4 \
     {scipopt}/scip-{v}.tgz {scipopt}/scip-{v}.tgz \
     {scipopt}/SCIPOptSuite-{v}-win64.exe
+# the SoPlex of the SCIP Optimization Suite 10.1
+soplex        tag      {gh}/scipopt/soplex.git   ^v([0-9.]+)$  8.1  8.1.1 \
+    -  -  -
 # a licence of Gurobi holds for one major version
 gurobi        probe    -                   -                     13.0  13.0.4 \
     {gurobi-pkg}/{cap}/gurobi{v}_{plat}.tar.gz \
