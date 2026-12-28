@@ -368,8 +368,25 @@ std::string SMSpp_core_identity( void );
  * other than ASCII letters, digits and "_+-" (and the ":run" of an
  * external), whatever the locale of the program, since they go into
  * commands and the map may come from any directory of SMSpp_PLUGIN_PATH.
+ *
+ * If the environment variable SMSpp_RESOLVE is "on" or "1" (it is off by
+ * default), from the build tree of the umbrella, and from the installation
+ * of INSTALL.sh, the module is built instead (the resolver): its option is
+ * turned on by cmake (and off again if the configuration fails, when it was
+ * off), its target is built (with the installation, all of it, then
+ * installed) by the jobs of CMAKE_BUILD_PARALLEL_LEVEL, or by as many as
+ * the threads of the hardware, and the tables are read again, the plugin
+ * of the class loaded. Each command runs under the runner of the core [see
+ * details/SMSppRunner.h], its output in the file smspp/smspp-resolve.log of
+ * XDG_STATE_HOME (or ~/.local/state); the tree is locked by its file
+ * .smspp-resolve.lock, so that one process builds in it at a time, and a
+ * module is tried at most once per process. The resolver does not build
+ * in a tree or in a source directory that others may write or replace,
+ * up to the prefix [see SMSFactoryDir.h], under MPI (the variables of its
+ * launchers are set), and on Windows, and then writes the line, with why.
  * Returns whether the class has been made available, which the caller then
- * looks for again: it is not, hence false, and the caller throws. */
+ * looks for again: false unless the resolver has built it, and the caller
+ * throws. */
 
 bool SMSpp_resolve_class( const std::string & classname );
 
@@ -469,12 +486,14 @@ F SMSpp_find_in_factory( const std::map< std::string , F > & factory ,
  * whether a name is a class of the factory (e.g., a token of a stream that
  * may be something else) and does not throw when it is not.
  *
- * SMSpp_resolve_class() only writes a line on std::cerr and never builds
- * anything, and the lock of the factories is not held when it, or
- * SMSpp_load_plugin(), is called; hence, this may be called anywhere, e.g.,
- * inside the compute() of a Solver while the Block is read_lock()-ed, but
- * not in the static initialization of a class, which runs under the lock
- * when a plugin is loaded (as no factory can be read there). */
+ * SMSpp_resolve_class() only writes a line on std::cerr unless
+ * SMSpp_RESOLVE is on, and then it may build a module for minutes, and the
+ * lock of the factories is not held when it, or SMSpp_load_plugin(), is
+ * called; hence, this may be called anywhere, e.g., inside the compute() of
+ * a Solver while the Block is read_lock()-ed (which then waits for the
+ * build, if any), but not in the static initialization of a class, which
+ * runs under the lock when a plugin is loaded (as no factory can be read
+ * there). */
 
 template< class F >
 F SMSpp_find_or_load( const std::map< std::string , F > & factory ,

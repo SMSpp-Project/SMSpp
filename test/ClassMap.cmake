@@ -15,7 +15,9 @@
 # module with no package, and the packages of some channels; a class that the #
 # map has not, two whose records are not safe, one whose module has the byte  #
 # 0xE9, which is not safe also under a Latin-1 locale, and                    #
-# Solver::has_Solver(), which write nothing.                                  #
+# Solver::has_Solver(), which write nothing; the resolver, on by              #
+# SMSpp_RESOLVE, which says why it does not build under a channel of          #
+# packages and under MPI.                                                     #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -145,6 +147,35 @@ if (NOT STATIC)
            "without ${_without}")
     _check(solver SMSppTestBackendSolver "thrown" "${_l}")
     unset(ENV{SMSpp_CHANNEL})
+endif ()
+
+# the resolver, on by SMSpp_RESOLVE, which writes the line and why it has
+# not built: under a channel of packages, and under MPI in the tree
+if (NOT STATIC)
+    set(ENV{SMSpp_RESOLVE} on)
+    set(ENV{SMSpp_CHANNEL} apt)
+    set(_l "SMSpp: SMSppTestBlock is in the module SMSppTestModule, which \
+this installation of SMS++ does not have; install it by sudo apt install \
+libsmspp-smspptest\nSMSpp: not built by SMSpp_RESOLVE, since the resolver \
+builds only in a build tree of the umbrella or in the installation of \
+INSTALL.sh")
+    _check(block SMSppTestBlock "thrown" "${_l}")
+    if (NOT CMAKE_HOST_WIN32)
+        set(ENV{SMSpp_CHANNEL} tree)
+        set(ENV{PMI_SIZE} 2)
+        execute_process(COMMAND "${PROBE}" solver SMSppTestSolver
+                RESULT_VARIABLE _rc OUTPUT_VARIABLE _out
+                ERROR_VARIABLE _err)
+        unset(ENV{PMI_SIZE})
+        if (NOT _err MATCHES "\nSMSpp: not built by SMSpp_RESOLVE, since \
+the program runs under MPI\n?$")
+            file(REMOVE_RECURSE "${_dir}")
+            message(FATAL_ERROR "the resolver under MPI: ${_err}")
+        endif ()
+        message(STATUS "the resolver under MPI: ${_err}")
+    endif ()
+    unset(ENV{SMSpp_CHANNEL})
+    unset(ENV{SMSpp_RESOLVE})
 endif ()
 
 # a class that the map has not, two whose records have a field that cannot

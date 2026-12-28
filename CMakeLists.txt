@@ -298,7 +298,8 @@ endif ()
 set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
         "SMSpp_PLUGIN_BUILD_DIR=\"${_smspp_plugins}\""
         "SMSpp_PLUGIN_BUILD_TREE=\"${_smspp_tree}\""
-        "SMSpp_PLUGIN_FROM_BIN=\"${_smspp_bin_to_lib}\"")
+        "SMSpp_PLUGIN_FROM_BIN=\"${_smspp_bin_to_lib}\""
+        "SMSpp_CMAKE_COMMAND=\"${CMAKE_COMMAND}\"")
 file(REAL_PATH "${CMAKE_INSTALL_PREFIX}" _smspp_root)
 cmake_path(IS_PREFIX _smspp_root "${_smspp_tree}" NORMALIZE _in)
 if (_in)

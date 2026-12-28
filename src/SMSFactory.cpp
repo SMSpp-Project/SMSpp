@@ -33,11 +33,15 @@
 #include "SMSFactory.h"
 #include "SMSFactoryDir.h"
 #include "SMSFactoryId.h"
+#include "details/SMSppRunner.h"
 
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/dll/shared_library.hpp>
+#include <boost/interprocess/sync/file_lock.hpp>
 
+#include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -46,6 +50,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -853,6 +858,300 @@ std::string message( const std::string & name , const Record & r ,
 			{ "{url}" , way( "@url" ).what } } ) );
  }
 
+/*--------------------------------------------------------------------------*/
+/*----------------------------- THE RESOLVER -------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+#ifndef SMSpp_CMAKE_COMMAND
+ #define SMSpp_CMAKE_COMMAND ""
+#endif
+
+/// whether the resolver is on: the environment variable SMSpp_RESOLVE is
+/// "on" or "1" (off by default)
+
+bool resolver_on( void ) {
+ const char * v = std::getenv( "SMSpp_RESOLVE" );
+ return( v && ( ( std::string( v ) == "on" ) ||
+		( std::string( v ) == "1" ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// whether the program runs under MPI, as the variables that the launchers
+/// of Open MPI, MPICH, Intel MPI, MVAPICH and PMIx set tell: there the
+/// processes of the run would each build, or wait for one another in a
+/// collective, and the resolver only says how to get the module
+
+bool under_mpi( void ) {
+ for( const char * v : { "OMPI_COMM_WORLD_SIZE" , "PMI_SIZE" , "PMIX_RANK" ,
+			 "MV2_COMM_WORLD_SIZE" , "MPI_LOCALNRANKS" ,
+			 "I_MPI_HYDRA_TOPOLIB" } )
+  if( std::getenv( v ) )
+   return( true );
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the file of the log of the resolver: smspp/smspp-resolve.log in
+/// XDG_STATE_HOME, or in ~/.local/state, or in the directory of the
+/// temporary files if there is no home (on Windows, LOCALAPPDATA)
+
+fs::path log_file( void ) {
+ fs::path dir;
+ if( const char * x = std::getenv( "XDG_STATE_HOME" ) ; x && * x )
+  dir = x;
+ else if( const char * l = std::getenv( "LOCALAPPDATA" ) ; l && * l )
+  dir = l;
+ else if( const char * h = std::getenv( "HOME" ) ; h && * h )
+  dir = fs::path( h ) / ".local" / "state";
+ else {
+  std::error_code ec;
+  dir = fs::temp_directory_path( ec );
+  }
+ return( dir / "smspp" / "smspp-resolve.log" );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the value of the entry name of the cache of CMake of the tree, empty if
+/// it has none
+
+std::string cache_value( const fs::path & tree , const std::string & name ) {
+ std::ifstream f( tree / "CMakeCache.txt" );
+ const std::string head = name + ":";
+ for( std::string line ; std::getline( f , line ) ; ) {
+  if( line.compare( 0 , head.size() , head ) != 0 )
+   continue;
+  const auto eq = line.find( '=' );
+  if( eq == std::string::npos )
+   return( "" );
+  auto v = line.substr( eq + 1 );
+  if( ( ! v.empty() ) && ( v.back() == '\r' ) )
+   v.pop_back();
+  return( v );
+  }
+ return( "" );
+ }
+
+/// whether a value of the cache is true, as if() of CMake reads it
+
+bool cache_true( std::string v ) {
+ for( auto & c : v )
+  c = ascii_upper( c );
+ return( ( v == "1" ) || ( v == "ON" ) || ( v == "YES" ) ||
+	 ( v == "TRUE" ) || ( v == "Y" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// why the resolver may not build in the tree of pl, or an empty string if
+/// it may: the tree, and the sources of the umbrella whose CMake code its
+/// build runs, must be closed to the others (as the loader wants the
+/// directories of the tables [see SMSFactoryDir.h]), up to the prefix of
+/// the installation that holds the tree, if any
+
+std::string untrusted( const Place & pl ) {
+ const auto anchor = pl.root.empty() ? pl.tree : pl.root;
+ std::vector< fs::path > dirs = { pl.tree };
+ if( const auto src = cache_value( pl.tree , "CMAKE_HOME_DIRECTORY" ) ;
+     ! src.empty() )
+  dirs.push_back( src );
+ for( const auto & d : dirs ) {
+  if( const auto o = open_up_to( d , anchor ) ; ! o.empty() )
+   return( "others may write in " + o.string() + " (closed by: " +
+	   SMSpp_dir_closing_command( o ) + ")" );
+  if( const auto r = replaced_through( d ) ; ! r.empty() )
+   return( "others may replace " + d.string() + " through " + r.string() +
+	   " (closed by: " + SMSpp_dir_closing_command( r ) + ")" );
+  }
+ return( "" );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// runs a command of the resolver, its output appended to the log, with
+/// the environment of the program but SMSpp_RESOLVE, and no prompt of git;
+/// returns an empty string if it succeeds, why it has failed otherwise
+
+std::string run_logged( const fs::path & program ,
+			const std::vector< std::string > & args ,
+			std::ofstream & log , std::chrono::minutes timeout ) {
+ SMSppRunner::Options o;
+ for( auto & e : SMSppRunner::environment() )
+  if( ( e.compare( 0 , 14 , "SMSpp_RESOLVE=" ) != 0 ) &&
+      ( e.compare( 0 , 20 , "GIT_TERMINAL_PROMPT=" ) != 0 ) )
+   o.environment.push_back( std::move( e ) );
+ o.environment.push_back( "GIT_TERMINAL_PROMPT=0" );
+ o.timeout = timeout;
+ o.output = [ & log ]( const char * b , std::size_t n ) {
+  log.write( b , std::streamsize( n ) );
+  log.flush();
+  };
+ log << "$";
+ for( const auto & a : args )
+  log << " " << a;
+ log << std::endl;
+ const auto r = SMSppRunner::run( program , args , o );
+ switch( r.status ) {
+  case( SMSppRunner::Status::exited ):
+   if( r.code == 0 )
+    return( "" );
+   return( args[ 1 ] + " " + args[ 2 ] + " has exited with " +
+	   std::to_string( r.code ) );
+  case( SMSppRunner::Status::signaled ):
+   return( "cmake has ended by the signal " + std::to_string( r.code ) );
+  case( SMSppRunner::Status::timed_out ):
+   return( "cmake has not ended in " +
+	   std::to_string( timeout.count() ) + " minutes" );
+  case( SMSppRunner::Status::not_started ):
+   return( "cmake could not start: " + r.error );
+  default:
+   return( "cmake has ended in an unknown way" );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+/// the modules that the resolver has tried in this run, built or not, with
+/// their lock, which is also held while one is built, so that the threads
+/// of the program build one module at a time
+
+struct Tried {
+ std::mutex mutex;
+ std::set< std::string > modules;
+ };
+
+Tried & tried( void ) {
+ static Tried * t = new Tried;
+ return( * t );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// builds the module of the record r in the build tree of the umbrella
+/// that the core of pl comes from (channel "tree"), or in the one of the
+/// installation of INSTALL.sh that holds it (channel "install"), which it
+/// then installs, as the line of the channel would: the option of the
+/// module turned on (and off again if the configuration fails, when it was
+/// off), its target built (with the installation, all of the module), and
+/// the tables read again. Only one process builds in a tree at a time, by
+/// a lock on a file of the tree. Returns an empty string if the target has
+/// been built, why it has not otherwise.
+
+std::string build_module( const std::string & name , const Record & r ,
+			  bool built , const Place & pl ,
+			  const std::string & ch ) {
+ if( ( ch != "tree" ) && ( ch != "install" ) )
+  return( "the resolver builds only in a build tree of the umbrella or in"
+	  " the installation of INSTALL.sh" );
+ if( pl.tree.empty() || pl.fixed )
+  return( "the core is not in a build tree" );
+ if( on_windows() )
+  return( "the resolver does not build on Windows yet" );
+ if( under_mpi() )
+  return( "the program runs under MPI" );
+ if( const auto why = untrusted( pl ) ; ! why.empty() )
+  return( why );
+
+ auto & t = tried();
+ std::lock_guard< std::mutex > guard( t.mutex );
+ if( ! t.modules.insert( r.module ).second )
+  return( "the module " + r.module + " has already been tried in this run" );
+
+ fs::path cmake = SMSpp_CMAKE_COMMAND;
+ std::error_code ec;
+ if( cmake.empty() || ( ! fs::exists( cmake , ec ) ) )
+  cmake = SMSppRunner::search_path( "cmake" );
+ if( cmake.empty() )
+  return( "cmake is not found" );
+
+ const auto logf = log_file();
+ fs::create_directories( logf.parent_path() , ec );
+ std::ofstream log( logf , std::ios::app );
+ const auto now = std::time( nullptr );
+ log << "\n" << std::ctime( & now ) << "SMSpp: " << name << " of the module "
+     << r.module << ", in " << pl.tree.string() << std::endl;
+ std::cerr << "SMSpp: building the module " << r.module << " for " << name
+	   << " (log in " << logf.string() << ")" << std::endl;
+
+ // one process at a time in the tree
+ const auto lockf = pl.tree / ".smspp-resolve.lock";
+ { std::ofstream touch( lockf , std::ios::app ); }
+ boost::interprocess::file_lock flock;
+ try {
+  boost::interprocess::file_lock l( lockf.c_str() );
+  flock.swap( l );
+  flock.lock();
+  }
+ catch( const std::exception & e ) {
+  return( "the lock " + lockf.string() + " cannot be taken: " + e.what() );
+  }
+ struct Unlock {
+  boost::interprocess::file_lock & l;
+  ~Unlock() { try { l.unlock(); } catch( ... ) {} }
+  } unlock{ flock };
+
+ const std::string tree = pl.tree.string();
+ const std::string type = SMSpp_BUILD_CONFIG;
+ const std::string option = "BUILD_" + r.module;
+ const bool was_on = cache_true( cache_value( pl.tree , option ) );
+
+ // the option of the module, which also clones its submodule if missing
+ if( ! ( built && was_on ) ) {
+  auto why = run_logged( cmake , { "cmake" , "-D" + option + "=ON" , tree } ,
+			 log , std::chrono::minutes( 30 ) );
+  if( ! why.empty() ) {
+   if( ! was_on )
+    run_logged( cmake , { "cmake" , "-D" + option + "=OFF" , tree } , log ,
+		std::chrono::minutes( 30 ) );
+   return( why );
+   }
+  }
+
+ // the target, or the whole module if it is then installed, with the
+ // jobs of CMAKE_BUILD_PARALLEL_LEVEL if it is set, else as many as the
+ // hardware has threads
+ std::vector< std::string > b = { "cmake" , "--build" , tree };
+ if( ! type.empty() ) {
+  b.push_back( "--config" );
+  b.push_back( type );
+  }
+ b.push_back( "--target" );
+ b.push_back( ( ch == "install" ) ? r.module + "_all" : r.target );
+ b.push_back( "--parallel" );
+ if( ! std::getenv( "CMAKE_BUILD_PARALLEL_LEVEL" ) )
+  b.push_back( std::to_string(
+		 std::max( 1u , std::thread::hardware_concurrency() ) ) );
+ if( const auto why = run_logged( cmake , b , log ,
+				  std::chrono::minutes( 120 ) ) ;
+     ! why.empty() )
+  return( why );
+
+ if( ch == "install" ) {
+  std::vector< std::string > i = { "cmake" , "--install" ,
+				   ( pl.tree / r.module ).string() };
+  if( ! type.empty() ) {
+   i.push_back( "--config" );
+   i.push_back( type );
+   }
+  if( const auto why = run_logged( cmake , i , log ,
+				   std::chrono::minutes( 30 ) ) ;
+      ! why.empty() )
+   return( why );
+  }
+
+ // the tables, read again, which now have the module
+ {
+  std::unique_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
+  auto & p = plugins();
+  p.table.clear();
+  p.refused.clear();
+  p.stale.clear();
+  read_tables( p );
+  p.read = true;
+  if( ! p.table.count( name ) )
+   return( "the build has not given " + name + " (see the log)" );
+  }
+ log << "SMSpp: built " << r.module << std::endl;
+ std::cerr << "SMSpp: built " << r.module << "; the times of this run "
+	   << "include the build" << std::endl;
+ return( "" );
+ }
+
 }  // end( namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -877,7 +1176,7 @@ bool SMSpp_di_unipi_it::SMSpp_resolve_class( const std::string & classname )
   }
 
  auto & m = class_map();
- std::lock_guard< std::mutex > lock( m.mutex );
+ std::unique_lock< std::mutex > lock( m.mutex );
  if( ! m.read ) {
   read_map( m );
   m.read = true;
@@ -892,7 +1191,24 @@ bool SMSpp_di_unipi_it::SMSpp_resolve_class( const std::string & classname )
       ( o->second.module == it->second.module ) )
    built = true;
 
+ // the resolver, if it is on, builds the module, and the plugin that has
+ // the class is then loaded (out of the lock of the map, which a class
+ // that the plugin creates when loaded could need)
+ std::string why;
+ if( resolver_on() ) {
+  const auto pl = place();
+  why = build_module( classname , it->second , built , pl , channel( pl ) );
+  if( why.empty() ) {
+   lock.unlock();
+   SMSpp_load_plugin( classname );
+   return( true );
+   }
+  }
+
  std::cerr << message( classname , it->second , built , m ) << std::endl;
+ if( ! why.empty() )
+  std::cerr << "SMSpp: not built by SMSpp_RESOLVE, since " << why
+	    << std::endl;
  return( false );
  }
 

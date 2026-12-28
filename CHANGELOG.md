@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invalidates the signature); `FindGUROBI` uses it, and so does `FindMOSEK`
   of MILPSolver
 
+- The resolver, off by default: with the environment variable
+  `SMSpp_RESOLVE` on, `SMSpp_resolve_class()` builds the module of a
+  missing class in the build tree of the umbrella (and in the installation
+  of `INSTALL.sh`, which it then installs) by `cmake` under `SMSppRunner`,
+  its option turned on and back off if the configuration fails, its
+  submodule cloned by the configuration, its output in
+  `smspp/smspp-resolve.log` of `XDG_STATE_HOME`, one process at a time by
+  a lock on a file of the tree, each module at most once per process, and
+  the plugin then loaded; it does not build under a channel of packages,
+  under MPI, on Windows, or where others may write the tree or the sources,
+  and then writes the line with why. `ClassMap_test` checks why it does not
+  build
+
 - `SMSppRunner` (`include/details/SMSppRunner.h`), which runs an external
   command with no shell, the arguments as a vector and an explicit
   environment, the standard input from the null device and the two
