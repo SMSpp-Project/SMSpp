@@ -42,6 +42,7 @@ module;
 #include "QuadFunction.h"
 #include "R3BSolver.h"
 #include "RBlockConfig.h"
+#include "SMSFactoryDir.h"
 #include "SMSTerminate.h"
 #include "UpdateSolver.h"
 
@@ -76,6 +77,7 @@ export namespace SMSpp_di_unipi_it {
  // Block.h
  using SMSpp_di_unipi_it::Block;
  using SMSpp_di_unipi_it::BlockConfig;
+ using SMSpp_di_unipi_it::BlockLock;
  using SMSpp_di_unipi_it::BlockMod;
  using SMSpp_di_unipi_it::BlockModAD;
  using SMSpp_di_unipi_it::BlockModAdd;
@@ -246,6 +248,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::MasterProblemBlock;
  using SMSpp_di_unipi_it::MasterProblemLowerBoundMod;
  using SMSpp_di_unipi_it::MasterProblemMod;
+ using SMSpp_di_unipi_it::MasterProblemModelValueSolver;
  using SMSpp_di_unipi_it::MasterProblemParamMod;
  using SMSpp_di_unipi_it::MasterProblemRngdMod;
  using SMSpp_di_unipi_it::MasterProblemSbstMod;
@@ -335,18 +338,23 @@ export namespace SMSpp_di_unipi_it {
  // SMSFactory.h
  using SMSpp_di_unipi_it::SMSpp_classname_normalise;
  using SMSpp_di_unipi_it::SMSpp_factory_mutex;
+ using SMSpp_di_unipi_it::SMSpp_factory_names;
  using SMSpp_di_unipi_it::SMSpp_find_in_factory;
  using SMSpp_di_unipi_it::SMSpp_find_or_load;
- using SMSpp_di_unipi_it::SMSpp_factory_names;
+ using SMSpp_di_unipi_it::SMSpp_is_usable;
+ using SMSpp_di_unipi_it::SMSpp_library_function;
+ using SMSpp_di_unipi_it::SMSpp_library_symbol;
+ using SMSpp_di_unipi_it::SMSpp_load_library;
+ using SMSpp_di_unipi_it::SMSpp_load_plugin;
  using SMSpp_di_unipi_it::SMSpp_record_class;
  using SMSpp_di_unipi_it::SMSpp_recorded_classes;
  using SMSpp_di_unipi_it::SMSpp_resolve_class;
- using SMSpp_di_unipi_it::SMSpp_load_plugin;
- using SMSpp_di_unipi_it::SMSpp_load_library;
- using SMSpp_di_unipi_it::SMSpp_library_function;
- using SMSpp_di_unipi_it::SMSpp_library_symbol;
  using SMSpp_di_unipi_it::SMSpp_set_usable;
- using SMSpp_di_unipi_it::SMSpp_is_usable;
+
+ // SMSFactoryDir.h
+ using SMSpp_di_unipi_it::SMSpp_dir_closing_command;
+ using SMSpp_di_unipi_it::SMSpp_dir_open_to_others;
+ using SMSpp_di_unipi_it::SMSpp_dir_replaced_through;
 
  // SMSStreams.h
  using SMSpp_di_unipi_it::eatcomments;
