@@ -14,13 +14,17 @@
 #   channel  the name of the channel; - for a core of no channel, @other for  #
 #            a channel that has no record (the package of {channel}),         #
 #            @none for a module that has no package, where the action of its  #
-#            channel names {acronym}, and @url, whose what is {url}           #
+#            channel names {acronym}, @url, whose what is {url}, and          #
+#            <channel>+externals, taken instead of <channel> for a target     #
+#            that needs external libraries at build time                      #
 #   what     what the core is, which has or has not the module                #
 #   action   what gets the module there, where {module}, {target},            #
 #            {acronym} (of the packages of the module), {tree} (the build     #
 #            tree, quoted), {config} (--config and the type of the build of   #
 #            the core), {installer} (INSTALL.sh, or INSTALL.ps1 on Windows),  #
-#            {channel} and {url} are replaced                                 #
+#            {without} (the options of {installer} that leave out the         #
+#            external libraries of the target, joined by " and "), {channel}  #
+#            and {url} are replaced                                           #
 #                                                                             #
 # A new channel is a new record, with no change of the code.                  #
 ###############################################################################
@@ -36,6 +40,8 @@ install | this installation of SMS++ | \
     build it by cmake -DBUILD_{module}=ON {tree} && \
     cmake --build {tree}{config} --target {target} && \
     cmake --install {tree}{config}
+install+externals | this installation of SMS++ | \
+    run {installer} again without {without}
 make    | this build of SMS++ | \
     get it by git -C {tree} submodule update --init --recursive {module} \
     and include its lib/makefile-c in the makefile of the program
@@ -48,6 +54,16 @@ vcpkg   | this installation of SMS++ | \
     add the feature smspp[{acronym}] to vcpkg.json
 spack   | this installation of SMS++ | \
     install it by spack install smspp+{acronym}
+conan   | this installation of SMS++ | \
+    require it by the option smspp/*:{acronym}=True of conan install
+nix     | this installation of SMS++ | \
+    build it by smspp.override { modules = [ "{acronym}" ]; }
+xmake   | this installation of SMS++ | \
+    require it by add_requires("smspp", {configs = {{acronym} = true}})
+brew    | the package of Homebrew | \
+    build it from {url} with -DBUILD_{module}=ON
+msys2   | the package of MSYS2 | \
+    build it from {url} with -DBUILD_{module}=ON
 -       | this SMS++ | \
     build it from {url} with -DBUILD_{module}=ON, or by {installer}
 @other  | the package of {channel} | \

@@ -10,10 +10,12 @@
 # that a static core is linked into (if STATIC): a class of a module that is  #
 # not built, as a Block, as a Solver, in a file and twice; the class of a     #
 # target that a built module lacks, which needs an external at build time and #
-# one at run time; a module with no package, and the packages of some         #
-# channels; a class that the map has not, two whose records are not safe, one #
-# whose module has the byte 0xE9, which is not safe also under a Latin-1      #
-# locale, and Solver::has_Solver(), which write nothing.                      #
+# one at run time, also in the installation of INSTALL.sh, whose row for the  #
+# targets that need externals names the options that leave them out; a        #
+# module with no package, and the packages of some channels; a class that the #
+# map has not, two whose records are not safe, one whose module has the byte  #
+# 0xE9, which is not safe also under a Latin-1 locale, and                    #
+# Solver::has_Solver(), which write nothing.                                  #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -126,6 +128,25 @@ _line(_l SMSppTestBackendSolver SMSppTestBuilt SMSppTestBackend TRUE
       "highs, flatzinc at run time, gurobi at run time")
 _check(solver SMSppTestBackendSolver "thrown" "${_l}")
 
+# the same, in the installation of INSTALL.sh, which leaves out a module
+# only by the options that leave out its externals; a static core does not
+# look at the channel
+if (NOT STATIC)
+    if (CMAKE_HOST_WIN32)
+        set(_without "-withoutHighs")
+    else ()
+        set(_without "--without-highs")
+    endif ()
+    set(ENV{SMSpp_CHANNEL} install)
+    string(CONCAT _l "SMSpp: SMSppTestBackendSolver is in the target "
+           "SMSppTestBackend of the module SMSppTestBuilt, which this "
+           "installation of SMS++ has without it (it needs highs, flatzinc "
+           "at run time, gurobi at run time); run ${_installer} again "
+           "without ${_without}")
+    _check(solver SMSppTestBackendSolver "thrown" "${_l}")
+    unset(ENV{SMSpp_CHANNEL})
+endif ()
+
 # a class that the map has not, two whose records have a field that cannot
 # go into a command, and has_Solver(), which say nothing
 _check(block SMSppNoSuchBlock "thrown" "")
@@ -159,8 +180,14 @@ sudo apt install libsmspp-smspptest"
 smspp[smspptest] to vcpkg.json"
         "conda|SMSppTestBlock|the package of conda|build it from ${_url} \
 with -DBUILD_SMSppTestModule=ON"
-        "brew|SMSppTestBlock|the package of brew|build it from ${_url} with \
--DBUILD_SMSppTestModule=ON"
+        "pkgsrc|SMSppTestBlock|the package of pkgsrc|build it from ${_url} \
+with -DBUILD_SMSppTestModule=ON"
+        "brew|SMSppTestBlock|the package of Homebrew|build it from ${_url} \
+with -DBUILD_SMSppTestModule=ON"
+        "nix|SMSppTestBlock|this installation of SMS++|build it by \
+smspp.override { modules = [ \"smspptest\" ]@SC@ }"
+        "xmake|SMSppTestBlock|this installation of SMS++|require it by \
+add_requires(\"smspp\", {configs = {smspptest = true}})"
         "testch|SMSppTestBlock|this test installation|install it by testch \
 get smspp-smspptest")
     string(REPLACE "|" ";" _case "${_case}")

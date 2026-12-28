@@ -768,14 +768,17 @@ std::string fill( std::string text ,
 /// the line that says how to get the class name of the record r, where the
 /// tables have the module of r if built, by the ways of m: the row of the
 /// channel, whose {module}, {target}, {acronym}, {tree}, {config},
-/// {installer}, {channel} and {url} are replaced ({config} is
+/// {installer}, {without}, {channel} and {url} are replaced ({config} is
 /// " --config <type>" with the type of the build of the core, so that a
 /// generator of several configurations builds the module as the core, or
-/// nothing if the type is not known), the row "-" if there is no channel,
-/// the row "@other" for a channel that has none, and the row "@none" for
-/// a module that has no package where the action has {acronym}; the row
-/// "@url" gives {url}. Without the ways, the line says no more than where
-/// the class is and what it needs
+/// nothing if the type is not known; {without} the options of {installer}
+/// that leave out the externals that the target needs, joined by " and "),
+/// the row "<channel>+externals", if any, for a target that needs
+/// externals at build time, the row "-" if there is no channel, the row
+/// "@other" for a channel that has none, and the row "@none" for a module
+/// that has no package where the action has {acronym}; the row "@url"
+/// gives {url}. Without the ways, the line says no more than where the
+/// class is and what it needs
 
 std::string message( const std::string & name , const Record & r ,
 		     bool built , const ClassMap & m ) {
@@ -796,27 +799,25 @@ std::string message( const std::string & name , const Record & r ,
   const auto w = m.ways.find( key );
   return( ( w == m.ways.end() ) ? Way() : w->second );
   };
- const bool known = m.ways.count( ch.empty() ? "-" : ch );
- const auto row = way( ch.empty() ? "-" : ( known ? ch : "@other" ) );
+ const auto key = ch.empty() ? std::string( "-" ) : ch;
+ const bool known = m.ways.count( key );
+ auto row = way( known ? key : "@other" );
+ if( known && ( ! ext.empty() ) && m.ways.count( key + "+externals" ) )
+  row = way( key + "+externals" );
  std::string what = row.what;
  std::string action = row.action;
  if( ( r.acronym == "-" ) &&
      ( action.find( "{acronym}" ) != std::string::npos ) )
   action = way( "@none" ).action;
 
- // the installation of INSTALL.sh has all the modules but those whose
- // external libraries it has been told not to install
- if( ( ch == "install" ) && ( ! ext.empty() ) ) {
-  action = "run {installer} again without";
-  for( std::size_t i = 0 ; i < ext.size() ; ++i ) {
-   auto opt = ext[ i ];
-   if( on_windows() )
-    opt = "-without" + std::string( 1 , ascii_upper( opt[ 0 ] ) ) +
-          opt.substr( 1 );
-   else
-    opt = "--without-" + opt;
-   action += ( i ? " and " : " " ) + opt;
-   }
+ // the options of the installer that leave out the externals (e.g., those
+ // by which the installation of INSTALL.sh lacks the module)
+ std::string without;
+ for( std::size_t i = 0 ; i < ext.size() ; ++i ) {
+  const auto & e = ext[ i ];
+  without += ( i ? " and " : "" ) +
+             ( on_windows() ? "-without" + std::string( 1 , ascii_upper(
+				e[ 0 ] ) ) + e.substr( 1 ) : "--without-" + e );
   }
 
  std::string line = "SMSpp: " + name + " is in the ";
@@ -847,6 +848,7 @@ std::string message( const std::string & name , const Record & r ,
 			{ "{tree}" , quoted( pl.tree ) } ,
 			{ "{config}" , config } ,
 			{ "{installer}" , installer } ,
+			{ "{without}" , without } ,
 			{ "{channel}" , ch } ,
 			{ "{url}" , way( "@url" ).what } } ) );
  }

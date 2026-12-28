@@ -679,6 +679,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the error of the fictitious lower bounds
   (`MasterProblemBlockSolution_unit_test`)
 
+- `lib/channels.tsv` has the rows of Homebrew (`brew`), MSYS2, Conan, Nix
+  and xmake, which were given the line of a channel with no row, and the
+  row `install+externals`, which `SMSpp_resolve_class()` takes instead of
+  that of its channel for a target that needs external libraries at build
+  time, with `{without}`, the options of the installer that leave them
+  out: the line of the installation of `INSTALL.sh` for such a target,
+  which was written by the code, is now data as the others;
+  `ClassMap_test` checks it and the new rows
+
 - `MasterProblemBlock::sensitivity_analysis()` fills a `Sensitivity`, or the
   parts of it that are asked for and that the solution alone gives, for both
   forms of the master and all the stabilizations. The slope of v* in t is
