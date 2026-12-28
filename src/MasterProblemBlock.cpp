@@ -36,6 +36,7 @@
 
 #include "BendersBFunction.h"
 #include "BlockSolverConfig.h"
+#include "ColRowSolution.h"
 #include "Configuration.h"
 #include "DQuadFunction.h"
 #include "FRealObjective.h"
@@ -146,6 +147,9 @@ double weighted_objective_value( Block * block , double w = 1 )
 /*--------------------------------------------------------------------------*/
 
 SMSpp_insert_in_factory_cpp_1( MasterProblemBlock );
+
+// register MasterProblemBlockSolution to the Solution factory
+SMSpp_insert_in_factory_cpp_0( MasterProblemBlockSolution );
 
 /*--------------------------------------------------------------------------*/
 /*-------------------- ABSTRACT REPRESENTATION FLAGS -----------------------*/
@@ -2360,6 +2364,52 @@ Block * MasterProblemBlock::get_easy_component( int k ) const
 
 /*--------------------------------------------------------------------------*/
 
+double MasterProblemBlock::easy_term_value( Index k , Index i ) const
+{
+ auto gi = EasyCmps[ k ]->get_Lagrangian_term( i );
+ if( auto lf = memo_cast< LinearFunction * >( gi ) ) {
+  double value = lf->get_constant_term();
+  for( const auto & [ u , a ] : lf->get_v_var() )
+   value += a * easy_var( k , u )->get_value();
+  return( value );
+  }
+
+ // the dual MP only has linear terms, the primal one no such component
+ gi->compute();
+ return( gi->get_value() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+Solution * MasterProblemBlock::get_Solution( Configuration * solc ,
+                                             bool emptys )
+{
+ if( ( ! solc ) && f_BlockConfig )
+  solc = f_BlockConfig->f_solution_Configuration;
+
+ int what = MasterProblemBlockSolution::kAll;
+ const Configuration * cfg = nullptr;
+ if( auto c = dynamic_cast< SimpleConfiguration<
+                          std::pair< int , Configuration * > > * >( solc ) ) {
+  what = c->f_value.first;
+  cfg = c->f_value.second;
+  }
+ else
+  if( auto c = dynamic_cast< SimpleConfiguration< int > * >( solc ) )
+   what = c->f_value;
+  else
+   if( solc )
+    throw( std::invalid_argument( "MasterProblemBlock::get_Solution: "
+                                  "unexpected type of Configuration" ) );
+
+ auto sol = std::make_unique< MasterProblemBlockSolution >( what , cfg );
+ if( ! emptys )
+  sol->read( this );
+ return( sol.release() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 bool MasterProblemBlock::restore_easy_primal( int k )
 {
  if( ( k < 0 ) || ( k >= int( EasyPrimal.size() ) ) || ( ! EasyPrimal[ k ] ) )
@@ -3463,12 +3513,10 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
    if( j >= f_x_bar.size() || j >= d.size() )
     return( Inf< double >() );
 
-   auto * gi = lbf->get_Lagrangian_term( i );
-   if( ! gi )
+   if( ! lbf->get_Lagrangian_term( i ) )
     return( Inf< double >() );
 
-   gi->compute();
-   value += ( f_x_bar[ j ] + d[ j ] ) * gi->get_value();
+   value += ( f_x_bar[ j ] + d[ j ] ) * easy_term_value( easy_k , i );
    }
 
   // For positive mass, the homogeneous inner solution gives lambda times
@@ -4375,34 +4423,6 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
  if( k >= 0 )
   return( contrib( k ) );
 
- const double mp_obj = get_master_objective_value();
- /* The master objective is the model gap plus the stabilization term only
-  * under pure proximal stabilization: with a level row in the master it
-  * also carries the omega * f_lev term, which has nothing to do with Sigma,
-  * so there the aggregate is summed row by row instead. */
-
- if( ( StblType == kProximal ) && std::isfinite( mp_obj ) ) {
-  // The full dual master objective contains the model gap and the quadratic
-  // stabilization term. In the convex/min representation it is Sigma + D;
-  // in the concave/max representation the objective sense stores the negated
-  // value. Recover the common minimization value first, then subtract D.
-  const auto * obj = get_objective();
-  double signed_obj =
-   ( obj && obj->get_sense() == Objective::eMax ) ? - mp_obj : mp_obj;
-
-  // The iterate form keeps the hard-component cuts relative to F_k(x_bar),
-  // but writes the linear 0-th component as b . x rather than b . (x-x_bar).
-  // Since the coupling rows contain -lambda * b, converting the signed
-  // objective back to the displacement-form model gap requires adding the
-  // solution-independent constant lambda * b . x_bar.
-  if( f_v2_form && f_linear_part.size() == f_x_bar.size() )
-   signed_obj += get_lambda() *
-    std::inner_product( f_linear_part.begin() , f_linear_part.end() ,
-                        f_x_bar.begin() , 0.0 );
-
-  return( signed_obj - 0.5 * t_stab * get_dual_norm_squared() );
-  }
-
  // the total is summed as it is in the master and divided at the end by
  // the mass of all the rows [see aggregate_mass()]: those of the components
  // and the global lower bound row, which has no subgradient but has its
@@ -4415,14 +4435,10 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
  if( ( ! Var_r.is_fixed() ) && std::isfinite( f_global_LB_xbar ) )
   total -= get_r() * f_global_LB_xbar;
 
- if( ( StblType == kLevel || StblType == kDoublyStabilized ||
-       StblType == kTrustRegion ||
-       ( ( ! IsPrimal ) && ( StblType == kNone ) ) ) &&
-     ! EasyCmps.empty() ) {
+ if( ! EasyCmps.empty() ) {
   // The returned Sigma is meant to have the reference values of the easy
   // components at x_bar added by the caller: supply here the opposite
-  // affine values at x_bar, evaluated at the current master solution;
-  // these are already included in the proximal objective above.
+  // affine values at x_bar, evaluated at the current master solution.
   // They are normalized with the hard and box contributions.
   if( ! ( mass > 0.0 ) )
    throw( std::logic_error(
@@ -4440,14 +4456,12 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
    auto * lbf = EasyCmps[ easy_k ];
    for( Index i = 0 ; i < lbf->get_num_active_var() ; ++i ) {
     const Index j = easy_local_to_global( easy_k , i );
-    auto * gi = lbf->get_Lagrangian_term( i );
-    if( j >= f_x_bar.size() || ! gi )
+    if( j >= f_x_bar.size() || ( ! lbf->get_Lagrangian_term( i ) ) )
      throw( std::logic_error(
           "MasterProblemBlock::get_aggregated_alpha: invalid easy "
           "Lagrangian term" ) );
 
-    gi->compute();
-    easy_value += f_x_bar[ j ] * gi->get_value();
+    easy_value += f_x_bar[ j ] * easy_term_value( easy_k , i );
     }
    }
 
@@ -4494,12 +4508,11 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
    }
   }
 
- // Proximal objective recovery above already includes the box.
  total += box_error;
 
  // A quadratic 0-th component, linearized at the solution x_bar + d*, has
  // there the error ( rho / 2 ) || d* ||^2 at the centre, with the mass of b
- // [see get_z_vector()]; the proximal recovery above already includes it.
+ // [see get_z_vector()].
  if( IsPrimal && ( int( f_rho.size() ) == NumVars ) ) {
   const auto d = get_d_vector();
   double q = 0.0;
@@ -5449,6 +5462,27 @@ void MasterProblemBlock::set_reference(
  close_channel( chnl );
 
  issue_reference_mod();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlock::set_reference( const std::vector< double > & x_bar ,
+                                const std::vector< double > & F_at_x_bar ,
+                                        double t )
+{
+ if( t <= 0.0 )
+  throw( std::invalid_argument(
+       "MasterProblemBlock::set_reference: t must be strictly positive" ) );
+ if( ( int( F_at_x_bar.size() ) != int( f_F_at_x_bar.size() ) ) ||
+     ( int( x_bar.size() ) != NumVars ) )
+  throw( std::invalid_argument(
+       "MasterProblemBlock::set_reference: wrong size of the reference" ) );
+
+ // what depends on both is written with the new t when the centre moves,
+ // and set_t() only writes what has not changed yet
+ t_stab = t;
+ set_reference( x_bar , F_at_x_bar );
+ set_t( t );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6769,6 +6803,39 @@ double MasterProblemBlock::improvement_cutoff( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+double MasterProblemBlock::get_objective_shift( void ) const
+{
+ if( ( ! IsPrimal ) ||
+     ( ( StblType == kLevel ) && ( ! has_initial_level_objective() ) ) )
+  return( std::numeric_limits< double >::quiet_NaN() );
+
+ double shift = 0;
+ if( f_v2_form ) {
+  // || x - x_bar ||^2 / ( 2 t ) is written without its constant
+  if( ( StblType != kTrustRegion ) && ( StblType != kNone ) ) {
+   for( auto xj : f_x_bar )
+    shift -= xj * xj;
+   shift /= 2 * t_stab;
+   }
+  return( shift );
+  }
+
+ // the linear part and the quadratic 0-th component are written without
+ // their value at x_bar, and the v_k are measured from F_k( x_bar )
+ for( std::size_t j = 0 ; j < f_x_bar.size() ; ++j ) {
+  shift -= f_linear_part[ j ] * f_x_bar[ j ];
+  if( ! f_rho.empty() )
+   shift -= f_rho[ j ] / 2 * f_x_bar[ j ] * f_x_bar[ j ];
+  }
+ for( auto Fk : f_F_at_x_bar )
+  shift -= Fk;
+
+ return( shift );
+
+ }  // end( MasterProblemBlock::get_objective_shift )
+
+/*--------------------------------------------------------------------------*/
+
 bool MasterProblemBlock::has_initial_level_objective( void ) const
 {
  if( StblType != kLevel )
@@ -7126,17 +7193,11 @@ int MasterProblemBlock::solve_master( void )
     if( ( k < EasyMirror.size() ) && EasyMirror[ k ] )
      EasyMirror[ k ]->mirror_write();
     }
-   // In the primal linearized PFB representation the multipliers of the cuts
-   // are the dual values of the cut constraints, rather than explicit theta
-   // variables. Managing the cuts and aggregating them therefore need both
-   // sides of the QP solution, as does saving the duals of the easy components
-   // below, in either form. A master with integer coordinates has none
-   // [see set_integer()].
-   // Under the trust region the dual MP has no z to give the step d*
-   // with: that is the dual value of its coupling rows [see get_d_vector()].
+   // the dual solution, if the MP needs it to give its own, or for saving
+   // the duals of the easy components below, in either form; a master with
+   // integer coordinates has none [see set_integer()]
    const bool easy_duals = f_keep_easy_duals && ( ! EasyCmps_SB.empty() );
-   if( ( ( IsPrimal || easy_duals ) && ( ! f_has_integer ) ) ||
-       ( ( ! IsPrimal ) && ( has_trust_region() ) ) )
+   if( needs_dual_solution() || ( easy_duals && ( ! f_has_integer ) ) )
     if( auto * cda = dynamic_cast< CDASolver * >( slv ) )
      cda->get_dual_solution( nullptr );
    // and the duals of their rows, with them the reduced costs of their
@@ -7971,7 +8032,7 @@ void MasterProblemBlock::set_t( double t )
  // fixed [see set_fixed_curvature()]
  if( z_scaled() ) {
   const double nscale = std::sqrt( t_stab );
-  const double oscale = std::sqrt( old_t );
+  const double rscale = std::sqrt( old_t ) / nscale;  // 1 if t is the same
   if( ( int( CouplingCns.size() ) == NumVars ) &&
       ( NumVars > 0 ) && CouplingCns.front().get_function() ) {
    auto cpar = open_if_needed( eNoBlck , NumVars );
@@ -7993,7 +8054,7 @@ void MasterProblemBlock::set_t( double t )
     auto lpar = open_if_needed( eNoBlck , NumVars );
     for( int i = 0 ; i < NumVars ; ++i ) {
      const auto k = DQuadFunction::Index( z_obj_idx[ i ] );
-     dqf->modify_term( k , dqf->get_linear_coefficient( k ) * oscale / nscale ,
+     dqf->modify_term( k , dqf->get_linear_coefficient( k ) * rscale ,
                        dqf->get_quadratic_coefficient( k ) , lpar );
      }
     close_if_needed( lpar , NumVars );
@@ -8324,6 +8385,520 @@ void MasterProblemBlock::load_problem( void )
  // LP/QP), this is the natural hook to trigger it.
 
  }  // end( MasterProblemBlock::load_problem )
+
+/*--------------------------------------------------------------------------*/
+/*----------------- METHODS of MasterProblemBlockSolution ------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/*--------------------------------------------------------------------------*/
+// calls f( value , element ) for each ColVariable, or RowConstraint, of the
+// Block itself, sub-Block excluded, always in the same order
+
+template< class T , class F >
+void for_each_own( const Block * block , F && f )
+{
+ auto visit = [ & f ]( const auto & groups ) {
+  for( const auto & group : groups )
+   if( group )
+    group->for_each( [ & f ]( std::conditional_t<
+                 std::is_base_of_v< Variable , T > , Variable , Constraint >
+                              & el ) {
+     if( auto t = memo_cast< T * >( & el ) )
+      f( *t );
+     } );
+  };
+
+ if constexpr( std::is_base_of_v< Variable , T > ) {
+  visit( block->get_static_variable_groups() );
+  visit( block->get_dynamic_variable_groups() );
+  }
+ else {
+  visit( block->get_static_constraint_groups() );
+  visit( block->get_dynamic_constraint_groups() );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void read_own( const Block * block , bool dual , std::vector< double > & v )
+{
+ v.clear();
+ if( dual )
+  for_each_own< RowConstraint >( block , [ & v ]( RowConstraint & c ) {
+   v.push_back( c.get_dual() ); } );
+ else
+  for_each_own< ColVariable >( block , [ & v ]( ColVariable & x ) {
+   v.push_back( x.get_value() ); } );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void write_own( const Block * block , bool dual ,
+                const std::vector< double > & v )
+{
+ // count first, so that either all is written or nothing is
+ std::size_t n = 0;
+ if( dual )
+  for_each_own< RowConstraint >( block , [ & n ]( RowConstraint & ) {
+   ++n; } );
+ else
+  for_each_own< ColVariable >( block , [ & n ]( ColVariable & ) { ++n; } );
+
+ if( n != v.size() )
+  throw( std::invalid_argument( "MasterProblemBlockSolution::write: " +
+                                std::to_string( v.size() ) +
+                                " values saved for " + std::to_string( n ) +
+                                ( dual ? " RowConstraint" : " ColVariable" )
+                                ) );
+
+ auto it = v.begin();
+ if( dual )
+  for_each_own< RowConstraint >( block , [ & it ]( RowConstraint & c ) {
+   c.set_dual( *(it++) ); } );
+ else
+  for_each_own< ColVariable >( block , [ & it ]( ColVariable & x ) {
+   x.set_value( *(it++) ); } );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void add_to( std::vector< std::vector< double > > & v ,
+             const std::vector< std::vector< double > > & w , double m )
+{
+ if( v.size() != w.size() )
+  throw( std::invalid_argument( "MasterProblemBlockSolution::sum: the two "
+                                "Solution do not hold the same parts" ) );
+ for( std::size_t i = 0 ; i < v.size() ; ++i ) {
+  if( v[ i ].size() != w[ i ].size() )
+   throw( std::invalid_argument( "MasterProblemBlockSolution::sum: the two "
+                                 "Solution have different sizes" ) );
+  for( std::size_t j = 0 ; j < v[ i ].size() ; ++j )
+   v[ i ][ j ] += m * w[ i ][ j ];
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+ }  // end( unnamed namespace )
+
+/*--------------------------------------------------------------------------*/
+
+MasterProblemBlockSolution::~MasterProblemBlockSolution()
+{
+ for( auto s : v_easy_sol )
+  delete s;
+ delete f_cfg;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool MasterProblemBlockSolution::fits( const MasterProblemBlock * mpb ) const
+{
+ if( ( ! f_num ) || ( f_num != mpb->num_components() ) ||
+     ( f_num_easy != mpb->EasyCmps.size() ) )
+  return( false );
+
+ auto easy = [ mpb ]( int k ) { return( mpb->is_easy_component( k ) ); };
+ return( std::all_of( v_easy.begin() , v_easy.end() , easy ) &&
+         std::none_of( v_hard.begin() , v_hard.end() , easy ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::choose( const MasterProblemBlock * mpb )
+{
+ using VCfg = SimpleConfiguration< std::vector< std::pair< int ,
+                                                       Configuration * > > >;
+ using MCfg = SimpleConfiguration< std::map< std::string ,
+                                             Configuration * > >;
+
+ for( auto s : v_easy_sol )
+  delete s;
+ v_easy_sol.clear();
+ v_easy.clear();
+ v_easy_cfg.clear();
+ v_hard.clear();
+ v_primal.clear();
+ v_dual.clear();
+
+ const bool hard = f_what & ( kPrimal | kDual );
+ const bool easy = f_what & ( kEasyPrimal | kEasyDual );
+ const Index n = mpb->num_components();
+
+ auto add = [ & ]( Index k , const Configuration * cfg ) {
+  if( mpb->is_easy_component( k ) ) {
+   if( easy ) {
+    v_easy.push_back( int( k ) );
+    v_easy_cfg.push_back( cfg );
+    }
+   }
+  else
+   if( hard )
+    v_hard.push_back( int( k ) );
+  };
+
+ if( auto list = dynamic_cast< const VCfg * >( f_cfg ) ) {
+  std::vector< bool > there( n , false );
+  for( const auto & [ k , cfg ] : list->f_value ) {
+   if( ( k < 0 ) || ( Index( k ) >= n ) || there[ k ] )
+    throw( std::invalid_argument( "MasterProblemBlockSolution: wrong or "
+                                  "repeated component " +
+                                  std::to_string( k ) ) );
+   there[ k ] = true;
+   add( Index( k ) , cfg );
+   }
+  }
+ else {
+  auto map = dynamic_cast< const MCfg * >( f_cfg );
+  for( Index k = 0 ; k < n ; ++k ) {
+   if( ( ! map ) || ( ! mpb->is_easy_component( k ) ) ) {
+    add( k , f_cfg );
+    continue;
+    }
+   auto it = map->f_value.find(
+           mpb->EasyCmps_SB[ mpb->component_position( k ) ]->classname() );
+   if( it == map->f_value.end() )
+    it = map->f_value.find( "*" );
+   if( it != map->f_value.end() )
+    add( k , it->second );
+   }
+  }
+
+ v_easy_sol.assign( v_easy.size() , nullptr );
+ f_num = n;
+ f_num_easy = mpb->EasyCmps.size();
+
+ }  // end( MasterProblemBlockSolution::choose )
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::read_easy( const MasterProblemBlock * mpb ,
+                                            std::size_t h )
+{
+ const auto pos = mpb->component_position( Index( v_easy[ h ] ) );
+ auto inner = mpb->EasyCmps_SB[ pos ];
+ const auto cfg = h < v_easy_cfg.size() ? v_easy_cfg[ h ] : nullptr;
+
+ // the solution is that of the inner Block, also if the master has a copy;
+ // what a Configuration of the inner Block asks for is only known to it
+ if( auto mirror = pos < mpb->EasyMirror.size() ? mpb->EasyMirror[ pos ]
+                                                : nullptr ) {
+  if( cfg || ( f_what & kEasyPrimal ) )
+   mirror->mirror_write();
+  if( cfg || ( f_what & kEasyDual ) )
+   mirror->mirror_write_duals();
+  }
+
+ auto & sol = v_easy_sol[ h ];
+ if( cfg ) {
+  if( sol )
+   sol->read( inner );
+  else {
+   // get_Solution() does not change the Configuration
+   sol = inner->get_Solution( const_cast< Configuration * >( cfg ) , false );
+   if( ! sol )
+    throw( std::invalid_argument( "MasterProblemBlockSolution::read: " +
+                                  inner->classname() + " has no Solution" ) );
+   }
+  return;
+  }
+
+ if( ! sol )
+  switch( f_what & ( kEasyPrimal | kEasyDual ) ) {
+   case( kEasyPrimal ): sol = new ColVariableSolution(); break;
+   case( kEasyDual ):   sol = new RowConstraintSolution(); break;
+   default:             sol = new ColRowSolution();
+   }
+
+ sol->read( inner );
+
+ }  // end( MasterProblemBlockSolution::read_easy )
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::write_easy( MasterProblemBlock * mpb ,
+                                             std::size_t h ) const
+{
+ if( ! v_easy_sol[ h ] )
+  return;
+
+ const auto pos = mpb->component_position( Index( v_easy[ h ] ) );
+ v_easy_sol[ h ]->write( mpb->EasyCmps_SB[ pos ] );
+
+ // the results of the master are read from its copy, if there is one
+ if( ( pos < mpb->EasyMirror.size() ) && mpb->EasyMirror[ pos ] )
+  mpb->EasyMirror[ pos ]->mirror_read();
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::read( const Block * block )
+{
+ auto mpb = dynamic_cast< const MasterProblemBlock * >( block );
+ if( ! mpb )
+  throw( std::invalid_argument( "MasterProblemBlockSolution::read: block is "
+                                "not a MasterProblemBlock" ) );
+
+ f_direction = mpb->is_direction();
+ if( ! fits( mpb ) )
+  choose( mpb );
+
+ for( bool dual : { false , true } ) {
+  if( ! ( f_what & ( dual ? kDual : kPrimal ) ) )
+   continue;
+  auto & v = dual ? v_dual : v_primal;
+  v.resize( v_hard.size() + 1 );
+  read_own( mpb , dual , v[ 0 ] );
+  for( std::size_t h = 0 ; h < v_hard.size() ; ++h )
+   read_own( mpb->HardCmps[ mpb->component_position( v_hard[ h ] ) ] , dual ,
+             v[ h + 1 ] );
+  }
+
+ for( std::size_t h = 0 ; h < v_easy.size() ; ++h )
+  read_easy( mpb , h );
+
+ }  // end( MasterProblemBlockSolution::read )
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::write( Block * block )
+{
+ auto mpb = dynamic_cast< MasterProblemBlock * >( block );
+ if( ! mpb )
+  throw( std::invalid_argument( "MasterProblemBlockSolution::write: block is "
+                                "not a MasterProblemBlock" ) );
+ if( ! f_num )  // nothing has ever been read
+  return;
+ if( ! fits( mpb ) )
+  throw( std::invalid_argument( "MasterProblemBlockSolution::write: not "
+                                "the components of the Solution" ) );
+
+ for( bool dual : { false , true } ) {
+  const auto & v = dual ? v_dual : v_primal;
+  if( ! v.empty() )
+   write_own( mpb , dual , v.front() );
+  }
+
+ for( auto k : v_hard )
+  write( mpb , Index( k ) );
+ for( std::size_t h = 0 ; h < v_easy.size() ; ++h )
+  write_easy( mpb , h );
+
+ }  // end( MasterProblemBlockSolution::write )
+
+/*--------------------------------------------------------------------------*/
+
+bool MasterProblemBlockSolution::write( MasterProblemBlock * block , Index k )
+{
+ if( ( ! fits( block ) ) || ( k >= f_num ) )
+  return( false );
+
+ const bool easy = block->is_easy_component( k );
+ const auto & names = easy ? v_easy : v_hard;
+ const auto it = std::find( names.begin() , names.end() , int( k ) );
+ if( it == names.end() )
+  return( false );
+ const auto h = std::size_t( std::distance( names.begin() , it ) );
+
+ if( easy ) {
+  write_easy( block , h );
+  return( v_easy_sol[ h ] != nullptr );
+  }
+
+ const auto pfb = block->HardCmps[ block->component_position( k ) ];
+ if( ! v_primal.empty() )
+  write_own( pfb , false , v_primal[ h + 1 ] );
+ if( ! v_dual.empty() )
+  write_own( pfb , true , v_dual[ h + 1 ] );
+ return( true );
+
+ }  // end( MasterProblemBlockSolution::write( component ) )
+
+/*--------------------------------------------------------------------------*/
+
+const Solution * MasterProblemBlockSolution::get_easy_Solution( Index k )
+ const
+{
+ const auto it = std::find( v_easy.begin() , v_easy.end() , int( k ) );
+ if( it == v_easy.end() )
+  return( nullptr );
+ return( v_easy_sol[ std::distance( v_easy.begin() , it ) ] );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::serialize( netCDF::NcGroup & group ) const
+{
+ Solution::serialize( group );
+
+ if( ! f_num )  // nothing has ever been read
+  return;
+
+ group.addDim( "MPBS_NumberComponents" , f_num );
+ group.addDim( "MPBS_NumberEasyOfAll" , f_num_easy );
+
+ auto names = [ & group ]( const std::string & what ,
+                           const std::vector< int > & v ) {
+  if( v.empty() )
+   return;
+  auto dim = group.addDim( "MPBS_Number" + what , v.size() );
+  group.addVar( "MPBS_" + what , netCDF::NcInt() , dim ).putVar( v.data() );
+  };
+ names( "Hard" , v_hard );
+ names( "Easy" , v_easy );
+
+ if( ! v_primal.empty() )
+  ::serialize< double >( group , "MPBS_Primal" , netCDF::NcDouble() ,
+                         "MPBS_PrimalStart" , v_primal );
+ if( ! v_dual.empty() )
+  ::serialize< double >( group , "MPBS_Dual" , netCDF::NcDouble() ,
+                         "MPBS_DualStart" , v_dual );
+
+ for( std::size_t h = 0 ; h < v_easy_sol.size() ; ++h )
+  if( v_easy_sol[ h ] ) {
+   auto sg = group.addGroup( "MPBS_EasySolution_" + std::to_string( h ) );
+   v_easy_sol[ h ]->serialize( sg );
+   }
+
+ }  // end( MasterProblemBlockSolution::serialize )
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::deserialize( const netCDF::NcGroup & group )
+{
+ for( auto s : v_easy_sol )
+  delete s;
+ v_easy_sol.clear();
+ v_easy_cfg.clear();
+ v_hard.clear();
+ v_easy.clear();
+ v_primal.clear();
+ v_dual.clear();
+ delete f_cfg;
+ f_cfg = nullptr;
+ f_what = 0;
+ f_num = f_num_easy = 0;
+
+ deserialize_dim( group , "MPBS_NumberComponents" , f_num , true );
+ if( ! f_num )
+  return;
+ deserialize_dim( group , "MPBS_NumberEasyOfAll" , f_num_easy , true );
+
+ auto names = [ & ]( const std::string & what , std::vector< int > & v ) {
+  auto var = group.getVar( "MPBS_" + what );
+  if( var.isNull() )
+   return;
+  v.resize( var.getDim( 0 ).getSize() );
+  var.getVar( v.data() );
+  for( auto k : v )
+   if( ( k < 0 ) || ( Index( k ) >= f_num ) )
+    throw( std::invalid_argument( "MasterProblemBlockSolution::deserialize: "
+                                  "wrong component in MPBS_" + what ) );
+  };
+ names( "Hard" , v_hard );
+ names( "Easy" , v_easy );
+
+ if( ::deserialize< double >( group , "MPBS_Primal" , "MPBS_PrimalStart" ,
+                              v_primal ) )
+  f_what |= kPrimal;
+ if( ::deserialize< double >( group , "MPBS_Dual" , "MPBS_DualStart" ,
+                              v_dual ) )
+  f_what |= kDual;
+ for( const auto * v : { & v_primal , & v_dual } )
+  if( ( ! v->empty() ) && ( v->size() != v_hard.size() + 1 ) )
+   throw( std::invalid_argument( "MasterProblemBlockSolution::deserialize: "
+                                 "wrong number of rows of values" ) );
+
+ v_easy_sol.assign( v_easy.size() , nullptr );
+ for( std::size_t h = 0 ; h < v_easy.size() ; ++h ) {
+  auto sg = group.getGroup( "MPBS_EasySolution_" + std::to_string( h ) );
+  if( ! sg.isNull() )
+   v_easy_sol[ h ] = Solution::new_Solution( sg );
+  if( ! v_easy_sol[ h ] )
+   throw( std::invalid_argument( "MasterProblemBlockSolution::deserialize: "
+                                 "no Solution of easy component " +
+                                 std::to_string( v_easy[ h ] ) ) );
+  const auto a = v_easy_sol[ h ]->adapts();
+  if( a & Modification::eModVarSet )
+   f_what |= kEasyPrimal;
+  if( a & Modification::eModCnsSet )
+   f_what |= kEasyDual;
+  }
+
+ }  // end( MasterProblemBlockSolution::deserialize )
+
+/*--------------------------------------------------------------------------*/
+
+MasterProblemBlockSolution * MasterProblemBlockSolution::clone( bool empty )
+ const
+{
+ auto sol = std::make_unique< MasterProblemBlockSolution >( f_what , f_cfg );
+ sol->f_direction = f_direction;
+ if( empty || ( ! f_num ) )
+  return( sol.release() );
+
+ sol->f_num = f_num;
+ sol->f_num_easy = f_num_easy;
+ sol->v_hard = v_hard;
+ sol->v_easy = v_easy;
+ sol->v_primal = v_primal;
+ sol->v_dual = v_dual;
+ sol->v_easy_sol.assign( v_easy_sol.size() , nullptr );
+ for( std::size_t h = 0 ; h < v_easy_sol.size() ; ++h )
+  if( v_easy_sol[ h ] )
+   sol->v_easy_sol[ h ] = v_easy_sol[ h ]->clone();
+ return( sol.release() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+MasterProblemBlockSolution * MasterProblemBlockSolution::scale(
+                                                      double factor ) const
+{
+ std::unique_ptr< MasterProblemBlockSolution > sol( clone() );
+ for( auto * v : { & sol->v_primal , & sol->v_dual } )
+  for( auto & row : *v )
+   for( auto & el : row )
+    el *= factor;
+ for( auto & s : sol->v_easy_sol )
+  if( s ) {
+   auto scaled = s->scale( factor );
+   delete s;
+   s = scaled;
+   }
+ return( sol.release() );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::sum( const Solution * solution ,
+                                      double multiplier )
+{
+ auto other = dynamic_cast< const MasterProblemBlockSolution * >( solution );
+ if( ! other )
+  throw( std::invalid_argument( "MasterProblemBlockSolution::sum: solution "
+                                "is not a MasterProblemBlockSolution" ) );
+ if( ( v_hard != other->v_hard ) || ( v_easy != other->v_easy ) )
+  throw( std::invalid_argument( "MasterProblemBlockSolution::sum: the two "
+                                "Solution have different components" ) );
+
+ add_to( v_primal , other->v_primal , multiplier );
+ add_to( v_dual , other->v_dual , multiplier );
+ for( std::size_t h = 0 ; h < v_easy_sol.size() ; ++h )
+  if( v_easy_sol[ h ] && other->v_easy_sol[ h ] )
+   v_easy_sol[ h ]->sum( other->v_easy_sol[ h ] , multiplier );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void MasterProblemBlockSolution::print( std::ostream & output ) const
+{
+ output << "MasterProblemBlockSolution [" << this << "]: what " << f_what
+        << ", " << v_hard.size() << " hard and " << v_easy.size()
+        << " easy components of " << f_num;
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- End File MasterProblemBlock.cpp ------------------*/

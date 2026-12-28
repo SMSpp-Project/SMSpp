@@ -28,7 +28,8 @@ NAME = AbstractBlock_test BlockLock_test Concurrency_test AbstractPath_test \
 	Solution_test PolyhedralFunctionBlock_unit_test Modification_test \
 	PolyhedralFunction_unit_test LagBFunction_unit_test \
 	BendersBFunction_unit_test BranchingRule_unit_test Misc_unit_test \
-	NetCDF_test MasterProblemBlock_unit_test
+	NetCDF_test MasterProblemBlock_unit_test \
+	MasterProblemBlockSolution_unit_test
 
 # basic directory
 DIR = .
@@ -155,6 +156,10 @@ $(DIR)/PolyhedralFunctionBlock_unit_test: $(MOBJ) \
 $(DIR)/MasterProblemBlock_unit_test: $(MOBJ) $(DIR)/tests_MasterProblemBlock.o
 	$(CC) -o $@ $(DIR)/tests_MasterProblemBlock.o $(MOBJ) $(MLIB) $(SW)
 
+$(DIR)/MasterProblemBlockSolution_unit_test: $(MOBJ) \
+	$(DIR)/tests_MasterProblemBlockSolution.o
+	$(CC) -o $@ $(DIR)/tests_MasterProblemBlockSolution.o $(MOBJ) $(MLIB) $(SW)
+
 $(DIR)/Modification_test: $(MOBJ) $(DIR)/tests_Modification.o
 	$(CC) -o $@ $(DIR)/tests_Modification.o $(MOBJ) $(MLIB) $(SW)
 
@@ -247,6 +252,10 @@ $(DIR)/tests_PolyhedralFunctionBlock.o: \
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_MasterProblemBlock.o: $(DIR)/tests_MasterProblemBlock.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/tests_MasterProblemBlockSolution.o: \
+	$(DIR)/tests_MasterProblemBlockSolution.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_Modification.o: $(DIR)/tests_Modification.cpp $(MH)

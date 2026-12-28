@@ -159,6 +159,13 @@ smspp_install(MasterProblemBlock_unit_test)
 add_test(NAME MasterProblemBlock_unit_test
          COMMAND MasterProblemBlock_unit_test)
 
+add_executable(MasterProblemBlockSolution_unit_test
+               tests_MasterProblemBlockSolution.cpp)
+target_link_libraries(MasterProblemBlockSolution_unit_test PRIVATE SMS++::SMS++)
+smspp_install(MasterProblemBlockSolution_unit_test)
+add_test(NAME MasterProblemBlockSolution_unit_test
+         COMMAND MasterProblemBlockSolution_unit_test)
+
 add_executable(Modification_test tests_Modification.cpp)
 target_link_libraries(Modification_test PRIVATE SMS++::SMS++)
 smspp_install(Modification_test)

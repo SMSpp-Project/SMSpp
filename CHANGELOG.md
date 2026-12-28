@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BranchAndXSolver` does) can tell what has produced it; by default the
   solution of the relaxation if `has_true_var_solution()`, none otherwise
 
+- `MasterProblemBlockSolution`, the `Solution` of a `MasterProblemBlock`,
+  which `MasterProblemBlock::get_Solution()` now returns: the primal and/or
+  the dual solution of the master itself, of the hard components and of the
+  easy ones, all or some, the latter with the `Solution` for any `Block` or
+  with one chosen by a `Configuration` of their own; it can also write one
+  component at a time (`MasterProblemBlockSolution_unit_test`)
+
+- `MasterProblemBlock::get_objective_shift()`, the constant between the
+  `Objective` of the primal form and the value of the stabilized model, for
+  whoever sets the cutoffs of its `Solver`; `needs_dual_solution()`, whether
+  the results of the master need the dual solution; and `set_reference()`
+  with the parameter t as well, which writes once what depends on both the
+  stability centre and t (`MasterProblemBlock_unit_test`)
+
 - `MasterProblemBlock::get_model_values()`, the value at a point of the model
   of each component, that of its rows and of its lower bound, and the total
   one, as opposed to those of `get_FiBLambda()`, which are what the solution
@@ -611,6 +625,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issued inside a `VariableGroupMod`, as that of a range already was
 
 ### Changed
+
+- `MasterProblemBlock::get_aggregated_alpha()` of the dual form with the
+  proximal stabilization sums the errors of the rows, as with the other ones,
+  rather than reading the total out of the value that the `Solver` gives to
+  the `Objective`, hence it is that of the solution that is in the `Block`,
+  also after another one is written there; with an empty bundle it is then
+  the error of the fictitious lower bounds
+  (`MasterProblemBlockSolution_unit_test`)
 
 - `MasterProblemBlock::sensitivity_analysis()` fills a `Sensitivity`, or the
   parts of it that are asked for and that the solution alone gives, for both

@@ -89,7 +89,17 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   netCDF round trip of the vertical flags.
 - `MasterProblemBlock_unit_test` covers the `Objective` of the primal master
   problem of a `MasterProblemBlock`, which has the right coefficients after
-  each change of the data, for each stabilization and form.
+  each change of the data, for each stabilization and form, and whose value
+  is that of the stabilized model plus `get_objective_shift()`; and the
+  stability centre and t changed together, which gives the same master as
+  one after the other, writing each coefficient once.
+- `MasterProblemBlockSolution_unit_test` covers the `Solution` of a
+  `MasterProblemBlock` in both forms, with easy components that are in the
+  master as they are or through a copy: all that the master gives is again
+  what it was once a saved solution is written back, also out of a clone, a
+  sum or a netCDF file, for each type of `Configuration`, and one component
+  at a time. With the name of a `Solver` as argument the solutions are those
+  it finds rather than arbitrary ones.
 - `PolyhedralFunctionBlock_unit_test` covers the size variable of a
   `PolyhedralFunctionBlock`, given before or after its abstract
   representation exists and kept in step by a change of the global scale,

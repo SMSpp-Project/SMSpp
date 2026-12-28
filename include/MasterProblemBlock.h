@@ -271,6 +271,9 @@ class PolyhedralFunctionBlock;
 
 class MasterProblemBlock : public Block {
 
+ friend class MasterProblemBlockSolution;
+              ///< it reads and writes the parts of the master problem
+
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -858,6 +861,79 @@ class MasterProblemBlock : public Block {
  [[nodiscard]] Block * get_easy_component( int k ) const;
 
 /*--------------------------------------------------------------------------*/
+ /// returns a Solution holding what is asked of the solution of the MP
+ /** Returns a MasterProblemBlockSolution [see], whose read() saves what the
+  * Solver of the MP has written in the Block, and whose write() puts it back
+  * whatever has been written over it since. What it holds is decided by an
+  * int and a Configuration *, which are
+  *
+  * - the two of \p solc, if it is a
+  *   SimpleConfiguration< std::pair< int , Configuration * > >;
+  *
+  * - the value of \p solc and nullptr, if it is a SimpleConfiguration< int >;
+  *
+  * - those of the f_solution_Configuration of the BlockConfig, if any, if
+  *   \p solc is nullptr, and 15 and nullptr, i.e., everything, if there is
+  *   none; any other type of Configuration is an error.
+  *
+  * The int is coded bit-wise:
+  *
+  * - bit 0 (& 1): the primal solution of the master itself and of the Block
+  *   of the hard components;
+  *
+  * - bit 1 (& 2): their dual solution;
+  *
+  * - bit 2 (& 4): the primal solution of the easy components;
+  *
+  * - bit 3 (& 8): their dual solution, with which come the reduced costs of
+  *   their ColVariable, as the dual values of the bounds.
+  *
+  * The easy components are Block of any kind, each with its own idea of what
+  * a Configuration for its Solution is, while whoever drives the MP may only
+  * know that it wants the primal solution, the dual one or both. Hence the
+  * Configuration * says
+  *
+  * - if it is nullptr, that the Solution of each easy component is the one
+  *   for any Block, a ColVariableSolution, a RowConstraintSolution or a
+  *   ColRowSolution, according to bits 2 and 3;
+  *
+  * - if it is a SimpleConfiguration< std::vector< std::pair< int ,
+  *   Configuration * > > >, the components to be saved, by their index
+  *   among all those of the MP, the others not being so, and the
+  *   Configuration for the Solution of each easy one; that of a hard one is
+  *   ignored, and the master itself is always saved if the bits say so;
+  *
+  * - if it is a SimpleConfiguration< std::map< std::string ,
+  *   Configuration * > >, the Configuration of the easy components by the
+  *   classname() of their inner Block, "*" being for those with no entry of
+  *   their own; an easy component with neither is not saved;
+  *
+  * - otherwise, the Configuration of all the easy components.
+  *
+  * With a Configuration of its own the Solution of an easy component is
+  * what get_Solution() of its inner Block returns with it, which decides by
+  * itself if the primal and the dual solution are there: bits 2 and 3 only
+  * say that the component is to be saved, if either is set. It may take less
+  * space than that for any Block, or not have all that is needed, as the
+  * reduced costs. nullptr in the vector or in the map is as nullptr in place
+  * of them.
+  *
+  * The Solution for any Block needs the abstract representation. The
+  * ColVariable of an easy component are always there, since the coupling
+  * part of the MP is written on them, while its Constraint only are if the
+  * Solver of the MP, or anybody else, has generated them. If they are not
+  * the dual solution that is saved is empty, as it is that of a Block that
+  * has none, which cannot be told from it [see
+  * Block::generate_abstract_constraints()]: with a Solver that does not use
+  * the abstract representation a Configuration for the component is needed.
+  *
+  * The hosted Block [see set_hosted_Block()] is not a component, and is not
+  * saved. */
+
+ [[nodiscard]] Solution * get_Solution( Configuration * solc = nullptr ,
+                                        bool emptys = true ) override;
+
+/*--------------------------------------------------------------------------*/
  /// writes back into the k-th easy component the last solution of the MP
  /** The sub-Block of an easy component is a Block of the model, which the
   * Solver of the MP writes its solution into after each solve, but which
@@ -1238,10 +1314,11 @@ class MasterProblemBlock : public Block {
   * F( x_bar ) - LB of the global lower bound row with its multiplier r, the
   * slacks at x_bar of the box and of the linear constraints with their
   * multipliers and the part of the easy components, and divides by
-  * aggregate_mass(), save under #kProximal, where it is read from the
-  * objective of the master; in the primal MP it is < z* , d* > - ( lambda
-  * v* + r ( LB - F( x_bar ) ) ) / aggregate_mass(), the same normalized
-  * error as z* of get_z_vector(). Meaningful only after solve_master(). */
+  * aggregate_mass(); in the primal MP it is < z* , d* > - ( lambda v* + r (
+  * LB - F( x_bar ) ) ) / aggregate_mass(), the same normalized error as z*
+  * of get_z_vector(). All of it is read from the values of the Variable, or
+  * from the multipliers, that are in the Block. Meaningful only after
+  * solve_master(). */
 
  [[nodiscard]] double get_aggregated_alpha( int k = -1 ) const;
 
@@ -1728,6 +1805,17 @@ class MasterProblemBlock : public Block {
 
  void set_reference( const std::vector< double > & x_bar ,
                      const std::vector< double > & F_at_x_bar );
+
+/*--------------------------------------------------------------------------*/
+ /// set the reference and the parameter t of the stabilization together
+ /** As set_reference( x_bar , F_at_x_bar ) and set_t( t ) one after the
+  * other, but what depends on both the stability centre and t (the linear
+  * coefficients of the Objective in the iterate form, the box with the trust
+  * region) is written only once. This is for whoever changes both between
+  * two solutions of the master problem. */
+
+ void set_reference( const std::vector< double > & x_bar ,
+                     const std::vector< double > & F_at_x_bar , double t );
 
 /*--------------------------------------------------------------------------*/
  /// lower-level: set the per-component reference value F_k( x_bar )
@@ -2320,6 +2408,56 @@ class MasterProblemBlock : public Block {
  void set_improvement_cutoff( double eps ) { f_impr_eps = eps; }
 
 /*--------------------------------------------------------------------------*/
+ /// the difference between the Objective and the stabilized model
+ /** The Objective of the primal master problem, comprised those of its
+  * sub-Block, i.e., what a Solver optimizes, is at every point the value of
+  * the model there (that of the linear part, of the quadratic 0-th component
+  * and of the components) plus the stabilization, plus the constant that
+  * this method returns, since
+  *
+  * - in the iterate form [see set_v2_form()] the proximal term is written
+  *   without its constant: \f$ - \| \bar{x} \|^2 / ( 2 t ) \f$, or 0 with the
+  *   trust region or no stabilization;
+  *
+  * - in the displacement form the value of the model is the difference with
+  *   that of the function at the stability centre: \f$ - ( b \bar{x} +
+  *   \sum_j \rho_j \bar{x}_j^2 / 2 + \sum_k F_k( \bar{x} ) ) \f$, the sum
+  *   over the hard components.
+  *
+  * Whoever has a value of the function, say one for the cutoffs of the
+  * Solver of the master problem (dblLwCutOff, dblUpCutOff), adds this to it
+  * to have one of the Objective. The constant of the 0-th component, that
+  * the master problem does not know, is in neither. This only depends on
+  * what the master problem has been given, not on its solution. The
+  * Objective of the dual form, and that of the pure level stabilization
+  * after its initial one [see has_initial_level_objective()], are not of
+  * this kind, and NaN is returned. */
+
+ [[nodiscard]] double get_objective_shift( void ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// whether the results of the master problem need its dual solution
+ /** Returns true if the dual solution has to be written in the
+  * MasterProblemBlock [see CDASolver::get_dual_solution()], besides the
+  * primal one, before asking for the results of the master problem (the
+  * step, the multipliers of the linearizations, the aggregated ones, ...):
+  *
+  * - in the primal form the multipliers of the linearizations are the dual
+  *   values of their constraints; with integer coordinates [see
+  *   set_integer()] there is none, and those results are not available;
+  *
+  * - in the dual form with the trust region there is no z to give the step
+  *   with, which is the dual value of the coupling rows [see
+  *   get_d_vector()].
+  *
+  * The dual values of the easy components are another matter: whoever wants
+  * them needs the dual solution whatever this says. */
+
+ [[nodiscard]] bool needs_dual_solution( void ) const {
+  return( IsPrimal ? ! f_has_integer : has_trust_region() );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// solve the Master Problem by triggering compute() on the inner Solver
  /** Forwards to the compute() method of the first Solver registered to
   * MasterProblemBlock through register_Solver(); throws std::logic_error if no
@@ -2736,6 +2874,35 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PROTECTED METHODS ----------------------------*/
 /*--------------------------------------------------------------------------*/
+ /// how many components there are, and the position of the k-th in its kind
+ /** The components are numbered all together, the easy and the hard ones in
+  * the order they have been given to configure(); the position of the k-th
+  * one is among the easy ones, or among the hard ones, according to what it
+  * is. */
+
+ [[nodiscard]] Index num_components( void ) const {
+  return( IsEasyCmp.empty() ? HardCmps.size() : IsEasyCmp.size() );
+  }
+
+ [[nodiscard]] bool is_easy_component( Index k ) const {
+  return( ( k < IsEasyCmp.size() ) && IsEasyCmp[ k ] );
+  }
+
+ [[nodiscard]] Index component_position( Index k ) const {
+  return( IsEasyCmp.empty() ? k
+                            : std::count( IsEasyCmp.begin() ,
+                                          IsEasyCmp.begin() + k ,
+                                          bool( IsEasyCmp[ k ] ) ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the value of the i-th Lagrangian term of the k-th easy component
+ /** Computed at the values of the ColVariable that are in the master [see
+  * easy_var()], whatever is in those of the inner Block. */
+
+ [[nodiscard]] double easy_term_value( Index k , Index i ) const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the Block that is in the master for the k-th easy component
  /** Its sized copy if it has one [see EasyMirror], else its inner Block. */
 
@@ -3987,6 +4154,196 @@ class MasterProblemModelValueSolver
  virtual void get_model_values( std::vector< double > & v ) = 0;
 
  };  // end( class MasterProblemModelValueSolver )
+
+/*--------------------------------------------------------------------------*/
+/*------------------- CLASS MasterProblemBlockSolution ---------------------*/
+/*--------------------------------------------------------------------------*/
+/// a Solution of a MasterProblemBlock, or some parts of it
+/** The Solution that MasterProblemBlock::get_Solution() returns: see there
+ * for what it may hold, and how it is told. It has
+ *
+ * - the values of the ColVariable and/or the dual values of the
+ *   RowConstraint of the master itself, and of the PolyhedralFunctionBlock
+ *   of the hard components chosen;
+ *
+ * - the Solution of the inner Block of each easy component chosen.
+ *
+ * An easy component may be in the master through a copy of its inner Block
+ * [see MasterProblemBlock::use_easy_mirrors()]: read() brings the solution
+ * of the copy into the inner Block, and the Solution, with its
+ * Configuration, is always that of the latter.
+ *
+ * As the results of the MP are read from the values that are in the Block,
+ * they are those of the solution that write() has put there, provided that
+ * all of it had been saved and that the MP, with its reference, is the same;
+ * those that come from the Solver, i.e., get_master_objective_value() and
+ * get_master_bound(), are of its last compute() in any case. */
+
+class MasterProblemBlockSolution : public Solution
+{
+/*--------------------------------------------------------------------------*/
+/*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ public:
+
+ using Index = Block::Index;
+
+ /// what may be saved, coded bit-wise
+ enum what_type {
+  kPrimal = 1 ,      ///< primal solution of the master and hard components
+  kDual = 2 ,        ///< dual solution of the master and hard components
+  kEasyPrimal = 4 ,  ///< primal solution of the easy components
+  kEasyDual = 8 ,    ///< dual solution of the easy components
+  kAll = 15          ///< everything
+  };
+
+/*--------------------------------------------------------------------------*/
+ /// constructor: \p what and \p cfg as in MasterProblemBlock::get_Solution()
+ /** The Solution keeps a copy of its own of \p cfg. */
+
+ explicit MasterProblemBlockSolution( int what = kAll ,
+                                      const Configuration * cfg = nullptr )
+  : Solution() , f_what( what ) , f_cfg( cfg ? cfg->clone() : nullptr ) {}
+
+ MasterProblemBlockSolution( const MasterProblemBlockSolution & ) = delete;
+
+ MasterProblemBlockSolution & operator=( const MasterProblemBlockSolution & )
+  = delete;
+
+ ~MasterProblemBlockSolution() override;
+
+/*--------------------------------------------------------------------------*/
+ /// deserialize the Solution out of what serialize() has written
+ /** The Configuration is not in the file: the Solution then has the
+  * components it was saved with. */
+
+ void deserialize( const netCDF::NcGroup & group ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// saves the parts of the solution of the MasterProblemBlock it holds
+ /** Which components are saved is decided the first time, and again if the
+  * number of components of the MasterProblemBlock has changed, or which of
+  * them are easy. */
+
+ void read( const Block * block ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// writes all that is saved into the MasterProblemBlock
+
+ void write( Block * block ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// writes only what is saved of the \p k-th component, among all of them
+ /** Returns false, having written nothing, if nothing is saved of it. Meant
+  * for whoever is asked for the components one at a time. */
+
+ bool write( MasterProblemBlock * block , Index k );
+
+/*--------------------------------------------------------------------------*/
+ /// serialize the Solution into a netCDF::NcGroup, with the format
+ /** - the dimension "MPBS_NumberComponents", the number of components of the
+  *   MasterProblemBlock;
+  *
+  * - the dimension "MPBS_NumberEasyOfAll", how many of them are easy;
+  *
+  * - the dimension "MPBS_NumberHard" and the variable "MPBS_Hard", of type
+  *   netCDF::NcInt and indexed over it, the indices of the hard components
+  *   that are saved; both optional, none being saved if they are not there;
+  *
+  * - the variables "MPBS_Primal" and "MPBS_PrimalStart", a matrix with rows
+  *   of different length [see serialize() in SMSTypedefs.h]: the first row
+  *   has the values of the ColVariable of the master, and the others those
+  *   of the hard components in "MPBS_Hard"; optional, as the next ones;
+  *
+  * - the variables "MPBS_Dual" and "MPBS_DualStart", the same for the dual
+  *   values of the RowConstraint;
+  *
+  * - the dimension "MPBS_NumberEasy" and the variable "MPBS_Easy", as above
+  *   for the easy components, and for the h-th of them the group
+  *   "MPBS_EasySolution_<h>" with its Solution. */
+
+ void serialize( netCDF::NcGroup & group ) const override;
+
+/*--------------------------------------------------------------------------*/
+
+ MasterProblemBlockSolution * scale( double factor ) const override;
+
+ void sum( const Solution * solution , double multiplier ) override;
+
+ MasterProblemBlockSolution * clone( bool empty = false ) const override;
+
+/*--------------------------------------------------------------------------*/
+ /// what is saved, coded as in what_type
+
+ [[nodiscard]] int get_what( void ) const { return( f_what ); }
+
+ /// the Solution of the \p k-th component, nullptr if it is hard or not saved
+
+ [[nodiscard]] const Solution * get_easy_Solution( Index k ) const;
+
+/*--------------------------------------------------------------------------*/
+/*-------------------- PROTECTED PART OF THE CLASS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ protected:
+
+ void print( std::ostream & output ) const override;
+
+/*--------------------------------------------------------------------------*/
+/*---------------------- PRIVATE PART OF THE CLASS -------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ private:
+
+ /// whether what choose() has decided is good for \p mpb
+
+ [[nodiscard]] bool fits( const MasterProblemBlock * mpb ) const;
+
+ /// decides which components are saved, and with which Configuration
+
+ void choose( const MasterProblemBlock * mpb );
+
+ /// saves the h-th easy component of v_easy
+
+ void read_easy( const MasterProblemBlock * mpb , std::size_t h );
+
+ /// writes the h-th easy component of v_easy
+
+ void write_easy( MasterProblemBlock * mpb , std::size_t h ) const;
+
+/*--------------------------------------------------------------------------*/
+
+ int f_what;                   ///< what is saved [see what_type]
+
+ const Configuration * f_cfg;  ///< which components, and how; owned
+
+ Index f_num = 0;              ///< number of components, 0 if not chosen yet
+
+ Index f_num_easy = 0;         ///< number of those that are easy
+
+ std::vector< int > v_hard;    ///< indices of the hard components saved
+
+ std::vector< int > v_easy;    ///< indices of the easy components saved
+
+ std::vector< const Configuration * > v_easy_cfg;
+ ///< the Configuration of the Solution of each of v_easy, inside f_cfg;
+ ///< empty if the Solution has been deserialized
+
+ std::vector< Solution * > v_easy_sol;
+ ///< the Solution of each of v_easy, owned
+
+ std::vector< std::vector< double > > v_primal;
+ ///< the values of the ColVariable of the master, then of each of v_hard
+
+ std::vector< std::vector< double > > v_dual;
+ ///< the dual values of the RowConstraint of the master and of v_hard
+
+/*--------------------------------------------------------------------------*/
+
+ SMSpp_insert_in_factory_h;
+
+ };  // end( class( MasterProblemBlockSolution ) )
 
 /** @} end( group( MasterProblemBlock_CLASSES ) ) --------------------------*/
 
