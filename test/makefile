@@ -29,7 +29,13 @@ NAME = AbstractBlock_test BlockLock_test Concurrency_test AbstractPath_test \
 	PolyhedralFunction_unit_test LagBFunction_unit_test \
 	BendersBFunction_unit_test BranchingRule_unit_test Misc_unit_test \
 	NetCDF_test MasterProblemBlock_unit_test \
-	MasterProblemBlockSolution_unit_test Runner_test RunnerPosix_test
+	MasterProblemBlockSolution_unit_test Runner_test
+
+# the test of the runner under POSIX only, as in CMake, on the condition by
+# which lib/makefile chooses the source of the runner
+ifneq ($(OS),Windows_NT)
+NAME += RunnerPosix_test
+endif
 
 # basic directory
 DIR = .
