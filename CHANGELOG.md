@@ -18,6 +18,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invalidates the signature); `FindGUROBI` uses it, and so does `FindMOSEK`
   of MILPSolver
 
+- `SMSppRunner` (`include/details/SMSppRunner.h`), which runs an external
+  command with no shell, the arguments as a vector and an explicit
+  environment, the standard input from the null device and the two
+  outputs merged and given to the caller as they come, in a group of
+  processes of its own (a Job Object on Windows), ended with all its
+  processes at a timeout (`SIGTERM`, then `SIGKILL` after a grace) or when
+  a function of the caller asks it to stop, and when its leader ends;
+  under POSIX by `posix_spawn()`, with no descriptor of the program but the
+  standard ones (by `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, by
+  `posix_spawn_file_actions_addclosefrom_np()` where the C library has it,
+  found at run time, else by closing those that are open), and with no
+  handler of `SIGCHLD`, as `waitid()` is asked every 10 ms; on Windows by
+  `CreateProcessW()`, suspended until it is in the job, which only the
+  handles of its streams reach. `search_path()` finds an executable in
+  the `PATH`. `Runner_test` and, under POSIX, `RunnerPosix_test` (also
+  with `SMSpp_RUNNER_CLOSE` 1 and 2, the two ways of closing that a recent
+  glibc never takes) check it
+
 - the first line of each table of the plugins, `@core` followed by the
   version and the build identifier of the core that has written it, which
   `SMSpp_core_identity()` gives; `SMSpp_load_plugin()` reads a table only

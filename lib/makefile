@@ -73,6 +73,8 @@ SMS++OBJ = $(SMS++SDR)/obj/AbstractBlock.o \
 	$(SMS++SDR)/obj/SMSFactoryDir.o \
 	$(SMS++SDR)/obj/SMSFactoryId.o \
 	$(SMS++SDR)/obj/SMSnetCDF.o \
+	$(SMS++SDR)/obj/SMSppRunner.o \
+	$(if $(SMSppRUNNERCLOSE),$(SMS++SDR)/obj/SMSppRunnerClose.o) \
 	$(SMS++SDR)/obj/Solver.o \
 	$(SMS++SDR)/obj/Solution.o \
 	$(SMS++SDR)/obj/ThinComputeInterface.o \
@@ -128,6 +130,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/SMSFactoryDir.h \
 	$(SMS++SDR)/include/SMSFactoryId.h \
 	$(SMS++SDR)/include/SMSnetCDF.h \
+	$(SMS++SDR)/include/details/SMSppRunner.h \
 	$(SMS++SDR)/include/SMSStreams.h \
 	$(SMS++SDR)/include/SMSTerminate.h \
 	$(SMS++SDR)/include/SMSTypedefs.h \
@@ -258,6 +261,34 @@ else ifeq ($(shell uname -s),Darwin)
 else
     SMSppFACTORYID = elf
 endif
+
+# the runner of the external commands: a Job Object on Windows,
+# posix_spawn() elsewhere, which keeps the descriptors of the program out of
+# the command by POSIX_SPAWN_CLOEXEC_DEFAULT on macOS, by the actions of
+# closing otherwise [see details/SMSppRunner.h]
+ifeq ($(OS),Windows_NT)
+    SMSppRUNNER = windows
+    SMSppRUNNERCLOSE =
+else ifeq ($(shell uname -s),Darwin)
+    SMSppRUNNER = posix
+    SMSppRUNNERCLOSE = cloexec
+else
+    SMSppRUNNER = posix
+    SMSppRUNNERCLOSE = list
+endif
+
+$(SMS++SDR)/obj/SMSppRunner.o: \
+	$(SMS++SDR)/src/SMSppRunner-$(SMSppRUNNER).cpp \
+	$(SMS++SDR)/include/details/SMSppRunner.h \
+	$(SMS++SDR)/include/details/SMSppRunnerClose.h
+	$(CC) -c $(SMS++SDR)/src/SMSppRunner-$(SMSppRUNNER).cpp -o $@ \
+	$(SMS++INC) $(SW)
+
+$(SMS++SDR)/obj/SMSppRunnerClose.o: \
+	$(SMS++SDR)/src/SMSppRunnerClose-$(SMSppRUNNERCLOSE).cpp \
+	$(SMS++SDR)/include/details/SMSppRunnerClose.h
+	$(CC) -c $(SMS++SDR)/src/SMSppRunnerClose-$(SMSppRUNNERCLOSE).cpp \
+	-o $@ $(SMS++INC) $(SW)
 
 $(SMS++SDR)/obj/SMSFactoryId.o: \
 	$(SMS++SDR)/src/SMSFactoryId-$(SMSppFACTORYID).cpp \

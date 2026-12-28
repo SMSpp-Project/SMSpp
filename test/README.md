@@ -214,15 +214,27 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   name a class gives its plugin, so that a table that names the classes
   with a plugin that does not exist makes the factories throw
   `std::runtime_error` if it comes first and is passed over if it comes
-  after [see `SMSFactory.h`].
+  after; also that the table begins with the line `@core` of its core, and
+  that a table of another version or build of the core makes the factories
+  throw, while one whose core is not known, or with no such line, is read
+  [see `SMSFactory.h`].
 - `ClassMap_test` puts in a directory of `SMSpp_PLUGIN_PATH` a map of
   classes of modules that are not there, and checks the line that
   `SMSpp_resolve_class()` writes when a program of the build tree asks for
   them (as a `Block`, as a `Solver`, in a netCDF file and twice): for a
-  module that is not built, for a target that a built module lacks, and
-  under the channels apt, vcpkg, conda and Homebrew, for a module with and
-  without packages; a class that the map has not, and `has_Solver()`, write
-  nothing [see `SMSFactory.h`].
+  module that is not built, for a target that a built module lacks (also in
+  the installation of INSTALL.sh, by the row `install+externals`), and
+  under the channels apt, vcpkg, conda, Homebrew, Nix, xmake and one with no
+  row, for a module with and without packages; a class that the map has
+  not, and `has_Solver()`, write nothing [see `SMSFactory.h`].
+- `Runner_test` runs itself by `SMSppRunner` and checks the exit code, the
+  two outputs merged, the environment given, the null device as the input,
+  the timeout and the stop of a command that sleeps or that writes without
+  pause, a program that is not there and an exception of the function of
+  the output; `RunnerPosix_test`, under POSIX, that a descriptor of the
+  program does not reach the command, that a process left behind in its
+  group does not hold the runner, and the signal that ends a command, also
+  with `SMSpp_RUNNER_CLOSE` 1 and 2 [see `details/SMSppRunner.h`].
 
 These are built and run through CMake / ctest, or built by `make` here
 (`makefile` for those made of a `tests_*.cpp`, `makefile-Module` for

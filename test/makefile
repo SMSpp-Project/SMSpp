@@ -29,7 +29,7 @@ NAME = AbstractBlock_test BlockLock_test Concurrency_test AbstractPath_test \
 	PolyhedralFunction_unit_test LagBFunction_unit_test \
 	BendersBFunction_unit_test BranchingRule_unit_test Misc_unit_test \
 	NetCDF_test MasterProblemBlock_unit_test \
-	MasterProblemBlockSolution_unit_test
+	MasterProblemBlockSolution_unit_test Runner_test RunnerPosix_test
 
 # basic directory
 DIR = .
@@ -180,6 +180,12 @@ $(DIR)/Misc_unit_test: $(MOBJ) $(DIR)/tests_Misc.o
 
 $(DIR)/NetCDF_test: $(MOBJ) $(DIR)/tests_NetCDF.o
 	$(CC) -o $@ $(DIR)/tests_NetCDF.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/Runner_test: $(MOBJ) $(DIR)/tests_Runner.o
+	$(CC) -o $@ $(DIR)/tests_Runner.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/RunnerPosix_test: $(MOBJ) $(DIR)/tests_RunnerPosix.o
+	$(CC) -o $@ $(DIR)/tests_RunnerPosix.o $(MOBJ) $(MLIB) $(SW)
 # dependencies: every .o from its .cpp + every recursively included .h- - - -
 
 # include directives
@@ -277,6 +283,12 @@ $(DIR)/tests_Misc.o: $(DIR)/tests_Misc.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_NetCDF.o: $(DIR)/tests_NetCDF.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/tests_Runner.o: $(DIR)/tests_Runner.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/tests_RunnerPosix.o: $(DIR)/tests_RunnerPosix.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 # distclean target- - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 

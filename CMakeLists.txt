@@ -228,6 +228,23 @@ else ()
     endif ()
 endif ()
 
+# The runner of the external commands [see details/SMSppRunner.h]: a Job
+# Object on Windows, posix_spawn() elsewhere, which keeps the descriptors of
+# the program out of the command by POSIX_SPAWN_CLOEXEC_DEFAULT where it has
+# it (macOS), by the actions of closing otherwise.
+if (WIN32)
+    target_sources(${modName} PRIVATE src/SMSppRunner-windows.cpp)
+else ()
+    target_sources(${modName} PRIVATE src/SMSppRunner-posix.cpp)
+    check_cxx_symbol_exists(POSIX_SPAWN_CLOEXEC_DEFAULT spawn.h
+            SMSpp_HAVE_SPAWN_CLOEXEC_DEFAULT)
+    if (SMSpp_HAVE_SPAWN_CLOEXEC_DEFAULT)
+        target_sources(${modName} PRIVATE src/SMSppRunnerClose-cloexec.cpp)
+    else ()
+        target_sources(${modName} PRIVATE src/SMSppRunnerClose-list.cpp)
+    endif ()
+endif ()
+
 # When using target_include_directories(), PUBLIC means that any targets
 # that link to this target also need that include directory.
 # Other options are PRIVATE (only affect the current target, not dependencies),

@@ -205,6 +205,27 @@ add_test(NAME Misc_unit_test
          COMMAND Misc_unit_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+# The runner of the external commands, which runs the test itself [see
+# tests_Runner.cpp], and under POSIX its descriptors, the processes left in
+# its group and its signals, also with the two ways of closing the
+# descriptors that a recent glibc never takes [see SMSppRunnerClose.h].
+add_executable(Runner_test tests_Runner.cpp)
+target_link_libraries(Runner_test PRIVATE SMS++::SMS++)
+smspp_install(Runner_test)
+add_test(NAME Runner_test
+         COMMAND Runner_test)
+if (NOT WIN32)
+    add_executable(RunnerPosix_test tests_RunnerPosix.cpp)
+    target_link_libraries(RunnerPosix_test PRIVATE SMS++::SMS++)
+    smspp_install(RunnerPosix_test)
+    foreach (_close "" 1 2)
+        add_test(NAME RunnerPosix_test${_close}
+                 COMMAND RunnerPosix_test)
+        set_tests_properties(RunnerPosix_test${_close} PROPERTIES
+                ENVIRONMENT "SMSpp_RUNNER_CLOSE=${_close}")
+    endforeach ()
+endif ()
+
 add_executable(NetCDF_test tests_NetCDF.cpp)
 target_link_libraries(NetCDF_test PRIVATE SMS++::SMS++)
 smspp_install(NetCDF_test)
