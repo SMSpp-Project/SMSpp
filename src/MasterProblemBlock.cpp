@@ -296,8 +296,6 @@ void MasterProblemBlock::clear()
  EasyCmps_Father.clear();
  EasyCmps_SB.clear();
  EasyGivenLambda.clear();
- EasyPrimal.clear();
- EasyDual.clear();
  EasyObjVars.clear();
  EasyObjCoeffs.clear();
  HardCmps.clear();
@@ -2406,30 +2404,6 @@ Solution * MasterProblemBlock::get_Solution( Configuration * solc ,
  if( ! emptys )
   sol->read( this );
  return( sol.release() );
- }
-
-/*--------------------------------------------------------------------------*/
-
-bool MasterProblemBlock::restore_easy_primal( int k )
-{
- if( ( k < 0 ) || ( k >= int( EasyPrimal.size() ) ) || ( ! EasyPrimal[ k ] ) )
-  return( false );
- EasyPrimal[ k ]->write( easy_block( k ) );
- if( ( Index( k ) < EasyMirror.size() ) && EasyMirror[ k ] )
-  EasyMirror[ k ]->mirror_write();
- return( true );
- }
-
-/*--------------------------------------------------------------------------*/
-
-bool MasterProblemBlock::restore_easy_dual( int k )
-{
- if( ( k < 0 ) || ( k >= int( EasyDual.size() ) ) || ( ! EasyDual[ k ] ) )
-  return( false );
- EasyDual[ k ]->write( easy_block( k ) );
- if( ( Index( k ) < EasyMirror.size() ) && EasyMirror[ k ] )
-  EasyMirror[ k ]->mirror_write_duals();
- return( true );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -6730,79 +6704,6 @@ void MasterProblemBlock::remove_vars( const int * subset , int sz )
 
 /*--------------------------------------------------------------------------*/
 
-void MasterProblemBlock::forward_log( std::ostream * log_stream )
-{
- const auto & solvers = this->get_registered_solvers();
- if( solvers.empty() )
-  return;
- solvers.front()->set_log( log_stream );
- }
-
-/*--------------------------------------------------------------------------*/
-
-void MasterProblemBlock::set_max_time( double t )
-{
- const auto & solvers = this->get_registered_solvers();
- if( solvers.empty() )
-  return;
- auto * slv = solvers.front();
- const auto idx = slv->dbl_par_str2idx( "dblMaxTime" );
- if( idx < slv->get_num_dbl_par() )
-  slv->set_par( idx , t );
- }
-
-/*--------------------------------------------------------------------------*/
-
-void MasterProblemBlock::set_int_feas_tol( double tol )
-{
- const auto & solvers = this->get_registered_solvers();
- if( solvers.empty() )
-  return;
- auto * slv = solvers.front();
- const auto idx = slv->dbl_par_str2idx( "dblIntFeasTol" );
- if( idx < slv->get_num_dbl_par() )
-  slv->set_par( idx , tol );
- }
-
-/*--------------------------------------------------------------------------*/
-
-double MasterProblemBlock::improvement_cutoff( void ) const
-{
- // C is only there in the primal MP in raw form, with the proximal
- // stabilization or the trust region, the values of the function at the
- // centre and no easy component [see set_improvement_cutoff()]
- if( ( ! std::isfinite( f_impr_eps ) ) || ( ! IsPrimal ) || ( ! f_v2_form ) ||
-     ( ( StblType != kProximal ) && ( StblType != kTrustRegion ) ) ||
-     ( NoEasyCmps > 0 ) || ( int( d_obj_idx.size() ) != NumVars ) ||
-     ( int( f_F_at_x_bar.size() ) < NoHardCmps ) ||
-     ( int( f_x_bar.size() ) < NumVars ) )
-  return( - Inf< double >() );
-
- auto * obj = memo_cast< FRealObjective * >( get_objective() );
- auto * dqf = obj ? memo_cast< DQuadFunction * >( obj->get_function() )
-                  : nullptr;
- if( ! dqf )
-  return( - Inf< double >() );
-
- // the Objective at the centre: its own terms on x, and v_k = f_k( x_bar )
- double C = dqf->get_constant_term();
- for( int j = 0 ; j < NumVars ; ++j ) {
-  const auto idx = DQuadFunction::Index( d_obj_idx[ j ] );
-  const double x = f_x_bar[ j ];
-  C += ( dqf->get_linear_coefficient( idx ) +
-         dqf->get_quadratic_coefficient( idx ) * x ) * x;
-  }
- for( int k = 0 ; k < NoHardCmps ; ++k ) {
-  if( ! std::isfinite( f_F_at_x_bar[ k ] ) )
-   return( - Inf< double >() );
-  C += f_F_at_x_bar[ k ];
-  }
-
- return( C - f_impr_eps );
- }
-
-/*--------------------------------------------------------------------------*/
-
 double MasterProblemBlock::get_objective_shift( void ) const
 {
  if( ( ! IsPrimal ) ||
@@ -7131,93 +7032,6 @@ void MasterProblemBlock::refresh_primal_level_linear_part(
  lf->modify_coefficients( std::move( coeff ) , std::move( terms ) , true ,
                           eModBlck );
  }
-
-/*--------------------------------------------------------------------------*/
-
-int MasterProblemBlock::solve_master( void )
-{
- const auto & solvers = this->get_registered_solvers();
- if( solvers.empty() )
-  throw( std::logic_error(
-       "MasterProblemBlock::solve_master: no Solver registered" ) );
- auto * slv = solvers.front();
-
- // the cutoff of set_improvement_cutoff() moves with the centre and the
- // stabilization, hence it is given again at each solve
- if( std::isfinite( f_impr_eps ) || f_impr_set ) {
-  const auto idx = slv->dbl_par_str2idx( "dblLwCutOff" );
-  if( idx < slv->get_num_dbl_par() ) {
-   slv->set_par( idx , improvement_cutoff() );
-   f_impr_set = true;
-   }
-  }
-
- int rc = slv->compute();
-
- // A solution returned with kLowPrecision may exist but be infeasible.
- // Neither a missing nor an infeasible solution can be used as a master
- // step; in both cases let the caller handle a failed master solve. The
- // point at which a cutoff has stopped the Solver, as that of
- // set_improvement_cutoff() does, is a solution as well; a Solver stopped
- // by its bound reaching dblUpCutOff has no point, and kCutOff is returned
- // with no solution read.
- const bool has_point = ( rc == Solver::kOK ) ||
-                        ( rc == Solver::kLowPrecision ) ||
-                        ( ( rc == Solver::kCutOff ) &&
-                          slv->has_var_solution() &&
-                          slv->is_var_feasible() );
- if( has_point &&
-     ( ( ! slv->has_var_solution() ) || ( ! slv->is_var_feasible() ) ) )
-  rc = Solver::kError;
-
- // SMS++ pattern: compute() only writes the solution to the Solver's internal
- // buffers; the ColVariable on the Block stay at their stale values until
- // get_var_solution() is called. Without this push, the caller
- // would read d* / z* / theta as zeros after every master solve
- if( has_point && ( rc != Solver::kError ) ) {
-  // a Solver that cannot hand over the solution it says it has is a failed
-  // master problem, which the caller knows how to deal with, and not a
-  // reason to terminate the whole run
-  try {
-   slv->get_var_solution( nullptr );
-   // the easy components are Blocks of the model, which others may write
-   // into before the solution is asked for: what the MP has written there
-   // is saved [see restore_easy_primal()]
-   // the copy of an easy inner Block writes its solution into it, which is
-   // where the Lagrangian terms read it [see EasyMirror]
-   EasyPrimal.resize( EasyCmps_SB.size() );
-   for( std::size_t k = 0 ; k < EasyCmps_SB.size() ; ++k ) {
-    if( ! EasyPrimal[ k ] )
-     EasyPrimal[ k ] = std::make_unique< ColVariableSolution >();
-    EasyPrimal[ k ]->read( easy_block( k ) );
-    if( ( k < EasyMirror.size() ) && EasyMirror[ k ] )
-     EasyMirror[ k ]->mirror_write();
-    }
-   // the dual solution, if the MP needs it to give its own, or for saving
-   // the duals of the easy components below, in either form; a master with
-   // integer coordinates has none [see set_integer()]
-   const bool easy_duals = f_keep_easy_duals && ( ! EasyCmps_SB.empty() );
-   if( needs_dual_solution() || ( easy_duals && ( ! f_has_integer ) ) )
-    if( auto * cda = dynamic_cast< CDASolver * >( slv ) )
-     cda->get_dual_solution( nullptr );
-   // and the duals of their rows, with them the reduced costs of their
-   // columns, if whoever drives the MP has said that it wants them
-   if( easy_duals ) {
-    EasyDual.resize( EasyCmps_SB.size() );
-    for( std::size_t k = 0 ; k < EasyCmps_SB.size() ; ++k ) {
-     if( ! EasyDual[ k ] )
-      EasyDual[ k ] = std::make_unique< RowConstraintSolution >();
-     EasyDual[ k ]->read( easy_block( k ) );
-     }
-    }
-   }
-  catch( const std::runtime_error & ) {
-   return( Solver::kError );
-   }
-  }
-
- return( rc );
- }  // end( MasterProblemBlock::solve_master )
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- STABILIZATION PARAMETER ------------------------*/
@@ -7992,25 +7806,6 @@ void MasterProblemBlock::refresh_easy_BBF_sides( ModParam issueMod )
 
 /*--------------------------------------------------------------------------*/
 
-double MasterProblemBlock::get_master_bound( void ) const
-{
- // the bound side of what get_master_objective_value() gives
- const auto & solvers = get_registered_solvers();
- if( solvers.empty() )
-  return( - Inf< double >() );
-
- const auto * obj = get_objective();
- if( ! obj )
-  return( - Inf< double >() );
-
- auto * slv = solvers.front();
- return( ( obj->get_sense() == Objective::eMin ) ? slv->get_lb()
-                                                : slv->get_ub() );
-
- }  // end( MasterProblemBlock::get_master_bound )
-
-/*--------------------------------------------------------------------------*/
-
 void MasterProblemBlock::set_t( double t )
 {
  if( t <= 0.0 )
@@ -8364,27 +8159,6 @@ void MasterProblemBlock::set_fictitious_LB( int k , bool on )
  else
   poly.modify_bound( on ? 0.0 : no_bound );
  }  // end( MasterProblemBlock::set_fictitious_LB )
-
-/*--------------------------------------------------------------------------*/
-/*------------------------- LOAD INTO THE SOLVER ---------------------------*/
-/*--------------------------------------------------------------------------*/
-
-void MasterProblemBlock::load_problem( void )
-{
- if( this->get_registered_solvers().empty() )
-  throw( std::logic_error(
-       "MasterProblemBlock::load_problem: no Solver has been registered "
-       "to the MasterProblemBlock" ) );
-
- // Ordinary [MILP]Solver-s do not expose a public load_problem(): they
- // ingest the abstract representation lazily on the first compute(), so
- // here we only verify that at least one Solver has been registered.
- // Should an implementation-specific bridge between the abstract
- // representation and the attached Solver ever be required (e.g. an
- // ad-hoc "compact" embedding of the easy components into the master
- // LP/QP), this is the natural hook to trigger it.
-
- }  // end( MasterProblemBlock::load_problem )
 
 /*--------------------------------------------------------------------------*/
 /*----------------- METHODS of MasterProblemBlockSolution ------------------*/

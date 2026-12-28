@@ -253,7 +253,16 @@ class PolyhedralFunctionBlock;
  *
  * A regular Solver (typically a [MILP]Solver) is attached to
  * MasterProblemBlock through register_Solver(), and is then asked to solve
- * the MP at every iteration of whoever drives it.
+ * the MP at every iteration of whoever drives it, who does with it what is
+ * done with the Solver of any Block: compute() is called and its status
+ * checked, together with has_var_solution() and is_var_feasible(), then
+ * get_var_solution() and, if needs_dual_solution() or if the dual solution
+ * of the easy components is wanted, get_dual_solution() write the solution
+ * in the MasterProblemBlock. This is what "the MP is solved" means in the
+ * comments of the methods that return the results of the MP, which are read
+ * from there; get_Solution() gives an object to save it. All the changes to
+ * the MP are in its abstract representation as soon as the method that
+ * makes them returns, hence nothing else is needed before compute().
  *
  * That Solver is asked for something rather more specific than an optimal
  * value, which puts two demands on how it is configured. It has to re-optimise
@@ -830,20 +839,6 @@ class MasterProblemBlock : public Block {
   }
 
 /*--------------------------------------------------------------------------*/
- /// hand the abstract representation of the MP to the registered Solver
- /** load_problem() iterates over the Solver registered to
-  * MasterProblemBlock and instructs each of them to (re-)load the abstract
-  * representation of the MP, including any extra information coming from the
-  * per-component sub-Blocks (e.g. the compact constraints of every "easy"
-  * component).
-  *
-  * It must be called after SetDim() + CreateEmptyMP() + register_Solver() and
-  * before the first compute(); subsequent compute() calls do *not* require a
-  * fresh load_problem() unless the MP type/size changes. */
-
- void load_problem( void );
-
-/*--------------------------------------------------------------------------*/
  /// returns the k-th hard-component sub-Block
  /** Returns the PolyhedralFunctionBlock used to model the k-th "hard"
   * component of the sum-function, for k in [0, NoHardCmps). The pointer stays
@@ -934,29 +929,6 @@ class MasterProblemBlock : public Block {
                                         bool emptys = true ) override;
 
 /*--------------------------------------------------------------------------*/
- /// writes back into the k-th easy component the last solution of the MP
- /** The sub-Block of an easy component is a Block of the model, which the
-  * Solver of the MP writes its solution into after each solve, but which
-  * anybody else may write into afterwards. The values its ColVariable take
-  * at each solve are therefore saved, and this writes back those of the
-  * last one, i.e., the part of the easy component in the solution of the
-  * MP whose multipliers give the important linearizations of the hard
-  * ones. Returns false if there is no solve of the MP whose solution has
-  * been saved, true otherwise. */
-
- bool restore_easy_primal( int k );
-
-/*--------------------------------------------------------------------------*/
- /// says whether the duals of the easy components are to be kept
- /** The duals of the RowConstraint of an easy component, and with them the
-  * reduced costs of its ColVariable, are saved at each solve of the MP only
-  * if somebody asks for them, saving them being a pass over the rows of the
-  * component every time. Whoever drives the MP says so once, out of what it
-  * has been asked to give back. */
-
- void keep_easy_duals( bool yes ) { f_keep_easy_duals = yes; }
-
-/*--------------------------------------------------------------------------*/
  /// says whether the easy components are to be scaled by a size Variable
  /** In the dual MP the mass lambda of the lower model may differ from 1
   * only if every easy component is scaled with it, through a size Variable
@@ -986,17 +958,6 @@ class MasterProblemBlock : public Block {
  void use_easy_mirrors( bool yes ) { f_use_easy_mirror = yes; }
 
 /*--------------------------------------------------------------------------*/
- /// writes back into the k-th easy component the duals of the last solve
- /** What restore_easy_primal() does for the primal, for the duals: the
-  * duals of the RowConstraint of the sub-Block of an easy component, which
-  * the Solver of the MP writes there at each solve and which anybody may
-  * write over afterwards, are written back as the last solve left them.
-  * Answers false if they are not kept [see keep_easy_duals()] or if no
-  * solve of the MP has had them saved. */
-
- bool restore_easy_dual( int k );
-
-/*--------------------------------------------------------------------------*/
  /// returns ||z*||^2, the squared 2-norm of the aggregate subgradient
  /** Reads the normalized aggregate returned by get_z_vector() and squares it.
   * This matters in pure-level dual form because Var_z stores eta z*, not z*
@@ -1023,7 +984,7 @@ class MasterProblemBlock : public Block {
   *
   * \p t needs not be the current parameter of the master, e.g., a solver
   * may ask it for a larger "optimality" t to build its stopping test.
-  * Meaningful only after solve_master(). */
+  * Meaningful only after the MP is solved. */
 
  [[nodiscard]] double get_conjugate_stabilization( double t ) const;
 
@@ -1187,8 +1148,8 @@ class MasterProblemBlock : public Block {
  /// returns the optimal multiplier theta at slot \p slot of B^k
  /** Returns the current value of the dual multiplier theta^k stored at
   * persistent slot \p slot of HardCmps[k]; the lookup goes through the slot
-  * -> local-row mapping. Meaningful only after solve_master() and only in the
-  * dual MP form; returns 0 if the slot is empty. */
+  * -> local-row mapping. Meaningful only after the MP is solved and only in
+  * the dual MP form; returns 0 if the slot is empty. */
 
  [[nodiscard]] double get_theta( int k , int slot ) const;
 
@@ -1318,7 +1279,7 @@ class MasterProblemBlock : public Block {
   * LB - F( x_bar ) ) ) / aggregate_mass(), the same normalized error as z*
   * of get_z_vector(). All of it is read from the values of the Variable, or
   * from the multipliers, that are in the Block. Meaningful only after
-  * solve_master(). */
+  * the MP is solved. */
 
  [[nodiscard]] double get_aggregated_alpha( int k = -1 ) const;
 
@@ -1371,7 +1332,7 @@ class MasterProblemBlock : public Block {
   * of its inner Block and of the sub-Block of the latter, each multiplied by
   * its weight as seen from the master [see Block::get_objective_weight()],
   * as the Solver of the master does, plus the Lagrangian term. Meaningful
-  * only after solve_master(). */
+  * only after the MP is solved. */
 
  [[nodiscard]] double get_FiBLambda( int k = -1 ) const;
 
@@ -1418,7 +1379,7 @@ class MasterProblemBlock : public Block {
   * the box [ L , U ]: on coordinate j it is the aggregate of the cuts if
   * d*_j lies on a side of the trust region, 0 if it lies on a side of
   * [ L , U ] (the aggregate is then in the normal cone of the latter).
-  * Meaningful only after solve_master(). */
+  * Meaningful only after the MP is solved. */
 
  [[nodiscard]] std::vector< double > get_z_vector( void ) const;
 
@@ -1440,7 +1401,7 @@ class MasterProblemBlock : public Block {
   * the aggregate of the rows, read from the dual values of the rows, and
   * z*, on the side of [ L , U ] where d*_j lies. Returns false, with \p lo
   * and \p up at 0, in the other primal cases. Meaningful only after
-  * solve_master(). */
+  * the MP is solved. */
 
  bool get_box_multipliers( std::vector< double > & lo ,
                            std::vector< double > & up ) const;
@@ -1455,7 +1416,7 @@ class MasterProblemBlock : public Block {
   * z*[k], the part of the component in the stationarity of the master (all
   * its rows and its lower bound), not the aggregate row that replaces rows
   * of a full bundle [see get_aggregate_combination()]. Meaningful only
-  * after solve_master(); returns an all-zero vector when \p k is out of
+  * after the MP is solved; returns an all-zero vector when \p k is out of
   * range. */
 
  [[nodiscard]] std::vector< double > get_aggregated_subgradient( int k ) const;
@@ -1480,7 +1441,7 @@ class MasterProblemBlock : public Block {
   * not larger than \p eps either. The horizontal row \f$ v_k \geq LB_k \f$
   * never enters. This is the aggregate that replaces rows of a full bundle;
   * z*[k] [see get_aggregated_subgradient()] also has the vertical rows and
-  * the lower bound. Meaningful only after solve_master(). */
+  * the lower bound. Meaningful only after the MP is solved. */
 
  bool get_aggregate_combination( int k ,
                                  std::vector< std::pair< int , double > > &
@@ -1495,7 +1456,7 @@ class MasterProblemBlock : public Block {
   * get_step_scale()]; in pure level Var_z stores eta z*, so d* = -Var_z.
   * Under
   * #kTrustRegion there is no such identity, and d* is the dual value of the
-  * coupling rows. Meaningful only after solve_master(). */
+  * coupling rows. Meaningful only after the MP is solved. */
 
  [[nodiscard]] std::vector< double > get_d_vector( void ) const;
 
@@ -1503,7 +1464,7 @@ class MasterProblemBlock : public Block {
  /// returns the multiplier of the level constraint, if available
  /** In primal form this is the dual value of the explicit level row; in
   *  dual form this is the value of the explicit omega variable. Meaningful
-  *  after solve_master() in level / doubly-stabilized modes. */
+  * after the MP is solved in level / doubly-stabilized modes. */
 
  [[nodiscard]] double get_level_multiplier( void ) const;
 
@@ -1513,7 +1474,7 @@ class MasterProblemBlock : public Block {
   * get_z_vector() and get_d_vector() first map the solved primal/dual master
   * representation to the common physical quantities; this method then computes
   * the same scalar product for every stabilization. Meaningful only after
-  * solve_master(). */
+  * the MP is solved. */
 
  [[nodiscard]] double get_Gid_aggregate( void ) const;
 
@@ -1659,7 +1620,7 @@ class MasterProblemBlock : public Block {
  /** Materialises the std::list<ColVariable> f_theta of HardCmps[k] into
   * a std::vector<double> of length get_bundle_size(k), with entry i
   * containing the optimal theta^k_i (the call is O(n)). Meaningful only
-  * after solve_master() and only in the dual MP form; returns an empty
+  * after the MP is solved and only in the dual MP form; returns an empty
   * vector otherwise. */
 
  [[nodiscard]] std::vector< double > get_thetas( int k ) const;
@@ -2195,8 +2156,8 @@ class MasterProblemBlock : public Block {
   * well, with the same value at every integer point. A master with integer
   * coordinates has no dual solution: the multipliers of the cuts, hence the
   * aggregated linearization error and subgradient, are not available, and
-  * only the primal solution and its value can be used [see
-  * get_master_bound()].
+  * only the primal solution and the bounds on its value that the Solver
+  * gives, get_lb() and get_ub(), can be used.
   *
   * Only the primal MP in raw form [see set_v2_form()] supports it, since
   * that is where the Variable of the master are the x themselves: in the
@@ -2280,19 +2241,6 @@ class MasterProblemBlock : public Block {
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// the lower bound on the optimal value of the last master solved
- /** Returns the lower bound on the optimal value of the master that its
-  * Solver gives, get_lb() of the Solver, after the last solve_master(): it
-  * is the optimal value if the master is solved to optimality, and less
-  * than that if it is a mixed-integer problem stopped at a relative gap
-  * [see set_integer()]. With \f$ t = \infty \f$ the primal master in raw
-  * form minimizes \f$ b x + \sum_k v^k \f$ over the cuts, hence this is a
-  * lower bound on the minimum of the cutting-plane model less the constant
-  * of the 0-th component. It is -INF if no Solver is registered. */
-
- [[nodiscard]] double get_master_bound( void ) const;
-
-/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// modify the linear part on a contiguous range of coordinates
  /** Installs b[ i ] on coordinate range.first + i for the left-closed,
   * right-open interval [ range.first , range.second ). The size of \p b must
@@ -2355,59 +2303,6 @@ class MasterProblemBlock : public Block {
  void remove_vars( const int * subset , int sz );
 
 /*--------------------------------------------------------------------------*/
- /// forward an ostream to the [MILP]Solver attached to MasterPB
- /** Sets the log ostream on the first Solver registered to
-  * MasterProblemBlock. The verbosity itself is left to the Solver's own
-  * ComputeConfig, given in the BlockSolverConfig of register_Solver(), so
-  * the caller does not need to carry a duplicate "MP log verbosity"
-  * parameter. No-op if no Solver is registered. */
-
- void forward_log( std::ostream * log_stream );
-
-/*--------------------------------------------------------------------------*/
- /// cap the master Solver running time to \p t (seconds)
- /** Forwards `dblMaxTime = t` to the first Solver registered to
-  * MasterProblemBlock via set_par. No-op if no Solver is registered or if the
-  * Solver does not advertise the dblMaxTime parameter. */
-
- void set_max_time( double t );
-
-/*--------------------------------------------------------------------------*/
- /// set the integrality tolerance of the master Solver to \p tol
- /** Forwards `dblIntFeasTol = tol` to the first Solver registered to
-  * MasterProblemBlock via set_par [see MILPSolver::dblIntFeasTol]. No-op if
-  * no Solver is registered or if the Solver does not advertise the
-  * parameter. */
-
- void set_int_feas_tol( double tol );
-
-/*--------------------------------------------------------------------------*/
- /// stop the master Solver at the first point that improves on the centre
- /** With a finite \p eps, each solve_master() gives the master Solver the
-  * cutoff (dblLwCutOff, the master being a minimization [see Solver.h])
-  * C - \p eps, C being the value of the Objective of the master at the
-  * stability centre with the model at the value of the function there,
-  * i.e., \f$ b \bar{x} + \sum_k f_k( \bar{x} ) \f$ plus the stabilization
-  * at \f$ \bar{x} \f$. The Objective at the point of the master is C plus
-  * the predicted decrease of the model [see get_FiBLambda()] plus the
-  * stabilization, which is nonnegative, hence a point whose value reaches
-  * the cutoff has a predicted decrease of at most - \p eps, and is
-  * different from the centre when \p eps > 0: a MIP Solver may stop
-  * there, with kCutOff and that point as its solution, rather than prove
-  * the optimality of the master [see MILPSolver::compute()], and
-  * solve_master() then reads it as a solution. An infinite \p eps, the
-  * default, sets no cutoff, which is what a master whose value is a bound
-  * has to have. Only the primal MP in raw
-  * form [see set_v2_form()] with the proximal stabilization or the trust
-  * region, with the values of the function at the centre [see
-  * set_x_bar()] and no easy component, has C: otherwise no cutoff is set,
-  * whatever \p eps. The cutoff is only given to a Solver that advertises
-  * dblLwCutOff, and the one it had is overwritten as long as \p eps has
-  * ever been finite. */
-
- void set_improvement_cutoff( double eps ) { f_impr_eps = eps; }
-
-/*--------------------------------------------------------------------------*/
  /// the difference between the Objective and the stabilized model
  /** The Objective of the primal master problem, comprised those of its
   * sub-Block, i.e., what a Solver optimizes, is at every point the value of
@@ -2458,19 +2353,6 @@ class MasterProblemBlock : public Block {
   }
 
 /*--------------------------------------------------------------------------*/
- /// solve the Master Problem by triggering compute() on the inner Solver
- /** Forwards to the compute() method of the first Solver registered to
-  * MasterProblemBlock through register_Solver(); throws std::logic_error if no
-  * Solver is attached. Returns the status returned by compute(), which is
-  * kCutOff, with the solution read as after kOK, when a cutoff has stopped
-  * the Solver at a feasible point, as that of set_improvement_cutoff()
-  * does. A Solver stopped by its bound reaching dblUpCutOff has no point:
-  * kCutOff is returned with no solution read, and get_master_bound() is at
-  * least that cutoff. */
-
- int solve_master( void );
-
-/*--------------------------------------------------------------------------*/
  /// manage the proximal objective used to seed or restart pure level
 
  [[nodiscard]] bool has_initial_level_objective( void ) const;
@@ -2509,7 +2391,7 @@ class MasterProblemBlock : public Block {
   * each component share with the proximal term, less the multiplier r of
   * the global lower bound row [see get_r()], and in pure level, in both
   * forms, the multiplier eta of the level row less r [see
-  * uses_pure_level_aggregation()]. Meaningful only after solve_master(). */
+  * uses_pure_level_aggregation()]. Meaningful only after the MP is solved. */
 
  [[nodiscard]] double get_lambda( void ) const {
   if( ! IsPrimal )
@@ -2562,7 +2444,7 @@ class MasterProblemBlock : public Block {
   * errors are not; the aggregate row that replaces rows of a full bundle is
   * divided by the mass of the diagonal rows alone [see
   * get_aggregate_combination()]. 0 if \p k is out of range. Meaningful only
-  * after solve_master(). */
+  * after the MP is solved. */
 
  [[nodiscard]] double get_component_mass( int k ) const;
 
@@ -2570,7 +2452,7 @@ class MasterProblemBlock : public Block {
  /// returns the current optimal value of r
  /** r is the dual multiplier of the global LB row: a variable of the dual
   * MP, the dual value of the left-hand side of the value row in the primal
-  * one [see set_global_LB()]. Meaningful only after solve_master(). */
+  * one [see set_global_LB()]. Meaningful only after the MP is solved. */
 
  [[nodiscard]] double get_r( void ) const;
 
@@ -2584,7 +2466,7 @@ class MasterProblemBlock : public Block {
   * these rows, divided by lambda + r so that they are a convex combination,
   * hence a certificate on the maximum of the function and the global lower
   * bound. In the pure level form the mass is that of the level row [see
-  * uses_pure_level_aggregation()]. Meaningful only after solve_master() and
+  * uses_pure_level_aggregation()]. Meaningful only after the MP is solved and
   * only in the dual MP form. */
 
  [[nodiscard]] double aggregate_mass( void ) const {
@@ -2619,7 +2501,7 @@ class MasterProblemBlock : public Block {
   * with \f$ \Sigma^* \f$ of get_aggregated_alpha() and \f$ D^* \f$ of
   * get_conjugate_stabilization(), are those of that proximal master. It
   * is t under #kTrustRegion and #kNone. The same value in both forms;
-  * meaningful only after solve_master(). */
+  * meaningful only after the MP is solved. */
 
  [[nodiscard]] double get_step_scale( void ) const {
   if( uses_pure_level_aggregation() )
@@ -2633,7 +2515,7 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// returns the current optimal value of omega
  /** omega is the dual multiplier of the level/X row. Fixed to 0 under
-  * #kProximal. Meaningful only after solve_master(). */
+  * #kProximal. Meaningful only after the MP is solved. */
 
  [[nodiscard]] double get_omega( void ) const
   { return( Var_omega.get_value() ); }
@@ -2641,7 +2523,7 @@ class MasterProblemBlock : public Block {
 /*--------------------------------------------------------------------------*/
  /// returns the current optimal value of z_j
  /** z_j is the j-th coordinate of the aggregated subgradient z*. \p j
-  * must lie in [0, NumVars). Meaningful only after solve_master(). */
+  * must lie in [0, NumVars). Meaningful only after the MP is solved. */
 
  [[nodiscard]] double get_z( int j ) const {
   return( Var_z_idx[ j ]->get_value() / z_scale() );
@@ -3041,7 +2923,7 @@ class MasterProblemBlock : public Block {
   * [see AbstractBlock::set_size_variable()], is in the master in its place:
   * the inner Block keeps the master as father, its Modification are written
   * in the copy [see add_Modification()], and the solutions of the copy are
-  * written back into it [see restore_easy_primal()]. A Modification that
+  * written back into it [see MasterProblemBlockSolution]. A Modification that
   * the copy cannot follow puts the inner Block back in the master in place
   * of the copy, unscaled [see mirror_fallback()]. The copies are allocated
   * here, and released as the Block of the hard components are [see
@@ -3060,13 +2942,6 @@ class MasterProblemBlock : public Block {
   * master is cleared, wait here while the master is built again, and are
   * deleted by the destructor, after which nothing can reach them. */
 
- std::vector< std::unique_ptr< RowConstraintSolution > > EasyDual;
- ///< the duals of the RowConstraint of each easy component at the last
- ///< solve of the MP, kept only if asked [see keep_easy_duals()]
-
- bool f_keep_easy_duals = false;
- ///< true if the duals of the easy components are saved at each solve
-
  bool f_use_easy_size = true;
  ///< true if the easy components are scaled by a size Variable when they
  ///< can be [see use_easy_size_variables()]
@@ -3074,10 +2949,6 @@ class MasterProblemBlock : public Block {
  bool f_use_easy_mirror = false;
  ///< true if an easy component may be scaled through a copy of its inner
  ///< Block [see use_easy_mirrors()]
-
- std::vector< std::unique_ptr< ColVariableSolution > > EasyPrimal;
- ///< the values of the ColVariable of each easy component at the last
- ///< solve of the MP [see restore_easy_primal()]
 
  /// metadata of one absorbed BendersBFunction row in the primal MP
  /** When absorb_BBF_into_primal_MP() processes the i-th mapping row of a
@@ -3225,10 +3096,6 @@ class MasterProblemBlock : public Block {
  bool f_has_integer = false;  ///< true if any entry of f_integer is
 
  double f_kappa = Inf< double >();  ///< radius of the local branching
-
- /// the eps of set_improvement_cutoff(), and whether it has been finite
- double f_impr_eps = Inf< double >();
- bool f_impr_set = false;
 
  std::list< FRowConstraint > LBranchCns;     ///< the local branching
                                              ///< constraint, if any
@@ -3520,10 +3387,6 @@ class MasterProblemBlock : public Block {
  void refresh_primal_level_linear_part( const Subset & subset );
                     ///< refresh a subset of b coefficients in the primal
                     ///< level row
-
- [[nodiscard]] double improvement_cutoff( void ) const;
-                    ///< the cutoff of set_improvement_cutoff(), - INF if
-                    ///< there is none
 
  [[nodiscard]] bool is_binary( Index j ) const;
                     ///< whether coordinate j is integer with box [ 0 , 1 ],
@@ -4176,8 +4039,8 @@ class MasterProblemModelValueSolver
  * As the results of the MP are read from the values that are in the Block,
  * they are those of the solution that write() has put there, provided that
  * all of it had been saved and that the MP, with its reference, is the same;
- * those that come from the Solver, i.e., get_master_objective_value() and
- * get_master_bound(), are of its last compute() in any case. */
+ * what comes from the Solver, i.e., get_master_objective_value(), is of its
+ * last compute() in any case. */
 
 class MasterProblemBlockSolution : public Solution
 {

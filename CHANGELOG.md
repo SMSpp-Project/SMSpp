@@ -937,6 +937,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- the methods of `MasterProblemBlock` that acted on its `Solver`, or saved
+  its solution, on behalf of whoever drives it, which does so directly:
+  `solve_master()` (call `compute()` of the `Solver`, then its
+  `get_var_solution()` and, if `needs_dual_solution()`,
+  `get_dual_solution()`); `set_improvement_cutoff()` (set `dblLwCutOff` of
+  the `Solver`, the value of the function plus `get_objective_shift()`);
+  `set_max_time()`, `set_int_feas_tol()`, `forward_log()` and
+  `get_master_bound()` (set `dblMaxTime` or `dblIntFeasTol`, call
+  `set_log()` or `get_lb()` of the `Solver`); `keep_easy_duals()`,
+  `restore_easy_primal()` and `restore_easy_dual()` (use a
+  `MasterProblemBlockSolution`); `load_problem()`, which did nothing
+
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
   `std::cerr` when the environment variable `BS_PRINT_MULTIPLIERS` is set:
   it was a debugging print that nothing uses
