@@ -256,6 +256,16 @@ typedef Vec_Block::iterator Vec_Block_it;
  * Constraint can have dual information attached to them, this can similarly
  * be saved.
  *
+ * A Block is "passive": it describes the model, and it is not asked to solve
+ * itself. Hence, no method of a :Block should choose one of the Solver
+ * registered to it, set its parameters or call its compute(); whoever wants
+ * a solution calls compute() of the Solver, looks at the status it returns
+ * and then reads the solution. Conversely, a method of a :Block that changes
+ * its data has changed them (in both representations, if the abstract one
+ * exists) by the time it returns, so that a Solver called right after it
+ * solves the problem as it is; one who wants to group several changes makes
+ * them all before calling compute().
+ *
  * However, some Solver can be "general-purpose", i.e., that only need the
  * Variable and Constraint/Objective to be of some specific type (say, single
  * real numbers and affine functions, ...). Hence, the base Block class
@@ -2655,6 +2665,12 @@ class Block : public Observer {
   * constructed, both types of Modification will have to be issued, with each
   * type of Solver having to figure out which one to react to.
   *
+  * Generating the dynamic Variable is a task of the Block, whose model it
+  * changes: a Solver that finds that some Variable are missing does not add
+  * them itself, but leaves what it has found where the Block can read it
+  * (say, the dual values of the Constraint, or a Solution) and calls this
+  * method.
+  *
   * Note that any new Variable in the Block typically allows more feasible
   * solutions to exist; hence, in general if dynamic Variable exist, they
   * have necessarily to be generated (priced in) before a solution is
@@ -2871,6 +2887,12 @@ class Block : public Observer {
   * of the corresponding Variable first, but this is almost free because
   * generate_abstract_variables() has to be called (with appropriate
   * parameters) before generate_abstract_constraints() is.
+  *
+  * The separation is a task of the Block, since it depends on the structure
+  * of the problem, which only the Block knows: a Solver that wants cuts for
+  * the problem calls this method, say on the solution it has written in the
+  * Variable, rather than separating them on its own, so that the same
+  * dynamic Constraint serve any Solver attached to the Block.
   *
   * In general, a Block can have several different types (groups) of dynamic
   * Constraint (be them valid inequalities or lazy constraints); not all of
