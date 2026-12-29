@@ -50,6 +50,12 @@ smspp_install(Concurrency_test)
 add_test(NAME Concurrency_test
          COMMAND Concurrency_test)
 
+add_executable(Executor_test tests_Executor.cpp)
+target_link_libraries(Executor_test PRIVATE SMS++::SMS++)
+smspp_install(Executor_test)
+add_test(NAME Executor_test
+         COMMAND Executor_test)
+
 add_executable(AbstractPath_test tests_AbstractPath.cpp)
 target_link_libraries(AbstractPath_test PRIVATE SMS++::SMS++)
 smspp_install(AbstractPath_test)

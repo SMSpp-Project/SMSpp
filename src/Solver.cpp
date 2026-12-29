@@ -172,6 +172,12 @@ void Solver::set_par( idx_type par , std::string && value )
   set_log( & f_log_file );
   return;
   }
+ if( par == strExecutor ) {
+  if( value != ExecutorName )
+   f_exec_root.reset();  // built again by the next executor()
+  ExecutorName = std::move( value );
+  return;
+  }
  ThinComputeInterface::set_par( par , std::move( value ) );
  }  // end( Solver::set_par( std::string && ) )
 
@@ -244,12 +250,35 @@ Solution * Solver::get_Solution( Configuration * solc )
 const std::string & Solver::get_str_par( idx_type par ) const {
  switch( par ) {
   case( strLogFileName ):   return( LogFileName );
+  case( strExecutor ):      return( ExecutorName );
   default:                  return( ThinComputeInterface::get_str_par( par ) );
   }
  }  // end( Solver::get_str_par )
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED METHODS -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+Executor & Solver::executor( void )
+{
+ const int cap = get_int_par( intMaxThread );
+
+ auto father = f_executor ? f_executor : Executor::current();
+ if( father ) {
+  const int q = father->concurrency();
+  f_exec_share = father->split( cap > 0 ? std::min( cap , q ) : q );
+  return( *f_exec_share );
+  }
+
+ f_exec_share.reset();
+ const int p = max_thread( cap );
+ if( ( ! f_exec_root ) || ( f_exec_threads != p ) ) {
+  f_exec_root = Executor::new_Executor( ExecutorName , p );
+  f_exec_threads = p;  // also if fewer could be made
+  }
+ return( *f_exec_root );
+ }
+
 /*--------------------------------------------------------------------------*/
 
 Solver::SolverFactoryMap & Solver::f_factory( void ) {

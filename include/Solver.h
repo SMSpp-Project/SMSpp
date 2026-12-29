@@ -39,6 +39,8 @@
 
 #include "Modification.h"
 
+#include "Executor.h"
+
 #include "ThinComputeInterface.h"
 
 /*--------------------------------------------------------------------------*/
@@ -499,6 +501,13 @@ class Solver : public ThinComputeInterface
   strLogFileName = strLastAlgParTCI ,  ///< string name for the log file
   /**< Name of the file where the Solver writes its log; default empty,
    * i.e., no log file [see set_par( idx_type , std::string && )]. */
+  strExecutor ,  ///< the kind of the Executor of a root Solver
+  /**< The name of the kind of Executor [see Executor::new_Executor()] that
+   * the Solver builds for its parallel parts when it is the root of the
+   * computation, i.e., when it has been given no Executor and does not run
+   * inside a parallel part of another object [see executor()]; default
+   * empty, i.e., a pool of threads, or the calling thread alone if
+   * intMaxThread allows one thread. Below a root it is not used. */
   strLastAlgPar  ///< first allowed new string parameter
   /**< Convenience value for easily allow derived classes to extend the set
    * of string algorithmic parameters. */
@@ -827,9 +836,24 @@ class Solver : public ThinComputeInterface
   * - strLogFileName [empty]: filename for the inner Solver log; the file is
   *   opened (and emptied) when the name changes, the same name leaves the
   *   file open as it is, and the empty name closes it, leaving alone a log
-  *   given with set_log(). */
+  *   given with set_log();
+  *
+  * - strExecutor [empty]: the kind of the Executor that the Solver builds
+  *   when it is a root [see executor()]. */
 
  void set_par( idx_type par , std::string && value ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// gives the Executor of the next compute() [see executor()]
+
+ void set_executor( Executor * ex = nullptr ) override { f_executor = ex; }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the Executor given by set_executor(), nullptr if none
+
+ [[nodiscard]] Executor * get_executor( void ) const override {
+  return( f_executor );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// set the ostream for the Solver log
@@ -2199,6 +2223,8 @@ class Solver : public ThinComputeInterface
   const override {
   if( name == "strLogFileName" )
    return( strLogFileName );
+  if( name == "strExecutor" )
+   return( strExecutor );
 
   return( ThinComputeInterface::str_par_str2idx( name ) );
   }
@@ -2208,8 +2234,11 @@ class Solver : public ThinComputeInterface
  [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
   const override {
   static const std::string _par = "strLogFileName";
+  static const std::string _exe = "strExecutor";
   if( idx == strLogFileName )
    return( _par );
+  if( idx == strExecutor )
+   return( _exe );
 
   return( ThinComputeInterface::str_par_idx2str( idx ) );
   }
@@ -2419,6 +2448,38 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED METHODS -----------------------------*/
 /*--------------------------------------------------------------------------*/
+/** @name Protected method for the threads of the parallel parts
+ *  @{ */
+
+ /// the Executor on which compute() runs its parallel parts
+ /** Returns the Executor [see Executor.h] on which the current call of
+  * compute() (or of any other method that works in parallel) runs its
+  * parallel parts, by one rule for all the Solver, with q the threads that
+  * intMaxThread allows [see ThinComputeInterface::max_thread()]:
+  *
+  * - if an Executor has been given by set_executor(), a child of it [see
+  *   Executor::split()] with a quota of at most intMaxThread threads, or
+  *   the whole quota of the father if intMaxThread is 0;
+  *
+  * - otherwise, if the calling thread runs a parallel part of another
+  *   object [see Executor::current()], a child of the Executor of that
+  *   part, with the same quota, so that a Solver computed inside a parallel
+  *   loop of its caller shares the threads of the caller;
+  *
+  * - otherwise the Solver is the root of the computation, and the Executor
+  *   is its own, of q threads, of the kind named by strExecutor, kept from
+  *   one call to the next while neither intMaxThread nor strExecutor
+  *   change.
+  *
+  * Hence, a configuration in which no Solver is given an Executor keeps the
+  * threads of the root, while a Solver below it takes at most what the
+  * root has; in particular, the default intMaxThread = 1 makes the Solver
+  * run on the calling thread alone in any case. The returned Executor
+  * lasts until the next call of the method. */
+
+ Executor & executor( void );
+
+/** @} ---------------------------------------------------------------------*/
 /** @name Protected method for the Modification queue
  *
  * Since the Modification queue is "protected" by the f_mod_lock atomic flag,
@@ -2565,6 +2626,16 @@ class Solver : public ThinComputeInterface
  std::ostream * f_log;  ///< pointer to the stream where the log is done
 
  void * f_id;           ///< the "identity" of the Solver 
+
+ Executor * f_executor = nullptr;  ///< the Executor given, if any
+
+ std::string ExecutorName;  ///< strExecutor
+
+ std::unique_ptr< Executor > f_exec_root;  ///< the Executor of a root
+
+ int f_exec_threads = 0;  ///< the threads asked for f_exec_root
+
+ std::unique_ptr< Executor > f_exec_share;  ///< the share of a father
 
  bool f_no_Mod;        ///< if Solver should ignore (its own) Modification
 

@@ -18,6 +18,9 @@
 #                         - the Boost library                                #
 #                         - the Eigen library                                #
 #                         - the NetCDF library                               #
+#           $(ADS_ROOT) = the directory of ADS, whose headers only the pool  #
+#                         of threads of the Executor uses, with hidden       #
+#                         visibility [see extlib/makefile-libADS]            #
 #                                                                            #
 #   Output: $(SMS++OBJ) = the final objects                                  #
 #           $(SMS++H)   = the .h files to include for the core SMS++         #
@@ -32,6 +35,10 @@
 # the C++20 modules, if they are to be built [see makefile-mod]- - - - - - -
 
 include $(SMS++SDR)/lib/makefile-mod
+
+# the headers of ADS, for ExecutorThreadPool.o alone- - - - - - - - - - - - -
+
+include $(SMS++SDR)/../extlib/makefile-libADS
 
 # macros to be exported - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -55,6 +62,8 @@ SMS++OBJ = $(SMS++SDR)/obj/AbstractBlock.o \
 	$(SMS++SDR)/obj/Constraint.o \
 	$(SMS++SDR)/obj/DataMapping.o \
 	$(SMS++SDR)/obj/DQuadFunction.o \
+	$(SMS++SDR)/obj/Executor.o \
+	$(SMS++SDR)/obj/ExecutorThreadPool.o \
 	$(SMS++SDR)/obj/QuadFunction.o \
 	$(SMS++SDR)/obj/FRealObjective.o \
 	$(SMS++SDR)/obj/FRowConstraint.o \
@@ -104,6 +113,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/Constraint.h \
 	$(SMS++SDR)/include/DataMapping.h \
 	$(SMS++SDR)/include/DQuadFunction.h \
+	$(SMS++SDR)/include/Executor.h \
 	$(SMS++SDR)/include/QuadFunction.h \
 	$(SMS++SDR)/include/FakeSolver.h \
 	$(SMS++SDR)/include/FRealObjective.h \
@@ -167,7 +177,7 @@ intTypedefsINC = $(SMS++SDR)/include/SMSTypedefs.h \
 intBlockINC = $(SMS++SDR)/include/Block.h $(SMS++SDR)/include/Configuration.h \
 	$(SMS++SDR)/include/Modification.h $(SMS++SDR)/include/Solver.h \
 	$(SMS++SDR)/include/Observer.h $(intTypedefsINC) \
-	$(SMS++SDR)/include/ThinComputeInterface.h
+	$(SMS++SDR)/include/ThinComputeInterface.h $(SMS++SDR)/include/Executor.h
 
 $(SMS++SDR)/obj/Change.o: $(SMS++SDR)/src/Change.cpp \
 	$(SMS++SDR)/include/Change.h
@@ -351,6 +361,16 @@ $(SMS++SDR)/obj/DataMapping.o: $(SMS++SDR)/src/DataMapping.cpp $(intBlockINC) \
 	$(SMS++SDR)/include/BlockInspection.h \
 	$(SMS++SDR)/include/ConeConstraint.h
 	$(CC) -c $(SMS++SDR)/src/DataMapping.cpp -o $@ $(SMS++INC) $(SW)
+
+$(SMS++SDR)/obj/Executor.o: $(SMS++SDR)/src/Executor.cpp \
+	$(SMS++SDR)/include/Executor.h
+	$(CC) -c $(SMS++SDR)/src/Executor.cpp -o $@ $(SMS++INC) $(SW)
+
+# the code of ADS made here is not exported [see ExecutorThreadPool.cpp]
+$(SMS++SDR)/obj/ExecutorThreadPool.o: $(SMS++SDR)/src/ExecutorThreadPool.cpp \
+	$(SMS++SDR)/include/Executor.h
+	$(CC) -c $(SMS++SDR)/src/ExecutorThreadPool.cpp -o $@ $(SMS++INC) \
+	$(libADSINC) -DADS_CORE_ONLY -fvisibility=hidden $(SW)
 
 $(SMS++SDR)/obj/DQuadFunction.o: $(SMS++SDR)/src/DQuadFunction.cpp \
 	$(SMS++SDR)/include/C05Function.h $(SMS++SDR)/include/C15Function.h \

@@ -120,6 +120,11 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SMSppModule.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FastFlow.cmake)
 smspp_fetch_fastflow()
 
+# Fetch ADS, on whose pool of threads the Executor runs, a dependency of one
+# source of the library only [see cmake/ADS.cmake]
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ADS.cmake)
+smspp_fetch_ads()
+
 # ----- Configuration header ------------------------------------------------ #
 # This will generate a *Config.h header in the build directory.
 configure_file(cmake/${modName}Config.h.in ${modName}Config.h)
@@ -179,6 +184,8 @@ target_sources(${modName} PRIVATE
         src/Constraint.cpp
         src/DataMapping.cpp
         src/DQuadFunction.cpp
+        src/Executor.cpp
+        src/ExecutorThreadPool.cpp
         src/FRealObjective.cpp
         src/FRowConstraint.cpp
         src/Function.cpp
@@ -199,6 +206,17 @@ target_sources(${modName} PRIVATE
         src/Solver.cpp
         src/ThinComputeInterface.cpp
         src/Variable.cpp)
+
+# The pool of threads of ADS is used by src/ExecutorThreadPool.cpp alone,
+# with the headers of ADS and none of its optional backends, and with hidden
+# visibility, so that the code of ADS that it makes is not exported by the
+# library, and cannot be bound to that of the ADS of another commit that a
+# module may use [see src/ExecutorThreadPool.cpp]
+set_source_files_properties(src/ExecutorThreadPool.cpp PROPERTIES
+        INCLUDE_DIRECTORIES ${smspp_ads_SOURCE_DIR}/include
+        COMPILE_DEFINITIONS ADS_CORE_ONLY
+        COMPILE_OPTIONS
+        "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fvisibility=hidden>")
 
 # Whether others may write in a directory of the tables of the plugins is
 # told by the permissions of POSIX, or by the access lists of Windows, read

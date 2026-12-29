@@ -20,7 +20,8 @@
 ##############################################################################
 
 # module name
-NAME = AbstractBlock_test BlockLock_test Concurrency_test AbstractPath_test \
+NAME = AbstractBlock_test BlockLock_test Concurrency_test Executor_test \
+	AbstractPath_test \
 	ColVariable_test ReducedCost_test Configuration_unit_test Group_test \
 	BlockModification_unit_test Objective_unit_test Constraint_unit_test \
 	ConeConstraint_unit_test LinearConstraint_unit_test C05SumFunction_test \
@@ -99,6 +100,9 @@ $(DIR)/BlockLock_test: $(MOBJ) $(DIR)/tests_BlockLock.o
 
 $(DIR)/Concurrency_test: $(MOBJ) $(DIR)/tests_Concurrency.o
 	$(CC) -o $@ $(DIR)/tests_Concurrency.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/Executor_test: $(MOBJ) $(DIR)/tests_Executor.o
+	$(CC) -o $@ $(DIR)/tests_Executor.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/AbstractPath_test: $(MOBJ) $(DIR)/tests_AbstractPath.o
 	$(CC) -o $@ $(DIR)/tests_AbstractPath.o $(MOBJ) $(MLIB) $(SW)
@@ -192,6 +196,9 @@ $(DIR)/tests_BlockLock.o: $(DIR)/tests_BlockLock.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_Concurrency.o: $(DIR)/tests_Concurrency.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/tests_Executor.o: $(DIR)/tests_Executor.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_AbstractPath.o: $(DIR)/tests_AbstractPath.cpp $(MH)

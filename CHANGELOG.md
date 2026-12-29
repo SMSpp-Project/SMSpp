@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Executor`, the threads of a parallel part, split recursively as the tree
+  of `Block` is: `split()` gives a child at most a given number of them,
+  which the threads of its subtree never exceed, `parallel_for()` runs a
+  loop, `run_gang()` a gang of calls that run all at once (with as many
+  threads as are free, never waiting for others), `new_TaskGroup()` a group
+  of tasks waited for one at a time; `Executor::current()` is the one whose
+  loop or group runs the calling thread. `new_Executor()` gives the
+  `"ThreadPool"` one, on the pool of threads of ADS, or the
+  `"Sequential"` one; ADS (at the commit `SMSpp_ADS_COMMIT` of
+  `cmake/ADS.cmake`, by `ADS_ROOT` in the makefiles) is a dependency of the
+  core, used by `src/ExecutorThreadPool.cpp` alone with hidden visibility
+
+- `ThinComputeInterface::set_executor()` and `get_executor()`, by which a
+  caller gives a `Solver` the `Executor` its parallel parts take their
+  share of; `Solver::executor()`, which gives that share: of the `Executor`
+  given, else of `Executor::current()`, else of an `Executor` of its own,
+  named by the new parameter `strExecutor` (`""`, the default, meaning
+  `"ThreadPool"`), with `max_thread( intMaxThread )` threads; below a
+  caller, `intMaxThread` bounds the share and 0 means no bound
+
 - `RelaxationSolver::get_true_solution_source()`, virtual, and the enum
   `true_solution_source`: whether the true solution of the last
   `compute()` is the solution of the relaxation, a rounding of it or the

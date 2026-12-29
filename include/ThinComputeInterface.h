@@ -38,6 +38,7 @@
 namespace SMSpp_di_unipi_it
 {
  class ComputeConfig;  // forward declaration of ComputeConfig
+ class Executor;       // forward declaration of Executor
  class Solution;       // forward declaration of Solution
  class State;          // forward declaration of State
 
@@ -437,7 +438,9 @@ class ThinComputeInterface
   * way, see e.g. compute_async() for an example, but in this case the
   * responsibility of spawning (and then controlling) the new task is on
   * the caller, while this parameter controls what happens inside compute().
-  */
+  * When the threads come from the Executor of a caller [see
+  * set_executor()], the value is a bound on the share of them that
+  * compute() takes, 0 meaning no bound. */
 
   intEverykIt,  ///< how often call events of type eEverykIteration
                 /**< This parameter decides every how many iterations the
@@ -1020,6 +1023,32 @@ class ThinComputeInterface
   * do any change on the Block to compute() it. */
 
  virtual void set_id( void * id = nullptr ) {}
+
+/*--------------------------------------------------------------------------*/
+ /// gives the threads on which the next compute() runs its parallel parts
+ /** Gives the ThinComputeInterface the Executor [see Executor.h] on whose
+  * threads the next calls of compute() run their parallel parts, instead of
+  * the threads that the object would otherwise choose by itself from its
+  * intMaxThread; \p ex is typically a child of the Executor of the caller
+  * [see Executor::split()], so that the threads of nested parallel
+  * computations are shared along the tree of the Block instead of
+  * multiplying. The Executor must live as long as it is in use; nullptr (the
+  * default) takes it back. An object that is computed inside a parallel
+  * part of another one with no Executor given finds that of its caller by
+  * itself [see Executor::current()].
+  *
+  * The method is virtual and given an empty implementation doing nothing,
+  * which is fully appropriate for :ThinComputeInterface that never compute
+  * in parallel; Solver keeps the Executor [see Solver::executor()]. */
+
+ virtual void set_executor( Executor * ex = nullptr ) {}
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the Executor given by set_executor(), nullptr if none
+
+ [[nodiscard]] virtual Executor * get_executor( void ) const {
+  return( nullptr );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR EVENTS HANDLING -----------------------*/
