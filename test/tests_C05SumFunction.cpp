@@ -21,7 +21,9 @@
  * can be destroyed in either order. Then, a member that throws while the
  * members are computed together is given to the caller only after the
  * others have ended. Last, the members computed together have one thread
- * each, and the intMaxThread given to the sum when computed alone.
+ * each, and the intMaxThread given to the sum when computed alone, and
+ * they have the smaller of the time left to the sum and of their own time
+ * limit while they are computed, and the latter back after it.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -539,6 +541,94 @@ static void test_member_threads( void )
  }
 
 /*--------------------------------------------------------------------------*/
+
+/// a sum, since it has a dblMaxTime, that writes down the one it has when it
+/// is computed, takes some time, and may throw
+
+class Timed : public C05SumFunction
+{
+ public:
+
+ using C05SumFunction::C05SumFunction;
+
+ int compute( bool changedvars = true ) override {
+  f_seen = get_dbl_par( dblMaxTime );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+  if( f_throw )
+   throw( std::runtime_error( "Timed::compute: as asked" ) );
+  return( C05SumFunction::compute( changedvars ) );
+  }
+
+ double f_seen = 0;      ///< the dblMaxTime at the last compute()
+ bool f_throw = false;   ///< if compute() has to throw
+ };
+
+/*--------------------------------------------------------------------------*/
+
+/// the time limits of the members, one at a time and together
+/** The members of a sum with a time limit are given what is left of it, or
+ * their own if it is shorter, and have the latter back when compute() ends,
+ * whether it computes them one at a time or together, and also if one of
+ * them throws. */
+
+static void test_member_times( void )
+{
+ const double inf = Inf< double >();
+ const double own[] = { inf , 50 , 1000 };  // none, shorter, longer
+ const double all = 100;                    // the time of the sum
+
+ ColVariable x;
+ x.set_value( 1 );
+
+ std::vector< std::unique_ptr< PolyhedralFunction > > pf;
+ std::vector< std::unique_ptr< Timed > > timed;
+ std::vector< C05Function * > members;
+ for( double lim : own ) {
+  pf.push_back( std::make_unique< PolyhedralFunction >(
+     PolyhedralFunction::VarVector{ & x } ,
+     PolyhedralFunction::MultiVector{ { 1 } , { -1 } } ,
+     PolyhedralFunction::RealVector{ 0 , 0 } ) );
+  timed.push_back( std::make_unique< Timed >(
+                             std::vector< C05Function * >{ pf.back().get() } ) );
+  timed.back()->set_par( C05Function::dblMaxTime , lim );
+  members.push_back( timed.back().get() );
+  }
+
+ C05SumFunction sum( std::move( members ) );
+
+ auto given_back = [ & ]( void ) {
+  for( Index h = 0 ; h < 3 ; ++h )
+   if( timed[ h ]->get_dbl_par( C05Function::dblMaxTime ) != own[ h ] )
+    return( false );
+  return( true );
+  };
+
+ // the first compute() is one member at a time, those with 3 threads that
+ // follow are of the members together
+ for( int threads : { 1 , 3 } ) {
+  sum.set_par( C05Function::intMaxThread , threads );
+  sum.set_par( C05Function::dblMaxTime , all );
+  assert( sum.compute() == C05Function::kOK );
+  assert( ( timed[ 0 ]->f_seen > 0 ) && ( timed[ 0 ]->f_seen <= all ) );
+  assert( timed[ 1 ]->f_seen == own[ 1 ] );
+  assert( ( timed[ 2 ]->f_seen > 0 ) && ( timed[ 2 ]->f_seen <= all ) );
+  assert( given_back() );
+
+  timed[ 1 ]->f_throw = true;
+  assert( throws< std::runtime_error >( [ & sum ]() { sum.compute(); } ) );
+  timed[ 1 ]->f_throw = false;
+  assert( given_back() );
+
+  // no time limit any more: each member has its own
+  sum.set_par( C05Function::dblMaxTime , inf );
+  assert( sum.compute() == C05Function::kOK );
+  for( Index h = 0 ; h < 3 ; ++h )
+   assert( timed[ h ]->f_seen == own[ h ] );
+  assert( given_back() );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /* What a sum does not allow: no members at all, members that are not all
  * convex or all concave, a Variable of a member missing from those given,
  * and changing its Variable; the members are fixed once and for all, there
@@ -999,6 +1089,7 @@ int main( void )
  test_shared_pools();
  test_exception_waits_for_all();
  test_member_threads();
+ test_member_times();
 
  std::cout << "All tests passed!!" << std::endl;
 

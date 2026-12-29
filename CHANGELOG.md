@@ -955,6 +955,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the members of a `C05SumFunction` with a `dblMaxTime` have their own back
+  when its `compute()` ends, where before they were left with what remained
+  of the time of the sum, which stopped them also after the limit of the sum
+  had been removed; during the call the smaller of the two holds
+
 - with two `BundleSolver` on the same `Block`, whose master problems share
   the inner `Block` of the easy components and only the last of which is
   its father, the first one threw out of `add_easy_coupling()` ("the Block

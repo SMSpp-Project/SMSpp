@@ -945,7 +945,8 @@ int C05SumFunction::compute_parallel( bool changedvars ,
    if( left <= 0 )     // the time is up: what is left is not computed
     return( Solver::kStopTime );
    for( Index h = from ; h < to ; ++h )
-    v_members[ h ]->set_par( dblMaxTime , left );
+    v_members[ h ]->set_par( dblMaxTime ,
+                             std::min( left , v_own_time[ h ] ) );
    }
 
     /* The members but the first are handed to whoever runs them, and the
@@ -1033,6 +1034,28 @@ int C05SumFunction::compute( bool changedvars )
  auto left = f_max_time;
  auto start = std::chrono::system_clock::now();
 
+ // the members have their own dblMaxTime back however this ends, or what is
+ // left of the time of the group now would stop them later, when the group
+ // has more or they are computed by somebody else
+ struct GiveBack {
+  explicit GiveBack( C05SumFunction & sum ) : f_sum( sum ) {}
+  ~GiveBack() {
+   for( Index h = 0 ; h < f_sum.v_own_time.size() ; ++h )
+    try {
+     f_sum.v_members[ h ]->set_par( dblMaxTime , f_sum.v_own_time[ h ] );
+     }
+    catch( ... ) {}  // there may be an exception already
+   f_sum.v_own_time.clear();
+   }
+  GiveBack( const GiveBack & ) = delete;
+  GiveBack & operator=( const GiveBack & ) = delete;
+  C05SumFunction & f_sum;
+  } give_back( *this );
+
+ if( timed )
+  for( auto m : v_members )
+   v_own_time.push_back( m->get_dbl_par( dblMaxTime ) );
+
  // the share of the absolute accuracies each member is given
  const auto shares = accuracy_shares();
 
@@ -1063,7 +1086,7 @@ int C05SumFunction::compute( bool changedvars )
   if( timed ) {
    if( left <= 0 )  // the time is up: what is left is not computed
     return( Solver::kStopTime );
-   m->set_par( dblMaxTime , left );
+   m->set_par( dblMaxTime , std::min( left , v_own_time[ h ] ) );
    }
 
   for( const auto & [ par , value ] : f_abs_par )

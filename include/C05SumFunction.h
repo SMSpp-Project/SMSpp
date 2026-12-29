@@ -131,7 +131,8 @@ namespace SMSpp_di_unipi_it {
  * be split among them and are therefore not, for the absolute accuracies,
  * each member getting its share of them, and for dblMaxTime, which is the
  * time of the group as a whole: it is kept in the group and each member is
- * given the time that is left when it starts.
+ * given the time that is left when it starts, unless its own dblMaxTime is
+ * shorter, and has the latter back when compute() ends.
  *
  * The State of a C05SumFunction is not supported, and neither is changing
  * the Variable of the group itself; a member that changes its own "active"
@@ -815,6 +816,10 @@ class C05SumFunction : public C05Function , public Observer
 
  double f_max_time = Inf< double >();
  ///< the time the group is given, which it hands down one member at a time
+
+ std::vector< double > v_own_time;
+ ///< the dblMaxTime that the members have of their own, during a compute()
+ ///< with a time limit, and empty otherwise
 
  long f_member_evals = 0;
  ///< how many members have been computed [see get_member_evaluations()]
