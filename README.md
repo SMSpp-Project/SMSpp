@@ -51,6 +51,12 @@ SMS++ lists. What follows is about building it yourself.
 
 - [netCDF-C++](https://www.unidata.ucar.edu/software/netcdf)
 
+`tools/install_core_deps.sh` (since SMS++ 0.9.0) installs them by the
+package manager of the toolchain (those of the system with `--system`), as
+the records of role `core` of `packages.tsv` of the umbrella say; the
+installation scripts of the umbrella call it first, and on Windows vcpkg
+builds them when SMS++ is configured.
+
 For further details on software dependencies, see [this
 page](https://gitlab.com/smspp/smspp-project/-/wikis/About-SMS++-requirements).
 If you can't or won't install the required libraries, you will need to specify

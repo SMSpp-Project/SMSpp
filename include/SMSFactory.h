@@ -387,9 +387,9 @@ std::string SMSpp_core_identity( void );
  * deps.tsv, in smspp/externals of XDG_DATA_HOME (or ~/.local/share), never
  * with --system, and the module is configured again with the <NAME>_ROOT
  * that the installer writes and built again; an external that only the
- * package manager or INSTALL.sh install, or whose record has "yes" in its
- * column license (one whose installation accepts a license for the user,
- * as Gurobi and MOSEK), is not installed. If the configuration or the
+ * package manager installs, or whose record has "yes" in its column
+ * license (one whose installation accepts a license for the user, as
+ * Gurobi, MOSEK and CPLEX), is not installed. If the configuration or the
  * build fails, the option is turned off again, if it was off. Each command
  * runs under the runner of the core [see details/SMSppRunner.h], its
  * output in the file smspp/smspp-resolve.log of XDG_STATE_HOME (or

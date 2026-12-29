@@ -2,40 +2,44 @@
 #                                 packages.tsv                                #
 #                                                                             #
 # The dependencies of SMS++ and how each package manager gives them, one per  #
-# record: what INSTALL.sh, INSTALL.ps1 and the installers of the modules      #
-# (tools/install_*.sh and .ps1) install by pkg_name and pkg_install           #
-# (Get-PkgName and Install-Pkg) of their helpers, for the manager of the      #
-# toolchain [see toolchains.tsv], and what the recipes of the AUR and of      #
-# MSYS2 depend on [see packaging/gen_recipes.py]. A dependency is named by    #
-# the abstract name of packaging/modules.py, which is also the name of its    #
-# option (--without-<name>, -without<Name>). The fields of a record are       #
-# separated by blanks ("-" for an empty one), and a record goes on in the     #
-# next line when it ends with "\":                                            #
+# record: what the installers of the core and of the modules                  #
+# (tools/install_*.sh and .ps1), which INSTALL.sh and INSTALL.ps1 call,       #
+# install by pkg_name and pkg_install (Get-PkgName and Install-Pkg) of their  #
+# helpers, for the manager of the toolchain [see toolchains.tsv], and what    #
+# the recipes of the AUR and of MSYS2 depend on [see                          #
+# packaging/gen_recipes.py]. A dependency is named by the abstract name of    #
+# packaging/modules.py, which is also the name of its option                  #
+# (--without-<name>, -without<Name>). The fields of a record are separated    #
+# by blanks ("-" for an empty one), and a record goes on in the next line     #
+# when it ends with "\":                                                      #
 #                                                                             #
 #   name       the abstract name of the dependency                            #
 #   role       tool, a program that a toolchain installs first [see the       #
-#              tools of toolchains.tsv]; core, a dependency that is always    #
-#              installed; dep, one that is installed unless                   #
+#              tools of toolchains.tsv]; core, a dependency of the core,      #
+#              which is always installed, by the installer of the core        #
+#              (core-deps); dep, one that is installed unless                 #
 #              --without-<name>; opt, one that is installed only with         #
-#              --with-<name>; build, a package that an installer of a module  #
-#              needs to install a dependency; package, the package of SMS++   #
+#              --with-<name>; build, a package that an installer of a         #
+#              module needs to install a dependency (<name>-pkg the package   #
+#              of the dependency <name> that its installer installs, which    #
+#              the recipes then depend on); package, the package of SMS++     #
 #              that --method=package installs                                 #
 #   apt, aur,  how each manager gives it: the names of its packages,          #
 #   msys2,     separated by ","; + if nothing is to be installed (the         #
-#   brew,      toolchain has it, or it is not needed there); @<Module>/<what> #
-#   choco,     [:<backend>] if the installer tools/install_<what>.sh (.ps1)   #
-#   vcpkg      of that module installs it, with --backend=<backend>; @cplex   #
-#              and @torch if INSTALL.sh and INSTALL.ps1 install it; - if it   #
-#              is not available, and then its option is implied. aur is the   #
-#              package of Arch or of the AUR that the PKGBUILDs of the AUR    #
-#              depend on; msys2 is a name without the prefix                  #
-#              $MINGW_PACKAGE_PREFIX, or msys:<name> for a package of the     #
-#              environment MSYS (e.g., make); brew names a cask as            #
-#              cask:<name>;                                                   #
-#              choco gives the programs (roles tool and build)                #
-#              of the toolchains whose manager is vcpkg, which installs no    #
-#              program, with the arguments of its installer, if any, in       #
-#              brackets; vcpkg names the ports of vcpkg.json                  #
+#   brew,      toolchain has it, or it is not needed there);                  #
+#   choco,     @<Module>/<what>[:<backend>] if the installer                  #
+#   vcpkg      tools/install_<what>.sh (.ps1) of that module installs it,     #
+#              with --backend=<backend>; - if it is not available, and then   #
+#              its option is implied. aur is the package of Arch or of the    #
+#              AUR that the PKGBUILDs of the AUR depend on; msys2 is a name   #
+#              without the prefix $MINGW_PACKAGE_PREFIX, or msys:<name> for   #
+#              a package of the environment MSYS (e.g., make); brew names a   #
+#              cask as cask:<name>; choco gives the programs (roles tool      #
+#              and build) of the toolchains whose manager is vcpkg, which     #
+#              installs no program, with the arguments of its installer, if   #
+#              any, in brackets; vcpkg names the ports of vcpkg.json, or the  #
+#              installer that completes the feature of vcpkg.json of the      #
+#              same name (e.g., MS-MPI for stopt)                             #
 #   modules    the modules that need it, which are turned off                 #
 #              (-DBUILD_<Module>=OFF) where it is not installed               #
 #   dir        the directory, under the root of the installation, where its   #
@@ -43,162 +47,200 @@
 #   windir     the same on Windows, under C:\, or under the directory of an   #
 #              environment variable written as %<variable>%                   #
 #   license    yes if installing it accepts a license for the user, which a   #
-#              program does not do in the place of the user (the resolver of  #
-#              SMS++ leaves it to the user) [see SMSpp_resolve_class() of     #
-#              SMS++]                                                         #
+#              program does not do in the place of the user (the resolver     #
+#              of SMS++ leaves it to the user) [see SMSpp_resolve_class()     #
+#              of SMS++]                                                      #
+#   users      the modules that use it, also those that do without it where   #
+#              it is not there: a dependency of role dep or opt is            #
+#              installed only if one of them is among the modules of the      #
+#              build [see build_modules in INSTALL.sh]                        #
 #                                                                             #
-# The installers of the modules are run in the order of the records.          #
+# The installers are run in the order of the records, that of the core first. #
 ###############################################################################
 
-# name  role  apt  aur  msys2  brew  choco  vcpkg  modules  dir  windir license
+# name role apt aur msys2 brew choco vcpkg modules dir windir license users
 
 # --- the programs of the build -----------------------------------------------
-gcc           tool  build-essential  -  gcc  -  -  -  -  -  -  -
-clang         tool  clang,clang-tools,libomp-dev  -  clang  -  -  -  -  -  -  -
-ninja         tool  ninja-build  -  ninja  ninja  -  -  -  -  -  -
+gcc           tool  build-essential  -  gcc  -  -  -  -  -  -  -  -
+clang         tool  clang,clang-tools,libomp-dev  -  clang  -  -  -  -  -  - \
+    -  -
+ninja         tool  ninja-build  -  ninja  ninja  -  -  -  -  -  -  -
 # the clang-scan-deps of the C++20 modules and the OpenMP of LLVM, which
 # the Clang of MSYS2 has in packages of their own
-clang-extra   tool  -  -  clang-tools-extra  -  -  -  -  -  -  -
-openmp-llvm   tool  -  -  llvm-openmp  -  -  -  -  -  -  -
+clang-extra   tool  -  -  clang-tools-extra  -  -  -  -  -  -  -  -
+openmp-llvm   tool  -  -  llvm-openmp  -  -  -  -  -  -  -  -
 # make and pkg-config, which MSYS2 does not have by default
-make          tool  -  -  msys:make  -  -  -  -  -  -  -
-pkgconf       tool  -  -  pkgconf  -  -  -  -  -  -  -
+make          tool  -  -  msys:make  -  -  -  -  -  -  -  -
+pkgconf       tool  -  -  pkgconf  -  -  -  -  -  -  -  -
 cmake         tool  cmake,cmake-curses-gui  -  cmake  cmake \
-    cmake[ADD_CMAKE_TO_PATH=System]  -  -  -  -  -
-git           tool  git  -  msys:git  git  git  -  -  -  -  -
-curl          tool  curl  -  -  +  -  -  -  -  -  -
-bash          tool  +  -  -  bash  -  -  -  -  -  -
-wget          tool  -  -  -  -  wget  -  -  -  -  -
+    cmake[ADD_CMAKE_TO_PATH=System]  -  -  -  -  -  -
+git           tool  git  -  msys:git  git  git  -  -  -  -  -  -
+curl          tool  curl  -  -  +  -  -  -  -  -  -  -
+bash          tool  +  -  -  bash  -  -  -  -  -  -  -
+wget          tool  -  -  -  -  wget  -  -  -  -  -  -
 # add-apt-repository, which adds the PPA of SMS++ [see smspp]
-ppa           tool  software-properties-common  -  -  -  -  -  -  -  -  -
+ppa           tool  software-properties-common  -  -  -  -  -  -  -  -  -  -
 
 # --- the dependencies of the core --------------------------------------------
+# the installer of the core, which installs by the manager the records of
+# role core below; with vcpkg they are the ports of the base of vcpkg.json,
+# built when SMS++ is configured
+core-deps     core  @SMS++/core_deps  -  @SMS++/core_deps  @SMS++/core_deps \
+    -  +  -  -  -  -  -
 boost         core  libboost-dev  boost  boost  boost \
-    -  boost-*  -  -  -  -
-eigen         core  libeigen3-dev  eigen  eigen3  eigen  -  eigen3  -  -  -  -
+    -  boost-*  -  -  -  -  -
+eigen         core  libeigen3-dev  eigen  eigen3  eigen  -  eigen3  -  -  - \
+    -  -
 # with the programs of netCDF (ncgen, ncdump), by which some tests write
 # their instances
 netcdf-cxx4   core  libnetcdf-c++4-dev,netcdf-bin  netcdf-cxx  netcdf-cxx \
-    hdf5,netcdf,netcdf-cxx  -  netcdf-cxx4,zlib,bzip2  -  -  -  -
+    hdf5,netcdf,netcdf-cxx  -  netcdf-cxx4,zlib,bzip2  -  -  -  -  -
 # OpenMP comes with GCC (libgomp, in gcc-libs on Arch) and with MSVC, while
 # the Clang of Xcode needs that of LLVM
-openmp        core  +  +  +  libomp  -  +  -  -  -  -
-posix         core  +  +  +  +  -  getopt,pthreads  -  -  -  -
-msmpi         core  +  +  +  +  -  msmpi  -  -  -  -
+openmp        core  +  +  +  libomp  -  +  -  -  -  -  -
+posix         core  +  +  +  +  -  getopt,pthreads  -  -  -  -  -
+msmpi         core  +  +  +  +  -  msmpi  -  -  -  -  -
 
 # --- the other dependencies --------------------------------------------------
-cplex         dep   @cplex  -  -  @cplex  -  @cplex  -  -  -  -
-torch         dep   @torch  -  -  @torch  -  @torch  -  -  -  -
+# CPLEX from the installer of IBM ILOG CPLEX Optimization Studio that
+# --cplex-installer gives, which accepts its license, and which is never
+# downloaded; MCFClassSolver (MCFCplex) and Fast Downward use it too
+cplex         dep   @MILPSolver/milp_backends:cplex  -  - \
+    @MILPSolver/milp_backends:cplex  -  @MILPSolver/milp_backends:cplex  - \
+    ibm/ILOG/CPLEX_Studio  IBM\ILOG\CPLEX_Studio  yes \
+    MILPSolver,MCFClassSolver,PlanningBlock
+# libtorch, for BundleSolverML and LagrangianDualSolverML
+torch         dep   @BundleSolver/torch  -  -  @BundleSolver/torch  - \
+    @BundleSolver/torch  -  torch  torch  - \
+    BundleSolver,LagrangianDualSolver
 gurobi        dep   @MILPSolver/milp_backends:gurobi  - \
     @MILPSolver/milp_backends:gurobi  @MILPSolver/milp_backends:gurobi  - \
-    @MILPSolver/milp_backends:gurobi  -  gurobi  gurobi  yes
+    @MILPSolver/milp_backends:gurobi  -  gurobi  gurobi  yes  MILPSolver
 mosek         dep   @MILPSolver/milp_backends:mosek  - \
     @MILPSolver/milp_backends:mosek  @MILPSolver/milp_backends:mosek  - \
-    @MILPSolver/milp_backends:mosek  -  mosek  %ProgramFiles%\Mosek  yes
+    @MILPSolver/milp_backends:mosek  -  mosek  %ProgramFiles%\Mosek  yes \
+    MILPSolver
 scip          dep   @MILPSolver/milp_backends:scip  scip \
     @MILPSolver/milp_backends:scip  @MILPSolver/milp_backends:scip  - \
-    @MILPSolver/milp_backends:scip  -  scip  %ProgramFiles%\SCIPOptSuite  -
-highs         dep   @MILPSolver/milp_backends:highs  highs  highs \
-    @MILPSolver/milp_backends:highs  -  highs  -  HiGHS  -  -
+    @MILPSolver/milp_backends:scip  -  scip  %ProgramFiles%\SCIPOptSuite  - \
+    MILPSolver
+highs         dep   @MILPSolver/milp_backends:highs  highs \
+    @MILPSolver/milp_backends:highs \
+    @MILPSolver/milp_backends:highs  -  highs  -  HiGHS  -  -  MILPSolver
 daqp          dep   @MILPSolver/milp_backends:daqp  - \
     @MILPSolver/milp_backends:daqp  @MILPSolver/milp_backends:daqp  -  daqp \
-    -  daqp  -  -
+    -  daqp  -  -  MILPSolver
 qpoases       dep   @MILPSolver/milp_backends:qpoases  - \
     @MILPSolver/milp_backends:qpoases  @MILPSolver/milp_backends:qpoases  - \
-    qpoases  -  qpOASES  -  -
+    qpoases  -  qpOASES  -  -  MILPSolver
 proxsuite     dep   @MILPSolver/milp_backends:proxsuite  - \
     @MILPSolver/milp_backends:proxsuite  @MILPSolver/milp_backends:proxsuite \
-    -  proxsuite  -  proxsuite  -  -
+    -  proxsuite  -  proxsuite  -  -  MILPSolver
 piqp          dep   @MILPSolver/milp_backends:piqp  - \
     @MILPSolver/milp_backends:piqp  @MILPSolver/milp_backends:piqp  -  piqp \
-    -  piqp  -  -
+    -  piqp  -  -  MILPSolver
 # the static library of the osqp package of Arch, which MILPSolver prefers,
 # is made of slim LTO objects, which a build without LTO cannot link
 osqp          dep   @MILPSolver/milp_backends:osqp  - \
     @MILPSolver/milp_backends:osqp  @MILPSolver/milp_backends:osqp  -  osqp \
-    -  osqp  -  -
+    -  osqp  -  -  MILPSolver
 qpmad         dep   @MILPSolver/milp_backends:qpmad  - \
     @MILPSolver/milp_backends:qpmad  @MILPSolver/milp_backends:qpmad  - \
-    qpmad  -  qpmad  -  -
+    qpmad  -  qpmad  -  -  MILPSolver
 hpipm         dep   @MILPSolver/milp_backends:hpipm  -  - \
-    @MILPSolver/milp_backends:hpipm  -  -  -  hpipm  -  -
+    @MILPSolver/milp_backends:hpipm  -  -  -  hpipm  -  -  MILPSolver
 # PETSc, which PERMON needs, is large and is built from its sources
 permon        opt   @MILPSolver/milp_backends:permon  -  - \
-    @MILPSolver/milp_backends:permon  -  -  -  permon  -  -
+    @MILPSolver/milp_backends:permon  -  -  -  permon  -  -  MILPSolver
 # under the GPL, so that a MILPSolver built with it is too
 quadprog      dep   @MILPSolver/milp_backends:quadprog  - \
     @MILPSolver/milp_backends:quadprog  @MILPSolver/milp_backends:quadprog  - \
-    quadprog  -  quadprog  -  -
+    quadprog  -  quadprog  -  -  MILPSolver
 # its C interface is built with the Rust toolchain (cargo)
 clarabel      dep   @MILPSolver/milp_backends:clarabel  - \
     @MILPSolver/milp_backends:clarabel  @MILPSolver/milp_backends:clarabel  - \
-    @MILPSolver/milp_backends:clarabel  -  clarabel  clarabel  -
+    @MILPSolver/milp_backends:clarabel  -  clarabel  clarabel  -  MILPSolver
 # the CPU device of PDHCG needs OpenMP and a BLAS, its CUDA one the CUDA
 # Toolkit, which it uses where it is there; it is not built on Windows
 pdhcg         dep   @MILPSolver/milp_backends:pdhcg  -  - \
-    @MILPSolver/milp_backends:pdhcg  -  -  -  pdhcg  -  -
+    @MILPSolver/milp_backends:pdhcg  -  -  -  pdhcg  -  -  MILPSolver
 pips          dep   @MILPSolver/milp_backends:pips  -  - \
-    @MILPSolver/milp_backends:pips  -  -  -  pips-ipmpp  -  -
+    @MILPSolver/milp_backends:pips  -  -  -  pips-ipmpp  -  -  MILPSolver
 cadical       dep   @SATBlock/sat_solvers:cadical  cadical  - \
-    @SATBlock/sat_solvers:cadical  -  -  -  cadical  -  -
+    @SATBlock/sat_solvers:cadical  -  -  -  cadical  -  -  SATBlock
 minisat       dep   @SATBlock/sat_solvers:minisat  minisat  - \
-    @SATBlock/sat_solvers:minisat  -  minisat-master-keying  -  minisat  -  -
+    @SATBlock/sat_solvers:minisat  -  minisat-master-keying  -  minisat  -  - \
+    SATBlock
 # RECORD uses POSIX clocks and 128-bit integers, which MSVC does not have
 record        dep   @BinaryKnapsackBlock/record  - \
     @BinaryKnapsackBlock/record  @BinaryKnapsackBlock/record  -  -  -  record \
-    -  -
-stopt         dep   @SDDPBlock/stopt  stopt  -  @SDDPBlock/stopt  -  stopt \
-    SDDPBlock  StOpt  -  -
+    -  -  BinaryKnapsackBlock
+# with vcpkg, StOpt is the feature stopt of vcpkg.json, whose port msmpi needs
+# MS-MPI, which the installer of SDDPBlock installs
+stopt         dep   @SDDPBlock/stopt  stopt  -  @SDDPBlock/stopt  - \
+    @SDDPBlock/stopt  SDDPBlock  StOpt  -  -  SDDPBlock
 ablemon       dep   @MCFLemonSolver/ablemon  ablemon  @MCFLemonSolver/ablemon \
-    @MCFLemonSolver/ablemon  -  ablemon  MCFLemonSolver  abLEMON  -  -
-libsvm        dep   libsvm-dev  libsvm  -  libsvm  -  libsvm  -  -  -  -
-liblinear     dep   liblinear-dev  liblinear  -  liblinear  -  liblinear \
-    -  -  -  -
+    @MCFLemonSolver/ablemon  -  ablemon  MCFLemonSolver  abLEMON  -  - \
+    MCFLemonSolver
+# by the manager, which the installer of SVMBlock calls
+libsvm        dep   @SVMBlock/svm_libs:libsvm  libsvm  - \
+    @SVMBlock/svm_libs:libsvm  -  libsvm  -  -  -  -  SVMBlock
+liblinear     dep   @SVMBlock/svm_libs:liblinear  liblinear  - \
+    @SVMBlock/svm_libs:liblinear  -  liblinear  -  -  -  -  SVMBlock
 # the bundle of MiniZinc, which the FlatZincCSPSolver of CSPBlock runs
 flatzinc      dep   @CSPBlock/flatzinc_backends  - \
     @CSPBlock/flatzinc_backends  @CSPBlock/flatzinc_backends  - \
-    @CSPBlock/flatzinc_backends  -  minizinc  minizinc  -
+    @CSPBlock/flatzinc_backends  -  minizinc  minizinc  -  CSPBlock
 # the planner that the FastDownwardSolver of PlanningBlock runs, which
 # builds its LP heuristics if it finds CPLEX, installed before it
 fastdownward  dep   @PlanningBlock/fast_downward  -  - \
     @PlanningBlock/fast_downward  -  @PlanningBlock/fast_downward  - \
-    fast-downward  fast-downward  -
+    fast-downward  fast-downward  -  PlanningBlock
 
 # --- what the installers of the modules build with ---------------------------
 # OpenBLAS, the BLAS of the HiPO of HiGHS and of PDHCG (on macOS that of
 # Accelerate)
-openblas      build  libopenblas-dev  -  -  +  -  -  -  -  -  -
+openblas      build  libopenblas-dev  -  -  +  -  -  -  -  -  -  -
 # gfortran and TBB, for SCIP and PaPILO, and MPI, LAPACK, METIS and MUMPS,
 # for PIPS-IPM++
-gfortran      build  gfortran  -  -  gcc  -  -  -  -  -  -
-tbb           build  libtbb-dev  -  -  tbb  -  -  -  -  -  -
-mpi           build  libopenmpi-dev  -  -  -  -  -  -  -  -  -
-lapack        build  liblapack-dev  -  -  -  -  -  -  -  -  -
-metis         build  libmetis-dev  -  -  -  -  -  -  -  -  -
-mumps         build  libmumps-dev  -  -  -  -  -  -  -  -  -
+gfortran      build  gfortran  -  -  gcc  -  -  -  -  -  -  -
+tbb           build  libtbb-dev  -  -  tbb  -  -  -  -  -  -  -
+mpi           build  libopenmpi-dev  -  -  -  -  -  -  -  -  -  -
+lapack        build  liblapack-dev  -  -  -  -  -  -  -  -  -  -
+metis         build  libmetis-dev  -  -  -  -  -  -  -  -  -  -
+mumps         build  libmumps-dev  -  -  -  -  -  -  -  -  -  -
 # bzip2, which unpacks the archive of MOSEK
-bzip2         build  bzip2  -  -  +  -  -  -  -  -  -
+bzip2         build  bzip2  -  -  +  -  -  -  -  -  -  -
 # cargo, which builds the C interface of Clarabel
-rust          build  cargo  -  rust  rust  rust-ms  -  -  -  -  -
+rust          build  cargo  -  rust  rust  rust-ms  -  -  -  -  -  -
 # the packages of CaDiCaL and MiniSat, where there are, before their build
-libcadical    build  libcadical-dev  -  -  cadical  -  -  -  -  -  -
-libminisat    build  -  -  -  minisat  -  -  -  -  -  -
+libcadical    build  libcadical-dev  -  -  cadical  -  -  -  -  -  -  -
+libminisat    build  -  -  -  minisat  -  -  -  -  -  -  -
+# Python 3, which builds Fast Downward and runs its driver, by Chocolatey
+# where there is none (the alias of the Microsoft Store that Windows may
+# have in the PATH is no Python)
+python        build  -  -  -  -  python3  -  -  -  -  -  -
+# the package of HiGHS in MSYS2, which its installer installs there
+highs-pkg     build  -  -  highs  -  -  -  -  -  -  -  -
+# the packages of LIBSVM and LIBLINEAR
+libsvm-pkg    build  libsvm-dev  -  -  libsvm  -  -  -  -  -  -  -
+liblinear-pkg build  liblinear-dev  -  -  liblinear  -  -  -  -  -  -  -
 # abLEMON from its tap of Homebrew
-ablemon-tap   build  -  -  -  dmeoli/ablemon/ablemon  -  -  -  -  -  -
+ablemon-tap   build  -  -  -  dmeoli/ablemon/ablemon  -  -  -  -  -  -  -
 # the libraries that the MiniZinc bundle of Linux needs, and on macOS the
 # bundle, the cask minizincide
 minizinc-bundle  build \
 libgl1,libegl1,libxkbcommon0,libfontconfig1,libx11-6,libglib2.0-0,libdbus-1-3 \
-    -  -  cask:minizincide  -  -  -  -  -  -
+    -  -  cask:minizincide  -  -  -  -  -  -  -
 # zlib, BZip2 and Boost.MPI (with Boost.Timer and Boost.Random), for StOpt,
 # and zlib for PDHCG too
-zlib          build  zlib1g-dev  -  -  zlib  -  -  -  -  -  -
-libbz2        build  libbz2-dev  -  -  +  -  -  -  -  -  -
+zlib          build  zlib1g-dev  -  -  zlib  -  -  -  -  -  -  -
+libbz2        build  libbz2-dev  -  -  +  -  -  -  -  -  -  -
 boost-mpi     build  libboost-timer-dev,libboost-random-dev,libboost-mpi-dev \
-    -  -  boost-mpi  -  -  -  -  -  -
+    -  -  boost-mpi  -  -  -  -  -  -  -
 
 # --- the package of SMS++ ----------------------------------------------------
 # what --method=package installs: the metapackage of the PPA of the project
 # (ppa:smspp-project/smspp) on Ubuntu, the formula of its tap of Homebrew
 smspp         package  smspp-project  -  -  SMSpp-Project/smspp/smspp  - \
-    -  -  -  -  -
+    -  -  -  -  -  -

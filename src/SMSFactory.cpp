@@ -1161,9 +1161,12 @@ Installer installer_of( const std::string & e , const fs::path & src ,
   return( in );
   }
  const auto slash = v.find( '/' );
- if( ( v.front() != '@' ) || ( slash == std::string::npos ) ) {
-  in.why = e + " is installed by " + ( ( v.front() == '@' ) ?
-             "the installer of SMS++ only" : manager + " (" + v + ")" );
+ if( v.front() != '@' ) {
+  in.why = e + " is installed by " + manager + " (" + v + ")";
+  return( in );
+  }
+ if( slash == std::string::npos ) {
+  in.why = "the record of " + e + " in packages.tsv names no installer";
   return( in );
   }
  if( field( * rec , "license" ) == "yes" ) {

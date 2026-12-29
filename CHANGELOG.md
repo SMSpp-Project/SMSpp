@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invalidates the signature); `FindGUROBI` uses it, and so does `FindMOSEK`
   of MILPSolver
 
+- `tools/install_core_deps.sh` (`.ps1`), the installer of the dependencies
+  of the core (Boost, Eigen, netCDF-C++4, OpenMP) by the manager of the
+  toolchain, as the records of role `core` of `packages.tsv` of the
+  umbrella say, which `INSTALL.sh` runs first; the `.ps1` installs nothing,
+  vcpkg building those libraries when SMS++ is configured
+
 - `SMSpp_first_available()` of `SMSFactory.h`, the index of the first name
   of a list that a predicate holds (e.g., `Solver::has_Solver`), or else of
   the first that the resolver builds, and `SMSpp_resolvable()`, whether the
@@ -30,11 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   core (`<module>/tools/install_<what>.sh`, at the fallback version of
   `deps.tsv`, in `smspp/externals` of `XDG_DATA_HOME`, never with
   `--system`), then configures with the `<NAME>_ROOT` that it writes and
-  builds again; an external that only a package manager or `INSTALL.sh`
-  install, or whose record has `yes` in the new column `license` of
-  `packages.tsv` (Gurobi, MOSEK), is left to the user, and the line says
-  why; the option of the module is turned back off also when its build
-  fails
+  builds again; an external that only a package manager installs, or
+  whose record has `yes` in the new column `license` of `packages.tsv`
+  (Gurobi, MOSEK, CPLEX), is left to the user, and the line says why; the
+  option of the module is turned back off also when its build fails
 
 - the resolver does not build where a directory from the real path of the
   tree or of the sources up to the root, or the `CMakeLists.txt` or the
