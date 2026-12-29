@@ -535,7 +535,9 @@ class PolyhedralFunctionBlock : public AbstractBlock
   *        M_i = \max\{ 1 , \| A_i \|_\infty , | b_i | \} \f]
   *
   *               which, being positive, gives an equivalent constraint.
-  *               The square root is our construction: the largest
+  *               This is the row half of one iteration of the
+  *               infinity-norm equilibration of Ruiz (2001), save
+  *               that the floor 1 never enlarges a row: the largest
   *               coefficient of the scaled row is at most
   *               \f$ \sqrt{ M_i } \f$ and that of v is
   *               \f$ 1 / \sqrt{ M_i } \f$, so that both are within a

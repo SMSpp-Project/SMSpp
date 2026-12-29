@@ -1192,7 +1192,8 @@ bool C05SumFunction::random_combination( void )
   * has stored, and a vector that takes one of them from each member is
   * again a linearization of the group, a sum of lower models of the members
   * being a lower model of their sum. The vectors are drawn at random,
-  * without giving the same one twice since the last evaluation, and the
+  * without giving the same draw twice since the last evaluation (a draw may
+  * still be a sum given otherwise, e.g., the first one), and the
   * vertical entries are left out of the draw, a constraint of the domain
   * not being a model of the function. */
 

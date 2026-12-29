@@ -479,10 +479,12 @@ class MasterProblemBlock : public Block {
   * set_global_LB()] can be used; otherwise lambda is fixed to 1,
   * which also fixes to 1 the size Variable of the components that can be
   * scaled, through their rows or directly, and the global lower bound has
-  * no effect. The same holds when the scaling is not wanted [see
-  * use_easy_size_variables()], in which case neither set_size_variable() is
-  * called nor any copy is made. No per-component lower bound exists for the
-  * easy components.
+  * no effect under the proximal stabilization, the trust region and none
+  * (r = 0 there), while under the level and the doubly stabilized ones it
+  * leaves the term r ( LB - f_lev ) [see is_lambda_fixed()]. The same holds
+  * when the scaling is not wanted [see use_easy_size_variables()], in which
+  * case neither set_size_variable() is called nor any copy is made. No
+  * per-component lower bound exists for the easy components.
   * MPB never changes the bounds of a size Variable. The owned variables
   * remain owned by their inner Blocks, and the master removes its rows on
   * clear(); an inner Block given lambda keeps it in its rows after clear(),
@@ -1275,11 +1277,13 @@ class MasterProblemBlock : public Block {
   * F( x_bar ) - LB of the global lower bound row with its multiplier r, the
   * slacks at x_bar of the box and of the linear constraints with their
   * multipliers and the part of the easy components, and divides by
-  * aggregate_mass(); in the primal MP it is < z* , d* > - ( lambda v* + r (
-  * LB - F( x_bar ) ) ) / aggregate_mass(), the same normalized error as z*
-  * of get_z_vector(). All of it is read from the values of the Variable, or
-  * from the multipliers, that are in the Block. Meaningful only after
-  * the MP is solved. */
+  * aggregate_mass(); in the primal MP it is < z* , d* > - ( lambda ( v* -
+  * q ) + r ( LB - F( x_bar ) ) ) / aggregate_mass() - q, the same
+  * normalized error as z* of get_z_vector(), q being the change from x_bar
+  * to x_bar + d* of a quadratic 0-th component, which has the coefficient
+  * 1 [see set_zeroth_quadratic()]. All of it is read from the values of the
+  * Variable, or from the multipliers, that are in the Block. Meaningful only
+  * after the MP is solved. */
 
  [[nodiscard]] double get_aggregated_alpha( int k = -1 ) const;
 
@@ -2116,11 +2120,14 @@ class MasterProblemBlock : public Block {
   * own, and the component is written as it is: the quadratic coefficient of
   * coordinate j is \f$ \rho_j / 2 \f$, and in the translated form the
   * linear one is shifted by \f$ \rho_j \bar{x}_j \f$, so the master is a
-  * quadratic program instead of a linear one. There the part of the
-  * aggregate that belongs to the component is its gradient
-  * \f$ b + \rho \lambda^* \f$ at the solution of the master, and its
-  * linearization error at the centre is
-  * \f$ \frac{1}{2} \sum_j \rho_j ( d^*_j )^2 \f$ [see get_z_vector() and
+  * quadratic program instead of a linear one. In all three cases the part
+  * of the aggregate that belongs to the quadratic term is its gradient
+  * \f$ \rho \lambda^* \f$ at the solution \f$ \lambda^* = \bar{x} + d^*
+  * \f$ of the master, and its linearization error at the centre is
+  * \f$ \frac{1}{2} \sum_j \rho_j ( d^*_j )^2 \f$, both with the
+  * coefficient 1 of the objective, while b has the mass of the rows, which
+  * is smaller than 1 when the row of the global lower bound, which does not
+  * carry the quadratic term, takes some of it [see get_z_vector() and
   * get_aggregated_alpha()].
   *
   * With \p rho empty or all-zero, which is the default, nothing at all
@@ -2412,7 +2419,10 @@ class MasterProblemBlock : public Block {
   * level f_lev only shifts the objective by - f_lev omega, and the MP is
   * the proximal one, under #kLevel with the t of set_t() and the step
   * scale t omega [see get_step_scale()], whose solution does not depend on
-  * f_lev and which no level makes empty. The aggregate of get_z_vector()
+  * f_lev and which no level at or above the global lower bound LB makes
+  * empty: r is free with a finite LB [see set_global_LB()], and with
+  * f_lev < LB the term r ( LB - f_lev ) makes the dual unbounded, i.e.,
+  * the MP empty. The aggregate of get_z_vector()
   * is then divided by a mass of at least 1 under #kLevel. Always false in
   * the primal MP; meaningful after the abstract Variable of the MP have
   * been generated. */
@@ -3466,6 +3476,13 @@ class MasterProblemBlock : public Block {
   * of the row; 0 if there is no global lower bound. */
 
  [[nodiscard]] double global_LB_displacement( void ) const;
+
+ /// the change of the quadratic 0-th component from x_bar to x_bar + d
+ /** It is rho x_bar . d + ( rho / 2 ) || d ||^2 [see
+  * set_zeroth_quadratic()], 0 if there is no such component. */
+
+ [[nodiscard]] double zeroth_quadratic_change( const std::vector< double > &
+                                               d ) const;
                     ///< the box of coordinate j of the primal MP: [ L , U ]
                     ///< intersected with the trust region, in the frame of
                     ///< the Variable

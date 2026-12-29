@@ -82,14 +82,16 @@ namespace SMSpp_di_unipi_it {
  * A linearization of the group is a sum of linearizations of the members,
  * its entries, which the group stores in their global pools:
  *
- * - a diagonal one is the sum of one diagonal linearization per member,
- *   all of them computed at the same point; a member that gives none there
- *   although it has a finite global lower [upper] bound, as a convex
- *   [concave] C05Function is allowed to do at its minimum [maximum], takes
- *   part with the horizontal linearization at that bound, which the group
- *   records for that name instead of storing it in the member, and whose
- *   constant is the bound when it is read; if every member is at its bound
- *   there is no diagonal linearization, as for a single member;
+ * - a diagonal one is the sum of one diagonal linearization per member:
+ *   the first one of an evaluation sums those computed at the point, the
+ *   further ones may combine rows of the members computed at different
+ *   points [see compute_new_linearization()]; a member that gives none at
+ *   the point although it has a finite global lower [upper] bound, as a
+ *   convex [concave] C05Function is allowed to do at its minimum [maximum],
+ *   takes part with the horizontal linearization at that bound, which the
+ *   group records for that name instead of storing it in the member, and
+ *   whose constant is the bound when it is read; if every member is at its
+ *   bound there is no diagonal linearization, as for a single member;
  *
  * - a vertical one is the sum of the vertical linearizations of the members
  *   taking part in it, since for each of them 0 >= alpha_h + g_h x holds;
@@ -679,6 +681,9 @@ class C05SumFunction : public C05Function , public Observer
 
  /// takes one linearization of each member at random and makes it the
  /// current one of the group [see compute_new_linearization()]
+ /** No draw is repeated since the last evaluation, but a draw may repeat a
+  * sum that the group has given otherwise, the first of the evaluation
+  * included, which then is a copy of a linearization already there. */
  bool random_combination( void );
 
  /// refreshes what a member costs, which is what decides whether they are

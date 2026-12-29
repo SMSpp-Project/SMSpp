@@ -3561,21 +3561,15 @@ double MasterProblemBlock::get_FiBLambda( int k ) const
    * promise a decrease the function does not deliver [see
    * set_zeroth_quadratic()]. */
 
-  if( ! f_rho.empty() ) {
-   const std::size_t nq = std::min( { d.size() , f_x_bar.size() ,
-                                      f_rho.size() } );
-   for( std::size_t j = 0 ; j < nq ; ++j )
-    sum += f_rho[ j ] * ( f_x_bar[ j ] * d[ j ] + d[ j ] * d[ j ] / 2.0 );
-   }
-
   // the model is max{ f_B , LB }: a Solver of the master that gives the
   // v^k of the pieces alone, with the global lower bound row active above
   // them, leaves the value of the model at that of the row, which is a
-  // lower bound whatever the sense, that of the dual master only
+  // lower bound whatever the sense, that of the dual master only; the row
+  // does not carry the quadratic 0-th component, which is added after
   if( std::isfinite( f_global_LB_xbar ) )
    sum = std::max( sum , global_LB_displacement() );
 
-  return( sum );
+  return( sum + zeroth_quadratic_change( d ) );
   }
 
  // dual MP: v*[k] is the cutting-plane model's *predicted decrease*,
@@ -3702,13 +3696,12 @@ void MasterProblemBlock::get_model_values( std::vector< double > & v ,
  for( std::size_t j = 0 ; j < std::min( dd.size() , f_linear_part.size() ) ;
       ++j )
   sum += f_linear_part[ j ] * dd[ j ];
- for( std::size_t j = 0 ; j < std::min( { dd.size() , f_x_bar.size() ,
-                                          f_rho.size() } ) ; ++j )
-  sum += f_rho[ j ] * dd[ j ] * ( f_x_bar[ j ] + dd[ j ] / 2.0 );
 
- // the model is max{ f_B , LB } [see get_FiBLambda()]
+ // the model is max{ f_B , LB } [see get_FiBLambda()], plus the quadratic
+ // 0-th component, which the row of the bound does not carry
  if( std::isfinite( f_global_LB_xbar ) )
   sum = std::max( sum , global_LB_displacement() );
+ sum += zeroth_quadratic_change( dd );
 
  v.back() = sum;
  }
@@ -3737,7 +3730,8 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
   // of the bounds of the Variable are not used, since a Solver may give
   // the reduced cost of a Variable whose bound is not the one d*_j is on.
   // A quadratic 0-th component adds its gradient rho * ( x_bar + d* ) at
-  // the solution [see set_zeroth_quadratic()], with the mass of b.
+  // the solution [see set_zeroth_quadratic()], with the coefficient 1 of
+  // the objective, while b has the mass lambda of the rows.
   out = get_d_vector();
   const auto agg = primal_rows_aggregate();
 
@@ -3832,9 +3826,11 @@ std::vector< double > MasterProblemBlock::get_z_vector( void ) const
 std::vector< double > MasterProblemBlock::primal_rows_aggregate( void ) const
 {
  // the raw combination of the rows of the primal MP, i.e., aggregate_mass()
- // times z* = - d* / t~ [see get_step_scale()]: b and rho with the mass
- // lambda of the rows of each component (less than one when the global
- // lower bound row takes some of it), the aggregates of the B^k (which
+ // times z* = - d* / t~ [see get_step_scale()]: b with the mass lambda of
+ // the rows of each component (less than one when the global lower bound
+ // row takes some of it), the gradient rho * ( x_bar + d* ) of a quadratic
+ // 0-th component with the coefficient 1 of the objective, since the row
+ // of the bound does not carry it, the aggregates of the B^k (which
  // get_aggregated_subgradient() divides by the mass of the rows of the
  // component [see get_component_mass()]), the absorbed rows of the
  // BendersBFunction, the linear constraints and the rows binding the hosted
@@ -3848,7 +3844,7 @@ std::vector< double > MasterProblemBlock::primal_rows_aggregate( void ) const
  if( ( int( f_rho.size() ) == NumVars ) &&
      ( int( f_x_bar.size() ) == NumVars ) && ( int( d.size() ) == NumVars ) )
   for( int j = 0 ; j < NumVars ; ++j )
-   agg[ j ] += lambda * f_rho[ j ] * ( f_x_bar[ j ] + d[ j ] );
+   agg[ j ] += f_rho[ j ] * ( f_x_bar[ j ] + d[ j ] );
  for( int k = 0 ; k < int( HardCmps.size() ) ; ++k ) {
   const double mk = get_component_mass( k );
   const double zk_mass = ( ( mk != 1.0 ) && ( mk > 0.0 ) ) ? mk : 1.0;
@@ -4127,6 +4123,19 @@ double MasterProblemBlock::global_LB_displacement( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+double MasterProblemBlock::zeroth_quadratic_change(
+                                       const std::vector< double > & d ) const
+{
+ double sum = 0.0;
+ const std::size_t n = std::min( { d.size() , f_x_bar.size() ,
+                                   f_rho.size() } );
+ for( std::size_t j = 0 ; j < n ; ++j )
+  sum += f_rho[ j ] * d[ j ] * ( f_x_bar[ j ] + d[ j ] / 2.0 );
+ return( sum );
+}
+
+/*--------------------------------------------------------------------------*/
+
 bool MasterProblemBlock::aggregate_is_valid( double tolerance ) const
 {
  if( ! uses_pure_level_aggregation() )
@@ -4319,11 +4328,17 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   // the horizontal linearization at LB: no subgradient, the linearization
   // error F( x_bar ) - LB, i.e., minus LB in the frame of the stability
   // centre
+  // A quadratic 0-th component, which only the objective carries, has the
+  // coefficient 1 rather than lambda: its gradient at x_bar + d* is in z*,
+  // and its change q from x_bar is subtracted with that coefficient, which
+  // leaves its error ( rho / 2 ) || d* ||^2 at the centre in Sigma* [see
+  // set_zeroth_quadratic()]
   const double mass = aggregate_mass();
   if( ! ( mass > 0.0 ) )
    return( 0.0 );
-  return( get_Gid_aggregate() - mu * get_FiBLambda() / mass -
-          get_r() * global_LB_displacement() / mass );
+  const double q = zeroth_quadratic_change( d );
+  return( get_Gid_aggregate() - mu * ( get_FiBLambda() - q ) / mass -
+          get_r() * global_LB_displacement() / mass - q );
   }
 
  // b[i] is stored in the physical PolyhedralFunction units. The multiplier
@@ -4483,17 +4498,6 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
   }
 
  total += box_error;
-
- // A quadratic 0-th component, linearized at the solution x_bar + d*, has
- // there the error ( rho / 2 ) || d* ||^2 at the centre, with the mass of b
- // [see get_z_vector()].
- if( IsPrimal && ( int( f_rho.size() ) == NumVars ) ) {
-  const auto d = get_d_vector();
-  double q = 0.0;
-  for( int j = 0 ; j < std::min( NumVars , int( d.size() ) ) ; ++j )
-   q += f_rho[ j ] * d[ j ] * d[ j ] / 2.0;
-  total += get_lambda() * q;
-  }
  if( mass != 1.0 )
   total = ( mass > 0.0 ) ? total / mass : 0.0;
 

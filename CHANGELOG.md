@@ -968,6 +968,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into the inner `Block`, and saved stale values;
   `MasterProblemBlockSolution_unit_test` checks it
 
+- in the primal `MasterProblemBlock` with a quadratic 0-th component [see
+  `set_zeroth_quadratic()`], its gradient at the solution and its error at
+  the stability centre enter the aggregate and its error with the
+  coefficient 1 of the objective rather than with the mass lambda of the
+  rows, which is smaller than 1 when the row of the global lower bound takes
+  some of it: `get_aggregated_alpha()` gave then a Sigma* that could be too
+  small, and the trust region an aggregate that was not the one of the
+  multipliers; the value of the model at a point is that of the bound row,
+  when it is above the rows, plus the change of the quadratic component,
+  which the row does not carry, where before the bound was compared with
+  the sum of the two
+
 - the members of a `C05SumFunction` with a `dblMaxTime` have their own back
   when its `compute()` ends, where before they were left with what remained
   of the time of the sum, which stopped them also after the limit of the sum
