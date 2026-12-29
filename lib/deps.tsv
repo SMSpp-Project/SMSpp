@@ -64,7 +64,7 @@ pbefs         commit   {gh}/dmeoli/PBeFS.git  main  - \
     048542802ce55aa64dabcc6e9968dcdcbb6d7132  -  -  -
 ads           commit   {gh}/dmeoli/ADS.git    main  - \
     f58eda3dc34365071257d35564eadcfae8a72039  -  -  -
-netcdf-cxx4   tag      {gh}/Unidata/netcdf-cxx4.git  ^v([0-9.]+)$  -  4.3.1 \
+netcdf-cxx4   tag      {gh}/Unidata/netcdf-cxx4.git  ^v([0-9.]+)$  -  4.3.2 \
     -  -  -
 # the port lemon-ng of the registry, from an older release of abLEMON
 lemon-ng      tag      {gh}/dmeoli/abLEMON.git  ^([0-9.]+)$  -  1.4.1 \
@@ -98,7 +98,7 @@ mosek         text     {mosek-stable}/{cap}/version  -           12.0  12.0.3 \
     {mosek-stable}/{v}/moseksetupwin64x86.msi
 highs         tag      {gh}/ERGO-Code/HiGHS.git  ^v([0-9.]+)$  -  1.16.1 \
     -  -  -
-papilo        tag      {gh}/scipopt/papilo.git   ^v([0-9.]+)$  -  3.0.2 \
+papilo        tag      {gh}/scipopt/papilo.git   ^v([0-9.]+)$  -  3.0.3 \
     -  -  -
 pips          tag      https://gitlab.com/pips-ipmpp/pips-ipmpp.git \
     ^v([0-9.]+)$  -  0.3.1  -  -  -
