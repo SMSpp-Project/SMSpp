@@ -4039,7 +4039,7 @@ class MasterProblemModelValueSolver
  * As the results of the MP are read from the values that are in the Block,
  * they are those of the solution that write() has put there, provided that
  * all of it had been saved and that the MP, with its reference, is the same;
- * what comes from the Solver, i.e., get_master_objective_value(), is of its
+ * what comes from the Solver, e.g., its get_lb() and get_ub(), is of its
  * last compute() in any case. */
 
 class MasterProblemBlockSolution : public Solution

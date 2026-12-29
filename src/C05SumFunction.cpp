@@ -910,11 +910,11 @@ int C05SumFunction::compute_parallel( bool changedvars ,
                                        const std::vector< double > & shares )
 {
  /* The members are evaluated as many at a time as the threads the group has
-    * been allowed to spend. The time cannot be handed down one member at a
-  * time here,
-  * they being computed together: each of them is given all of what the group
-  * has left, which is the only thing the group has to respect anyway, and
-  * the ones that run together share it rather than adding up to it. */
+  * been allowed to spend. The time cannot be handed down one member at a
+  * time here, they being computed together: each of them is given all of
+  * what the group has left, which is the only thing the group has to respect
+  * anyway, unless its own dblMaxTime is shorter, and the ones that run
+  * together share it rather than adding up to it. */
 
  const Index k = v_members.size();
  const Index at_once = std::min( Index( f_max_thread ) , k );
@@ -949,7 +949,7 @@ int C05SumFunction::compute_parallel( bool changedvars ,
                              std::min( left , v_own_time[ h ] ) );
    }
 
-    /* The members but the first are handed to whoever runs them, and the
+  /* The members but the first are handed to whoever runs them, and the
    * first is run here: the thread that would otherwise only wait for them
    * does one of them, which is one thread less to find and, when the
    * threads come from a pool shared with the solver driving the group, is
