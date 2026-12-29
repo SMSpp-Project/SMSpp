@@ -1613,6 +1613,76 @@ void LagBFunction::cleanup_inner_objective( void )
 
 /*--------------------------------------------------------------------------*/
 
+void LagBFunction::swap_original_costs(
+  std::vector< std::vector< std::pair< double , double > > > & costs )
+{
+ cleanup_inner_objective();
+
+ // as in cleanup_inner_objective()
+ auto inner = v_Block.front();
+ const bool tounlock = ( ! inner->is_owned_by( f_id ) ) && inner->lock( f_id );
+ f_play_dumb = true;
+ OnExit not_dumb( [ & ]() {
+  f_play_dumb = false;
+  if( tounlock )
+   inner->unlock( f_id );
+  } );
+
+ costs.resize( CostMatrix.size() );
+
+ auto swap_costs = [ & ]( Index h ) {
+  auto & CMh = CostMatrix[ h ];
+  auto fn = v_Obj[ h ]->get_function();
+  auto qf = v_ObjIsQuad[ h ] ? static_cast< p_QF >( fn ) : nullptr;
+  costs[ h ].resize(
+    std::min( Index( CMh.size() ) , Index( fn->get_num_active_var() ) ) );
+
+  // only what changes is written [see cleanup_inner_objective()]
+  Subset chgidx;
+  Vec_FunctionValue lin;
+  Vec_FunctionValue quad;
+  auto old = costs[ h ];
+  for( Index i = 0 ; i < old.size() ; ++i ) {
+   old[ i ] = { CMh[ i ].first , qf ? qf->get_quadratic_coefficient( i ) : 0 };
+   if( old[ i ] != costs[ h ][ i ] ) {
+    chgidx.push_back( i );
+    lin.push_back( costs[ h ][ i ].first );
+    quad.push_back( costs[ h ][ i ].second );
+    }
+   }
+
+  if( chgidx.empty() )
+   return;
+
+  if( qf )
+   qf->modify_terms( quad.begin() , lin.begin() , Subset( chgidx ) , true );
+  else
+   static_cast< p_LF >( fn )->modify_coefficients( std::move( lin ) ,
+						   Subset( chgidx ) , true );
+
+  for( auto i : chgidx )
+   CMh[ i ].first = costs[ h ][ i ].first;
+  costs[ h ] = std::move( old );
+  };
+
+ Index h = 0;
+ try {
+  for( ; h < CostMatrix.size() ; ++h )
+   swap_costs( h );
+  }
+ catch( ... ) {
+  while( h > 0 )
+   swap_costs( --h );
+  throw;
+  }
+
+ f_dirty_Lc = ! LagPairs.empty();
+ v_y_computed.clear();  // what the inner Solver has is of the other costs
+
+ }  // end( LagBFunction::swap_original_costs() )
+
+/*--------------------------------------------------------------------------*/
+
 void LagBFunction::add_Modification( sp_Mod mod , ChnlName chnl )
 {
  // if f_play_dumb == true, ignore any Modification coming directly from the

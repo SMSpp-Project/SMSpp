@@ -1988,6 +1988,18 @@ class LagBFunction : public C05Function , public Block
 
  void cleanup_inner_objective( void );
 
+/*--------------------------------------------------------------------------*/
+ /// exchanges the original costs of the inner Block with those in \p costs
+ /** \p costs has a ( linear , quadratic ) pair for each active Variable of
+  * each Objective of the inner Block; what is missing is 0, hence an empty
+  * one leaves only the Lagrangian terms and the constant ones. It gets the
+  * costs there were, hence a second call puts them back, which has to be done
+  * before anyone else uses the inner Block or this LagBFunction, as nobody is
+  * told of the change. If the inner Block refuses it nothing is changed. */
+
+ void swap_original_costs(
+   std::vector< std::vector< std::pair< double , double > > > & costs );
+
 /** @} ---------------------------------------------------------------------*/
 /*-------------------- Methods for handling Modification -------------------*/
 /*--------------------------------------------------------------------------*/

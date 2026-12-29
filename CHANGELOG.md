@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LagBFunction::swap_original_costs()` takes the original costs of the
+  inner `Block` away, or puts them back
+
 - `RelaxationSolver::get_true_solution_source()`, virtual, and the enum
   `true_solution_source`: whether the true solution of the last
   `compute()` is the solution of the relaxation, a rounding of it or the

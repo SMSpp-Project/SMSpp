@@ -76,7 +76,9 @@
  * LagBFunction with it from the start, and a cost of a sub-Block changed by
  * another thread while compute() writes the Lagrangian costs in another one
  * is checked not to be lost, as one after cleanup_inner_objective() has
- * thrown halfway. The parameters of the inner Solver
+ * thrown halfway. The value with the costs taken away by
+ * swap_original_costs(), and that once they are back, are checked with and
+ * without quadratic ones. The parameters of the inner Solver
  * are checked to reach a new inner Solver, those given by index without an
  * inner Solver to be kept, as those given by a name that only the inner
  * Solver knows (ignored if it does not know it with a relaxed ComputeConfig,
@@ -3549,6 +3551,53 @@ static void test_cleanup_throws( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* With no costs given, swap_original_costs() leaves l( y ) with the
+ * Lagrangian term alone, which is y b plus the minimum over the box of
+ * ( y A ) x, and a second call puts the costs back, linear and quadratic,
+ * with nothing told to the Solver of the outer Block. */
+
+static void test_swap_costs( const std::vector< double > & q )
+{
+ const std::string where =
+   q.empty() ? "swapped linear costs" : "swapped quadratic costs";
+ Fixture f( q );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+ f.observe();
+ const std::vector< double > y = { 2 , 0.5 };
+ f.set_y( y );
+ assert( f.lbf->compute() == Solver::kOK );
+ const double before = f.lbf->get_value();
+ f.fake->get_Modification_list().clear();
+
+ double expected = 0;
+ for( Index k = 0 ; k < y.size() ; ++k )
+  expected += y[ k ] * c_b[ k ];
+ for( Index j = 0 ; j < c_cost.size() ; ++j ) {
+  const double c = y[ 0 ] * c_A[ 0 ][ j ] + y[ 1 ] * c_A[ 1 ][ j ];
+  expected += c * ( c >= 0 ? c_lb[ j ] : c_ub[ j ] );
+  }
+
+ std::vector< std::vector< std::pair< double , double > > > costs;
+ f.lbf->swap_original_costs( costs );
+ expect( ! f.lbf->computed_at_current_point() ,
+	 where + ": the solution of "
+		 "the other costs is taken as one of these" );
+ assert( f.lbf->compute() == Solver::kOK );
+ expect( equal( f.lbf->get_value() , expected ) ,
+	 where + ": the value is " + std::to_string( f.lbf->get_value() ) +
+	   ", expected " + std::to_string( expected ) );
+
+ f.lbf->swap_original_costs( costs );
+ assert( f.lbf->compute() == Solver::kOK );
+ expect( equal( f.lbf->get_value() , before ) ,
+	 where + ": the value is not that of before once they are back" );
+ expect( f.fake->get_Modification_list().empty() ,
+	 where + ": the Solver of the outer Block is told" );
+
+ std::cout << where << ": done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The inner Block has a dynamic group of three ColVariable, with values 10,
  * 20 and 30 when a linearization is stored in the global pool; then the
  * first one is removed, and the second of those left after it (the one
@@ -3658,6 +3707,8 @@ int main( int argc , char ** argv )
  test_weight_change_purges();
  test_concurrent_cost_change();
  test_cleanup_throws();
+ test_swap_costs( {} );
+ test_swap_costs( c_quad );
  test_shift_from_moved_sub_Block();
  test_parameters_new_Solver();
  test_lazy_index_and_log();
