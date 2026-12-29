@@ -262,6 +262,14 @@ SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
 		    argv.data() , envp.data() );
  if( err )
   return( fail( program.string() , err ) );
+ if( options.started && ( ! options.started( long( pid ) ) ) ) {
+  int st = 0;
+  kill( -pid , SIGKILL );
+  waitpid( pid , & st , 0 );
+  r.status = Status::not_started;
+  r.error = "refused by the caller once started";
+  return( r );
+  }
  wr.reset();
  nul.reset();
  fd2.reset();

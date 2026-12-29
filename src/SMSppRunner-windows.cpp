@@ -326,6 +326,13 @@ SMSppRunner::Result SMSppRunner::run( const fs::path & program ,
   WaitForSingleObject( process.h , INFINITE );
   return( fail( "AssignProcessToJobObject" , err ) );
   }
+ if( options.started && ( ! options.started( long( pi.dwProcessId ) ) ) ) {
+  TerminateJobObject( job.h , 1 );
+  WaitForSingleObject( process.h , INFINITE );
+  r.status = Status::not_started;
+  r.error = "refused by the caller once started";
+  return( r );
+  }
  ResumeThread( thread.h );
  wr.reset();
  nul.reset();

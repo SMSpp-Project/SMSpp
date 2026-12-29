@@ -3,8 +3,9 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Implementation of SMSpp_dir_open_to_others(), of
- * SMSpp_dir_replaced_through() and of SMSpp_dir_closing_command() where the
- * files are guarded by the access lists of Windows [see SMSFactoryDir.h].
+ * SMSpp_dir_replaced_through(), of SMSpp_path_owner_untrusted() and of
+ * SMSpp_dir_closing_command() where the files are guarded by the
+ * access lists of Windows [see SMSFactoryDir.h].
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -269,6 +270,14 @@ SMSpp_di_unipi_it::SMSpp_dir_closing_command( const fs::path & dir )
  // quoted, as PowerShell reads a ( as the start of an expression
  return( cmd + " \"*S-1-5-32-544:(OI)(CI)F\" \"*S-1-5-18:(OI)(CI)F\""
 		" \"*S-1-5-32-545:(OI)(CI)RX\"" );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::string
+SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & )
+{
+ return( "" );
  }
 
 /*--------------------------------------------------------------------------*/

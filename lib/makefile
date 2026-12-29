@@ -72,6 +72,7 @@ SMS++OBJ = $(SMS++SDR)/obj/AbstractBlock.o \
 	$(SMS++SDR)/obj/SMSFactory.o \
 	$(SMS++SDR)/obj/SMSFactoryDir.o \
 	$(SMS++SDR)/obj/SMSFactoryId.o \
+	$(SMS++SDR)/obj/SMSFactoryProc.o \
 	$(SMS++SDR)/obj/SMSnetCDF.o \
 	$(SMS++SDR)/obj/SMSppRunner.o \
 	$(if $(SMSppRUNNERCLOSE),$(SMS++SDR)/obj/SMSppRunnerClose.o) \
@@ -129,6 +130,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/SMSFactory.h \
 	$(SMS++SDR)/include/SMSFactoryDir.h \
 	$(SMS++SDR)/include/SMSFactoryId.h \
+	$(SMS++SDR)/include/SMSFactoryProc.h \
 	$(SMS++SDR)/include/SMSnetCDF.h \
 	$(SMS++SDR)/include/details/SMSppRunner.h \
 	$(SMS++SDR)/include/SMSStreams.h \
@@ -233,7 +235,8 @@ $(SMS++SDR)/obj/Block.o: $(SMS++SDR)/src/Block.cpp $(intBlockINC) \
 
 $(SMS++SDR)/obj/SMSFactory.o: $(SMS++SDR)/src/SMSFactory.cpp \
 	$(SMS++SDR)/include/SMSFactory.h $(SMS++SDR)/include/SMSFactoryDir.h \
-	$(SMS++SDR)/include/SMSFactoryId.h
+	$(SMS++SDR)/include/SMSFactoryId.h $(SMS++SDR)/include/SMSFactoryProc.h \
+	$(SMS++SDR)/include/details/SMSppRunner.h
 	$(CC) -c $(SMS++SDR)/src/SMSFactory.cpp -o $@ $(SMS++INC) $(SW) \
 	$(SMSppMKTREE)
 
@@ -261,6 +264,22 @@ else ifeq ($(shell uname -s),Darwin)
 else
     SMSppFACTORYID = elf
 endif
+
+# who builds in a tree, told by the API of Windows, by sysctl() on macOS,
+# by /proc elsewhere [see SMSFactoryProc.h]
+ifeq ($(OS),Windows_NT)
+    SMSppFACTORYPROC = windows
+else ifeq ($(shell uname -s),Darwin)
+    SMSppFACTORYPROC = macos
+else
+    SMSppFACTORYPROC = linux
+endif
+
+$(SMS++SDR)/obj/SMSFactoryProc.o: \
+	$(SMS++SDR)/src/SMSFactoryProc-$(SMSppFACTORYPROC).cpp \
+	$(SMS++SDR)/include/SMSFactoryProc.h
+	$(CC) -c $(SMS++SDR)/src/SMSFactoryProc-$(SMSppFACTORYPROC).cpp -o $@ \
+	$(SMS++INC) $(SW)
 
 # the runner of the external commands: a Job Object on Windows,
 # posix_spawn() elsewhere, which keeps the descriptors of the program out of

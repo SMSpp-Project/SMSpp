@@ -2,12 +2,13 @@
 /*-------------------------- File SMSFactoryDir.h --------------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Header file of the three functions by which SMSpp_load_plugin() tells
- * whether a directory of the tables of the plugins may be written or replaced
- * by others [see SMSFactory.h], which depend on how the system guards its
- * files: by the permissions of POSIX (SMSFactoryDir-posix.cpp) or by the
- * access lists of Windows (SMSFactoryDir-windows.cpp), the build compiling
- * the one of its system. It is used only by SMSFactory.cpp.
+ * Header file of the functions by which SMSpp_load_plugin() tells whether a
+ * directory of the tables of the plugins may be written or replaced by
+ * others, and by which SMSpp_resolve_class() tells whether it may run the
+ * code of a tree [see SMSFactory.h], which depend on how the system guards
+ * its files: by the permissions of POSIX (SMSFactoryDir-posix.cpp) or by
+ * the access lists of Windows (SMSFactoryDir-windows.cpp), the build
+ * compiling the one of its system. It is used only by SMSFactory.cpp.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -79,6 +80,27 @@ bool SMSpp_dir_open_to_others( const std::filesystem::path & dir );
 
 std::filesystem::path
 SMSpp_dir_replaced_through( const std::filesystem::path & dir );
+
+/*--------------------------------------------------------------------------*/
+/// why the owner or the group of the file or directory path is not trusted
+/** Returns why someone else than the user that runs, and than those who
+ * may become the superuser anyway, may change path by its owner or by its
+ * group, or an empty string if none may (or if path is not there): under
+ * POSIX, its owner is neither the user nor root, or its group may write in
+ * it and is neither the private group of the user (the one with the name
+ * of the user and the uid of the user as its identifier, as USERGROUPS_ENAB
+ * makes them) nor a group that may write in a directory of the PATH of
+ * root (by ENV_SUPATH of /etc/login.defs, else by /etc/paths, else
+ * /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin and /bin),
+ * whose members may already put there a program that root runs. This is a
+ * heuristic: the PATH of sudo, of systemd and of cron are not read, and
+ * the right to write that an access list gives, which the permissions do
+ * not show (those of macOS and of NFSv4), is not seen. path is read
+ * through its symbolic links. On Windows it returns an empty string, as
+ * SMSpp_dir_open_to_others() checks the owner there. */
+
+std::string
+SMSpp_path_owner_untrusted( const std::filesystem::path & path );
 
 /*--------------------------------------------------------------------------*/
 /// the command that makes the directory dir closed to others

@@ -372,23 +372,107 @@ std::string SMSpp_core_identity( void );
  * If the environment variable SMSpp_RESOLVE is "on" or "1" (it is off by
  * default), from the build tree of the umbrella, and from the installation
  * of INSTALL.sh, the module is built instead (the resolver): its option is
- * turned on by cmake (and off again if the configuration fails, when it was
- * off), its target is built (with the installation, all of it, then
- * installed) by the jobs of CMAKE_BUILD_PARALLEL_LEVEL, or by as many as
- * the threads of the hardware, and the tables are read again, the plugin
- * of the class loaded. Each command runs under the runner of the core [see
- * details/SMSppRunner.h], its output in the file smspp/smspp-resolve.log of
- * XDG_STATE_HOME (or ~/.local/state); the tree is locked by its file
- * .smspp-resolve.lock, so that one process builds in it at a time, and a
- * module is tried at most once per process. The resolver does not build
- * in a tree or in a source directory that others may write or replace,
- * up to the prefix [see SMSFactoryDir.h], under MPI (the variables of its
- * launchers are set), and on Windows, and then writes the line, with why.
- * Returns whether the class has been made available, which the caller then
- * looks for again: false unless the resolver has built it, and the caller
- * throws. */
+ * turned on by cmake, its target is built (with the installation, all of
+ * it, then installed) by the jobs of CMAKE_BUILD_PARALLEL_LEVEL, or by as
+ * many as the threads of the hardware, and the tables are read again, the
+ * plugin of the class loaded. In the build tree, if the target lacks the
+ * class and the class needs externals at build time, each is installed by
+ * the installer of the module that packages.tsv of the umbrella names for
+ * the manager of the toolchain of the core (a record @<module>/<what>, the
+ * script <module>/tools/install_<what>.sh), at the fallback version of
+ * deps.tsv, in smspp/externals of XDG_DATA_HOME (or ~/.local/share), never
+ * with --system, and the module is configured again with the <NAME>_ROOT
+ * that the installer writes and built again; an external that only the
+ * package manager or INSTALL.sh install, or whose record has "yes" in its
+ * column license (one whose installation accepts a license for the user,
+ * as Gurobi and MOSEK), is not installed. If the configuration or the
+ * build fails, the option is turned off again, if it was off. Each command
+ * runs under the runner of the core [see details/SMSppRunner.h], its
+ * output in the file smspp/smspp-resolve.log of XDG_STATE_HOME (or
+ * ~/.local/state); the tree is locked by its file .smspp-resolve.lock, so
+ * that one process builds in it at a time, and a module is tried at most
+ * once per process.
+ *
+ * Next to the lock, the journal smspp-resolve.journal records who builds
+ * (the host, the boot, the process and its start time), the class, the
+ * option of the module as it was and, while a command runs, the group of
+ * its processes. The next resolution in the tree that finds the journal of
+ * a process gone (e.g., killed by SIGKILL), or of one whose command was
+ * stopped [see SMSpp_set_resolve_stop()], kills the group of that command
+ * if it is still there, puts the option back as it was (off if it was
+ * missing) unless the tables have the class, and removes the journal; a
+ * command that has been stopped is the last one of the resolver in that
+ * process. A window is left open: a process that dies between the start
+ * of a command and its mark leaves that command unmarked, which then dies
+ * at its first write on the pipe of the output.
+ *
+ * The resolver does not build in a tree or in a source directory that
+ * others may write or replace, up to the prefix [see SMSFactoryDir.h], nor
+ * where a directory from the real path of the tree or of the sources up to
+ * the root, or the CMakeLists.txt or the config of git of the umbrella, of
+ * SMS++ and of the modules to build, belongs to another than the user and
+ * root, or may be written by a group that is not trusted [see
+ * SMSpp_path_owner_untrusted() in SMSFactoryDir.h] (not covered: the CMake
+ * code of the packages that find_package() finds, and the hooks of git),
+ * under MPI (the variables of its launchers are set), and on Windows, and
+ * then writes the line, with why. Returns whether the class has been made
+ * available, which the caller then looks for again: false unless the
+ * resolver has built it, and the caller throws. */
 
 bool SMSpp_resolve_class( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
+/// whether the resolver would build the class with the given name
+/** True if SMSpp_RESOLVE is on, the map has the class (whose name is
+ * normalised), the resolver may build its module where the core runs and
+ * has not tried it in this run, and every external that the class needs at
+ * build time is installed by the installer of a module [see
+ * SMSpp_resolve_class()]; it builds nothing and writes nothing. */
+
+bool SMSpp_resolvable( const std::string & classname );
+
+/*--------------------------------------------------------------------------*/
+/// the index of the first available name of a list, or of the first built
+/** names is a list of classes, e.g., the :Solver of a BlockSolverConfig,
+ * and has tells whether one is available (e.g., Solver::has_Solver). The
+ * index of the first name of names that has holds is returned; if none,
+ * the names that the resolver would build [see SMSpp_resolvable()] are
+ * resolved in their order, and the index of the first that has then holds
+ * is returned; names.size() if none. With the resolver off, this is the
+ * first name that has holds, and nothing is written. It is a free
+ * function, and not one of Solver, so that the classes know nothing of the
+ * resolver and any factory may use it; it may build for minutes, and then
+ * the times of the run include the build. */
+
+template< class H >
+std::size_t SMSpp_first_available( const std::vector< std::string > & names ,
+				   H has ) {
+ for( std::size_t i = 0 ; i < names.size() ; ++i )
+  if( has( names[ i ] ) )
+   return( i );
+ for( std::size_t i = 0 ; i < names.size() ; ++i ) {
+  const std::string n( SMSpp_classname_normalise(
+					    std::string( names[ i ] ) ) );
+  if( SMSpp_resolvable( n ) && SMSpp_resolve_class( n ) && has( names[ i ] ) )
+   return( i );
+  }
+ return( names.size() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// sets the function by which the program asks the resolver to stop
+/** stop is called every 10 ms while a command of the resolver runs, and
+ * while it waits for the lock of a tree, in the thread that resolves (it
+ * must be safe there): when it returns true, the command gets SIGTERM, and
+ * SIGKILL after its grace (5 seconds, 60 for an installer, which may undo
+ * a transaction), the journal records the stop, no other command of the
+ * resolver starts in this run, and the next resolution in the tree undoes
+ * what was left [see SMSpp_resolve_class()]. It is meant for a program
+ * whose interrupt does not reach the commands, which run in a group of
+ * processes of their own (e.g., a binding of Python, by
+ * PyErr_CheckSignals()); nullptr, the default, never stops. */
+
+void SMSpp_set_resolve_stop( bool ( * stop )( void ) );
 
 /*--------------------------------------------------------------------------*/
 /// loads an external shared library, which then stays loaded until the end

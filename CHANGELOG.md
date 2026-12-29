@@ -18,6 +18,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invalidates the signature); `FindGUROBI` uses it, and so does `FindMOSEK`
   of MILPSolver
 
+- `SMSpp_first_available()` of `SMSFactory.h`, the index of the first name
+  of a list that a predicate holds (e.g., `Solver::has_Solver`), or else of
+  the first that the resolver builds, and `SMSpp_resolvable()`, whether the
+  resolver would build a class, which builds and writes nothing; with the
+  resolver off, the first is the first name that the predicate holds
+
+- the resolver installs the externals that a class needs at build time,
+  when the build of its module does not give it, by the installer of the
+  module that `packages.tsv` names for the manager of the toolchain of the
+  core (`<module>/tools/install_<what>.sh`, at the fallback version of
+  `deps.tsv`, in `smspp/externals` of `XDG_DATA_HOME`, never with
+  `--system`), then configures with the `<NAME>_ROOT` that it writes and
+  builds again; an external that only a package manager or `INSTALL.sh`
+  install, or whose record has `yes` in the new column `license` of
+  `packages.tsv` (Gurobi, MOSEK), is left to the user, and the line says
+  why; the option of the module is turned back off also when its build
+  fails
+
+- the resolver does not build where a directory from the real path of the
+  tree or of the sources up to the root, or the `CMakeLists.txt` or the
+  config of git of the umbrella, of SMS++ or of the modules to build,
+  belongs to another than the user and root, or may be written by a group
+  that is neither the private group of the user nor one that may write in
+  a directory of the `PATH` of root, by `SMSpp_path_owner_untrusted()` of
+  `SMSFactoryDir.h`
+
+- the journal of the resolver, `smspp-resolve.journal` next to its lock:
+  who builds (host, boot, process and its start time, by the new
+  `SMSFactoryProc.h`, with a source per system), the class, the option of
+  the module as it was and the group of the command that runs, which
+  `SMSppRunner` gives by the new `Options::started`; the next resolution in
+  the tree that finds the journal of a process gone, or of one stopped,
+  kills that group if it is still there and puts the option back as it
+  was; `SMSpp_set_resolve_stop()` sets the function by which the program
+  stops a command of the resolver (e.g., at an interrupt of Python), after
+  which no other starts in that process, and the resolver waits for the
+  lock of the tree only as long as the program does not ask to stop.
+  `Runner_test` checks `Options::started`, `ClassMap_test` the list and the
+  owner of a path
+
 - `--beside` of `cmake/smspp_module_exports.py`: with `--update`, an
   interface that the `compile_commands.json` does not compile (e.g., of a
   build with Unix Makefiles, or with a compiler that does not build the

@@ -15,9 +15,11 @@
  * - "flood": writes without pause, which the runner reads while the
  *   timeout ends it.
  *
- * A program that is not there is not started, and an exception of the
- * output function ends the command and goes through. search_path() finds
- * nothing for a name that is not in the PATH.
+ * The function started gets the identifier of a command that exists, and
+ * when it returns false the command is ended at once and is taken as not
+ * started. A program that is not there is not started, and an exception
+ * of the output function ends the command and goes through. search_path()
+ * finds nothing for a name that is not in the PATH.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -158,6 +160,23 @@ int main( int argc , char ** argv )
   };
  r = run( self , "sleep" , out , o );
  assert( r.status == Runner::Status::stopped );
+ assert( std::chrono::steady_clock::now() - t < std::chrono::seconds( 20 ) );
+
+ // the identifier of the command, once it exists, and a command refused
+ // then, which ends at once
+ long id = 0;
+ o = Runner::Options();
+ o.started = [ & id ]( long pid ) {
+  id = pid;
+  return( true );
+  };
+ r = run( self , "input" , out , o );
+ assert( r.success() && ( id > 0 ) );
+ t = std::chrono::steady_clock::now();
+ o.started = []( long ) { return( false ); };
+ r = run( self , "sleep" , out , o );
+ assert( r.status == Runner::Status::not_started );
+ assert( ! r.error.empty() );
  assert( std::chrono::steady_clock::now() - t < std::chrono::seconds( 20 ) );
 
  // a command that writes without pause is read, and ended

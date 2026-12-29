@@ -44,6 +44,7 @@ module;
 #include "RBlockConfig.h"
 #include "SMSFactoryDir.h"
 #include "SMSFactoryId.h"
+#include "SMSFactoryProc.h"
 #include "SMSTerminate.h"
 #include "UpdateSolver.h"
 
@@ -344,6 +345,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::SMSpp_factory_names;
  using SMSpp_di_unipi_it::SMSpp_find_in_factory;
  using SMSpp_di_unipi_it::SMSpp_find_or_load;
+ using SMSpp_di_unipi_it::SMSpp_first_available;
  using SMSpp_di_unipi_it::SMSpp_is_usable;
  using SMSpp_di_unipi_it::SMSpp_library_function;
  using SMSpp_di_unipi_it::SMSpp_library_symbol;
@@ -351,16 +353,26 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::SMSpp_load_plugin;
  using SMSpp_di_unipi_it::SMSpp_record_class;
  using SMSpp_di_unipi_it::SMSpp_recorded_classes;
+ using SMSpp_di_unipi_it::SMSpp_resolvable;
  using SMSpp_di_unipi_it::SMSpp_resolve_class;
+ using SMSpp_di_unipi_it::SMSpp_set_resolve_stop;
  using SMSpp_di_unipi_it::SMSpp_set_usable;
 
  // SMSFactoryDir.h
  using SMSpp_di_unipi_it::SMSpp_dir_closing_command;
  using SMSpp_di_unipi_it::SMSpp_dir_open_to_others;
  using SMSpp_di_unipi_it::SMSpp_dir_replaced_through;
+ using SMSpp_di_unipi_it::SMSpp_path_owner_untrusted;
 
  // SMSFactoryId.h
  using SMSpp_di_unipi_it::SMSpp_build_id;
+
+ // SMSFactoryProc.h
+ using SMSpp_di_unipi_it::SMSpp_boot_id;
+ using SMSpp_di_unipi_it::SMSpp_host_id;
+ using SMSpp_di_unipi_it::SMSpp_kill_group;
+ using SMSpp_di_unipi_it::SMSpp_process_id;
+ using SMSpp_di_unipi_it::SMSpp_process_start;
 
  // SMSStreams.h
  using SMSpp_di_unipi_it::eatcomments;

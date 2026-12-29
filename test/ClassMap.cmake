@@ -17,7 +17,9 @@
 # 0xE9, which is not safe also under a Latin-1 locale, and                    #
 # Solver::has_Solver(), which write nothing; the resolver, on by              #
 # SMSpp_RESOLVE, which says why it does not build under a channel of          #
-# packages and under MPI.                                                     #
+# packages and under MPI; SMSpp_first_available() on a list with no Solver    #
+# there; SMSpp_path_owner_untrusted() on a directory of the user and on a     #
+# file that the group of the user may write.                                  #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -184,6 +186,44 @@ _check(block SMSppNoSuchBlock "thrown" "")
 _check(block SMSppTestUnsafeBlock "thrown" "")
 _check(solver SMSppTestUnsafeSolver "thrown" "")
 _check(has SMSppTestSolver "false" "")
+
+# the first available Solver of a list, none here, which says nothing with
+# the resolver off, and with it on where it does not build
+_check(first "SMSppNoSuchSolver,SMSppTestSolver" "2" "")
+if (NOT STATIC)
+    set(ENV{SMSpp_RESOLVE} on)
+    set(ENV{SMSpp_CHANNEL} apt)
+    _check(first "SMSppNoSuchSolver,SMSppTestSolver" "2" "")
+    unset(ENV{SMSpp_CHANNEL})
+    unset(ENV{SMSpp_RESOLVE})
+endif ()
+
+# the owner and the group of a path: the directory of the test, which only
+# the user may write, and a file that the primary group of the user may
+# write, trusted only if that is the private group of the user (named as
+# the user, with the uid as its identifier)
+if (NOT CMAKE_HOST_WIN32)
+    _check(owner "${_dir}" "trusted" "")
+    file(WRITE "${_dir}/group-writable" "")
+    file(CHMOD "${_dir}/group-writable" PERMISSIONS OWNER_READ OWNER_WRITE
+         GROUP_READ GROUP_WRITE)
+    foreach (_o u un g gn)
+        execute_process(COMMAND id -${_o} OUTPUT_VARIABLE _id_${_o}
+                OUTPUT_STRIP_TRAILING_WHITESPACE)
+    endforeach ()
+    execute_process(COMMAND "${PROBE}" owner "${_dir}/group-writable"
+            OUTPUT_VARIABLE _out OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if (_id_u STREQUAL _id_g AND _id_un STREQUAL _id_gn)
+        set(_want "^trusted$")
+    else ()
+        set(_want "^(trusted|the group ${_id_gn} may write in .*chmod g-w.*)$")
+    endif ()
+    if (NOT _out MATCHES "${_want}")
+        file(REMOVE_RECURSE "${_dir}")
+        message(FATAL_ERROR "owner of a file the group may write: ${_out}")
+    endif ()
+    message(STATUS "owner of a file the group may write: ${_out}")
+endif ()
 
 # a record with the byte 0xE9, which says nothing also under a Latin-1
 # locale, if the system has one

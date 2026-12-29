@@ -228,6 +228,17 @@ else ()
     endif ()
 endif ()
 
+# Who builds in a tree, for the journal of the resolver, is told by the
+# means by which the system shows its processes: the API of Windows,
+# sysctl() on macOS, /proc elsewhere [see SMSFactoryProc.h].
+if (WIN32)
+    target_sources(${modName} PRIVATE src/SMSFactoryProc-windows.cpp)
+elseif (APPLE)
+    target_sources(${modName} PRIVATE src/SMSFactoryProc-macos.cpp)
+else ()
+    target_sources(${modName} PRIVATE src/SMSFactoryProc-linux.cpp)
+endif ()
+
 # The runner of the external commands [see details/SMSppRunner.h]: a Job
 # Object on Windows, posix_spawn() elsewhere, which keeps the descriptors of
 # the program out of the command by POSIX_SPAWN_CLOEXEC_DEFAULT where it has

@@ -102,7 +102,8 @@ class SMSppRunner {
   signaled ,     ///< by the signal in Result::code (POSIX only)
   timed_out ,    ///< ended at the timeout
   stopped ,      ///< ended since the stop function has returned true
-  not_started ,  ///< never started, the reason in Result::error
+  not_started ,  ///< not started, or refused by Options::started, the
+                 ///< reason in Result::error
   unknown        ///< ended, but its status could not be read
   };
 
@@ -134,6 +135,12 @@ class SMSppRunner {
   std::function< void( const char * , std::size_t ) > output;
   /// called every 10 ms while the command runs: true ends it
   std::function< bool( void ) > stop;
+  /// called once the command exists, before it is waited for, with the
+  /// identifier of its leader (under POSIX also that of its group), in
+  /// the thread of run(), e.g., to record it where another process may
+  /// find it: false ends the command at once, without grace, and run()
+  /// returns Status::not_started
+  std::function< bool( long ) > started;
   };
 
 /*--------------------------------------------------------------------------*/
