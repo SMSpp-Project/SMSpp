@@ -3218,8 +3218,6 @@ class MasterProblemBlock : public Block {
   return( coeff );
   }
 
- [[nodiscard]] double get_master_objective_value() const;
-
  std::vector< double > f_LB_raw;
                     ///< per-hard-component cache of the raw native lower
                     ///< bound LB^k installed via set_LB(); -INFshift means
@@ -4079,7 +4077,9 @@ class MasterProblemBlockSolution : public Solution
 /*--------------------------------------------------------------------------*/
  /// deserialize the Solution out of what serialize() has written
  /** The Configuration is not in the file: the Solution then has the
-  * components it was saved with. */
+  * components it was saved with, and what it saves of the easy ones, also
+  * of their copy in the master, is what their Solution holds [see
+  * Solution::adapts()]. */
 
  void deserialize( const netCDF::NcGroup & group ) override;
 
@@ -4133,6 +4133,10 @@ class MasterProblemBlockSolution : public Solution
  MasterProblemBlockSolution * scale( double factor ) const override;
 
  void sum( const Solution * solution , double multiplier ) override;
+
+ /// a copy, which saves the same parts, of the same components, as this
+ /** The copy has a Configuration of its own, a clone of that of this, and
+  * reads each easy component with the part of it that this uses. */
 
  MasterProblemBlockSolution * clone( bool empty = false ) const override;
 

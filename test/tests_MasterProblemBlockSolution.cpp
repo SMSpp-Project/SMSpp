@@ -23,6 +23,10 @@
  * - out of a clone, a scaled one, a sum and what is read back from a netCDF
  *   file;
  *
+ * - by a clone and by what is read back from a netCDF file that read the
+ *   master again, which have to save what the Solution they come from saves,
+ *   also of the copy of the inner Block;
+ *
  * - with the components written one at a time.
  *
  * The values are chosen by the test, no Solver being needed; given as
@@ -396,6 +400,51 @@ static void test_parts( bool copied )
 
 /*--------------------------------------------------------------------------*/
 
+/// a clone and what is read back from a netCDF file read the master as the
+/// Solution they come from: with kEasyPrimal only and the Configuration of
+/// the inner Block, which asks for the dual solution too, both are brought
+/// from the copy of the inner Block into the latter
+static void test_read_again( bool copied )
+{
+ IntCfg both( 2 );  // of an AbstractBlock: a ColRowSolution
+ for( bool file : { false , true } ) {
+  Master M( copied );
+  PairCfg pc;
+  pc.f_value = { MPBS::kEasyPrimal , &both };
+  std::unique_ptr< Solution > sol( M.m.get_Solution( &pc , false ) );
+  pc.f_value.second = nullptr;  // the Configuration is of the caller
+
+  Vec in[ 2 ][ 2 ];
+  for( int h : { 0 , 1 } )
+   for( int d : { 0 , 1 } )
+    in[ h ][ d ] = M.inner( h , d );
+
+  std::unique_ptr< Solution > other;
+  if( file ) {
+   const std::string fn = "MasterProblemBlockSolution_again.nc4";
+   sol->serialize( fn );
+   other.reset( Solution::deserialize( fn ) );
+   std::remove( fn.c_str() );
+   }
+  else
+   other.reset( sol->clone() );
+
+  // what is in the inner Block is of no account if it is copied, and the
+  // master has the same solution as when sol has read it
+  if( copied )
+   for( auto & e : M.easy )
+    M.scramble( e.inner );
+  other->read( &M.m );
+  M.scramble_all();
+  other->write( &M.m );
+  for( int h : { 0 , 1 } )
+   for( int d : { 0 , 1 } )
+    assert( same( M.inner( h , d ) , in[ h ][ d ] ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// the components one at a time
 static void test_one( bool copied )
 {
@@ -518,6 +567,8 @@ int main( int argc , char ** argv )
    std::cout << what << "parts: OK" << std::endl;
    test_one( copied );
    std::cout << what << "one component: OK" << std::endl;
+   test_read_again( copied );
+   std::cout << what << "read by a clone and from netCDF: OK" << std::endl;
    }
   }
 

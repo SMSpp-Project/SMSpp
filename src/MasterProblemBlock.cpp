@@ -4502,45 +4502,6 @@ double MasterProblemBlock::get_aggregated_alpha( int k ) const
 
 /*--------------------------------------------------------------------------*/
 
-double MasterProblemBlock::get_master_objective_value( void ) const
-{
- // At the very first iteration, no known objective value is yet known.
- // We simply return 0.0 as the main solver should be aware of discarding
- // such value.
- // With exact easy components the master is not empty even before the first
- // hard cut: their inner variables, objective and coupling terms already
- // define a nontrivial optimization problem.
- if( is_bundle_empty() && ( NoEasyCmps == 0 ) ){
-  return( 0.0 );
- }
-
- const auto & solvers = get_registered_solvers();
- if( solvers.empty() )
-  return( Inf< double >() );
-
- const auto * obj = get_objective();
- if( ! obj )
-  return( Inf< double >() );
-
- auto * slv = solvers.front();
- double val = Inf< double >();
- if( obj->get_sense() == Objective::eMin )
-  val = slv->get_ub();
- else if( obj->get_sense() == Objective::eMax )
-  val = slv->get_lb();
-
- if( std::isfinite( val ) )
-  return( val );
-
- // Some Solver implementations may expose only the bound side even at
- // optimality. Use it as a harmless fallback when it is finite.
- val = ( obj->get_sense() == Objective::eMin ) ? slv->get_lb()
-                                               : slv->get_ub();
- return( std::isfinite( val ) ? val : Inf< double >() );
-}
-
-/*--------------------------------------------------------------------------*/
-
 double MasterProblemBlock::get_raw_aggregated_alpha( int k ) const
 {
  if( IsPrimal ) {
@@ -8255,6 +8216,41 @@ void add_to( std::vector< std::vector< double > > & v ,
 
 /*--------------------------------------------------------------------------*/
 
+/// the Configuration in \p to, a clone of \p from, that is where \p c is in
+/// \p from: \p from itself, or one of the list or of the map of the
+/// Configuration of MasterProblemBlock::get_Solution()
+const Configuration * twin( const Configuration * from ,
+			    const Configuration * to ,
+			    const Configuration * c )
+{
+ using VCfg =
+   SimpleConfiguration< std::vector< std::pair< int , Configuration * > > >;
+ using MCfg = SimpleConfiguration< std::map< std::string , Configuration * > >;
+ if( ! c )
+  return( nullptr );
+ if( c == from )
+  return( to );
+
+ if( auto list = dynamic_cast< const VCfg * >( from ) ) {
+  const auto & other = static_cast< const VCfg * >( to )->f_value;
+  for( std::size_t i = 0 ; i < list->f_value.size() ; ++i )
+   if( list->f_value[ i ].second == c )
+    return( other[ i ].second );
+  }
+ else if( auto map = dynamic_cast< const MCfg * >( from ) ) {
+  auto jt = static_cast< const MCfg * >( to )->f_value.begin();
+  for( auto it = map->f_value.begin() ; it != map->f_value.end() ; ++it ,
+       ++jt )
+   if( it->second == c )
+    return( jt->second );
+  }
+
+ throw( std::logic_error( "MasterProblemBlockSolution::clone: a "
+			  "Configuration that is not in its own" ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
  }  // end( unnamed namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -8617,6 +8613,10 @@ MasterProblemBlockSolution * MasterProblemBlockSolution::clone( bool empty )
  sol->f_num_easy = f_num_easy;
  sol->v_hard = v_hard;
  sol->v_easy = v_easy;
+ // the Configuration of each easy component is the one in the copy of f_cfg
+ sol->v_easy_cfg.reserve( v_easy_cfg.size() );
+ for( auto cfg : v_easy_cfg )
+  sol->v_easy_cfg.push_back( twin( f_cfg , sol->f_cfg , cfg ) );
  sol->v_primal = v_primal;
  sol->v_dual = v_dual;
  sol->v_easy_sol.assign( v_easy_sol.size() , nullptr );
