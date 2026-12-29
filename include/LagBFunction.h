@@ -1997,7 +1997,10 @@ class LagBFunction : public C05Function , public Block
   * one leaves only the Lagrangian terms and the constant ones. It gets the
   * costs there were, hence a second call puts them back, which has to be done
   * before anyone else uses the inner Block or this LagBFunction, as nobody is
-  * told of the change. If the inner Block refuses it nothing is changed. */
+  * told of the change. If the inner Block refuses it nothing is changed.
+  *
+  * With intPushCostToOwner == 0 it throws std::logic_error if a sub-Block of
+  * the inner Block has costs, which this LagBFunction does not know. */
 
  void swap_original_costs(
    std::vector< std::vector< std::pair< double , double > > > & costs );

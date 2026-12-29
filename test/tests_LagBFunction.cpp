@@ -3598,6 +3598,46 @@ static void test_swap_costs( const std::vector< double > & q )
  }
 
 /*--------------------------------------------------------------------------*/
+/* With intPushCostToOwner == 0 the costs of the sub-Block of the inner Block
+ * are not those of the LagBFunction, and swap_original_costs() refuses to
+ * leave them there; without a sub-Block, or if it has none, it does not. */
+
+static void test_swap_costs_of_sub_block( void )
+{
+ // what the sub-Block does not own, deleted after it
+ ColVariable w;
+ std::unique_ptr< FRealObjective > obj;
+
+ Fixture f;
+ auto son = new AbstractBlock( f.inner );
+ son->add_static_variable( w , "w" );
+ obj.reset( new FRealObjective( son , new LinearFunction() ) );
+ son->set_objective( obj.get() , eNoMod );
+ f.inner->add_nested_Block( son );
+ f.lbf->set_par( LagBFunction::intPushCostToOwner , 0 );
+ f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
+
+ auto throws = [ &f ]() {
+  std::vector< std::vector< std::pair< double , double > > > costs;
+  try {
+   f.lbf->swap_original_costs( costs );
+   }
+  catch( const std::logic_error & ) {
+   return( true );
+   }
+  f.lbf->swap_original_costs( costs );
+  return( false );
+  };
+
+ expect( ! throws() , "a sub-Block without costs: the swap throws" );
+ static_cast< LinearFunction * >( obj->get_function() )
+   ->add_variable( &w , 10 , eNoMod );
+ expect( throws() , "a sub-Block with costs: the swap does not throw" );
+
+ std::cout << "swapped costs with a sub-Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /* The inner Block has a dynamic group of three ColVariable, with values 10,
  * 20 and 30 when a linearization is stored in the global pool; then the
  * first one is removed, and the second of those left after it (the one
@@ -3709,6 +3749,7 @@ int main( int argc , char ** argv )
  test_cleanup_throws();
  test_swap_costs( {} );
  test_swap_costs( c_quad );
+ test_swap_costs_of_sub_block();
  test_shift_from_moved_sub_Block();
  test_parameters_new_Solver();
  test_lazy_index_and_log();

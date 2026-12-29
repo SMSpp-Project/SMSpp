@@ -1616,6 +1616,23 @@ void LagBFunction::cleanup_inner_objective( void )
 void LagBFunction::swap_original_costs(
   std::vector< std::vector< std::pair< double , double > > > & costs )
 {
+ // with intPushCostToOwner == 0 the costs of the sub-Block of the inner one
+ // are not in CostMatrix, hence they would stay
+ if( ! PushCostToOwner ) {
+  std::vector< Block * > blocks( { v_Block.front() } );
+  while( ! blocks.empty() ) {
+   const auto sons = blocks.back()->get_nested_Blocks();
+   blocks.pop_back();
+   for( auto son : sons )
+    if( const auto obj = son->get_objective();
+	obj && obj->get_num_active_var() )
+     throw( std::logic_error(
+       "LagBFunction::swap_original_costs: intPushCostToOwner == 0 and a "
+       "sub-Block has costs" ) );
+   blocks.insert( blocks.end() , sons.begin() , sons.end() );
+   }
+  }
+
  cleanup_inner_objective();
 
  // as in cleanup_inner_objective()
