@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <vector>
 
@@ -237,13 +238,8 @@ static void test_edge_cases( void )
     /* ---- a function that is linear ---------------------------------
      *
      * A linear function is convex AND concave, its Hessian being the zero
-     * matrix, which is both positive and negative semidefinite. The class
-     * keeps ONE state out of Convex, Concave and NotConvex, and decides it
-     * by asking Eigen for positive semidefiniteness first, so a linear
-     * QuadFunction comes out Convex and is_concave() answers false. That is
-     * what it does today and it is pinned here so that nobody changes it by
-     * accident; a caller that has to tell this case apart asks is_linear(),
-     * which is what it is for. */
+     * matrix, which is both positive and negative semidefinite: so says a
+     * linear QuadFunction, as DQuadFunction and LinearFunction do. */
 
     DQuadFunction::v_coeff_triple flat;
     flat.emplace_back( &a , 2.0 , 0.0 );
@@ -251,7 +247,7 @@ static void test_edge_cases( void )
     QuadFunction line( std::move( flat ) , QuadFunction::v_off_diag_term() );
     assert( line.is_linear() );
     assert( line.is_convex() );
-    assert( ! line.is_concave() );
+    assert( line.is_concave() );
 
     // and one that curves downwards is concave and not convex
     DQuadFunction::v_coeff_triple down;
@@ -1028,6 +1024,252 @@ static void test_Quad_Modification( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// c + sum_i ( b_i x_i + a_ii x_i^2 ) + sum_{i > j} a_ij x_i x_j, from what
+/// the QuadFunction says it holds
+
+static double value_of( QuadFunction & f )
+{
+ const DIndex n = f.get_num_active_var();
+ std::vector< double > x( n );
+ for( DIndex i = 0 ; i < n ; ++i )
+  x[ i ] = static_cast< ColVariable * >( f.get_active_var( i ) )->get_value();
+
+ double v = f.get_constant_term();
+ for( DIndex i = 0 ; i < n ; ++i ) {
+  v += x[ i ] * ( f.get_linear_coefficient( i ) +
+		  f.get_quadratic_coefficient( i , i ) * x[ i ] );
+  for( DIndex j = 0 ; j < i ; ++j )
+   v += f.get_quadratic_coefficient( i , j ) * x[ i ] * x[ j ];
+  }
+ return( v );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// x_i = i + 1, b_i = a_ii = 1, a_10 = 0.5, a_21 = -1, a_30 = 2, a_32 = 1.5
+
+static QuadFunction * make_quad( std::vector< ColVariable > & x )
+{
+ DQuadFunction::v_coeff_triple t;
+ for( DIndex i = 0 ; i < 4 ; ++i ) {
+  x[ i ].set_value( i + 1 );
+  t.emplace_back( & x[ i ] , 1.0 , 1.0 );
+  }
+ QuadFunction::v_off_diag_term o = { { 1 , 0 , 0.5 } , { 2 , 1 , -1 } ,
+				     { 3 , 0 , 2 } , { 3 , 2 , 1.5 } };
+ return( new QuadFunction( std::move( t ) , std::move( o ) ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+/* compute( false ) after compute( true ) keeps the whole value, off-diagonal
+ * part included, which the estimates also give; after each of the methods
+ * that modify the QuadFunction, its own and those of DQuadFunction, it gives
+ * the new value, although the Variable have not changed. */
+
+static void test_Quad_compute_after_change( void )
+{
+ std::vector< ColVariable > x( 5 );
+ auto f = make_quad( x );
+ x[ 4 ].set_value( 5 );
+
+ auto same = [ f ]() {
+  assert( f->compute( false ) == QuadFunction::kOK );
+  return( f->get_value() == value_of( *f ) );
+  };
+
+ // 2 + 6 + 12 + 20 on the diagonal, 1 - 6 + 8 + 18 off it
+ assert( f->compute( true ) == QuadFunction::kOK );
+ assert( f->get_value() == 61 );
+ assert( f->compute( false ) == QuadFunction::kOK );
+ check( f->get_value() == 61 , "QuadFunction::compute( false ) after "
+	"compute( true ) keeps the off-diagonal part" );
+ check( ( f->get_lower_estimate() == 61 ) &&
+	( f->get_upper_estimate() == 61 ) ,
+	"QuadFunction: the estimates are the whole value" );
+
+ f->modify_term( 3 , 0 , 1 );
+ check( same() , "QuadFunction::compute( false ) after modify_term( i , j )" );
+ f->add_nd_term( & x[ 1 ] , & x[ 3 ] , 2 );
+ check( same() , "QuadFunction::compute( false ) after add_nd_term()" );
+ static_cast< DQuadFunction * >( f )->modify_term( 2 , 0 , 2 );
+ check( same() , "QuadFunction::compute( false ) after the modify_term() "
+	"of DQuadFunction" );
+ f->set_constant_term( 3 );
+ check( same() , "QuadFunction::compute( false ) after set_constant_term()" );
+ f->add_variables( { { & x[ 4 ] , 1 , 1 } } , { { 4 , 0 , 1 } } );
+ check( same() , "QuadFunction::compute( false ) after add_variables()" );
+ f->remove_variable( 1 );
+ check( same() , "QuadFunction::compute( false ) after remove_variable()" );
+ f->remove_variables( DRange( 0 , 1 ) );
+ check( same() , "QuadFunction::compute( false ) after remove_variables( "
+	"Range )" );
+ f->remove_variables( DSubset( { 1 } ) , true );
+ check( same() , "QuadFunction::compute( false ) after remove_variables( "
+	"Subset )" );
+
+ delete f;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The removal of a Variable with off-diagonal terms from a QuadFunction in
+ * an FRowConstraint: one QuadFunctionModSbst per term that goes, with
+ * delta() minus its coefficient, issued before the C05FunctionModVars* of
+ * the diagonal part, so that a Solver keeping the quadratic coefficients
+ * takes them away. */
+
+static void test_Quad_remove_Modification( void )
+{
+ auto block = new AbstractBlock();
+ auto x = new std::vector< ColVariable >( 4 );
+ block->add_static_variable( *x , "x" );
+ auto rows = new std::vector< FRowConstraint >( 1 );
+ block->add_static_constraint( *rows , "c" );
+
+ auto q = make_quad( *x );
+ ( *rows )[ 0 ].set_function( q , eNoMod );
+
+ auto solver = new FakeSolver();
+ block->register_Solver( solver );
+ take( solver );
+
+ auto X = [ x ]( DIndex i ) -> Variable * { return( &( *x )[ i ] ); };
+
+ /* the QuadFunctionModSbst before the last Modification, as the sum of
+  * delta() for each pair of Variable, and the last one */
+ auto check_removal = [ & ]( std::size_t nsb , const char * what ) {
+  auto m = take( solver );
+  std::map< std::pair< Variable * , Variable * > , double > d;
+  bool ok = ( m.size() == nsb + 1 );
+  for( std::size_t k = 0 ; ok && ( k < nsb ) ; ++k ) {
+   auto s = std::dynamic_pointer_cast< QuadFunctionModSbst >( m[ k ] );
+   if( ( ! s ) || ( s->vars().size() != 2 ) || ( s->shift() != 0 ) ) {
+    ok = false;
+    break;
+    }
+   d[ { s->vars()[ 0 ] , s->vars()[ 1 ] } ] += s->delta();
+   }
+  if( ok )
+   ok = bool( std::dynamic_pointer_cast< FunctionModVars >( m.back() ) );
+  check( ok , what );
+  return( d );
+  };
+
+ // x0 goes, and with it a_10 = 0.5 and a_30 = 2
+ q->remove_variable( 0 );
+ {
+  auto d = check_removal( 2 , "QuadFunction::remove_variable(): one "
+			  "QuadFunctionModSbst per term, then the removal" );
+  check( ( d.size() == 2 ) && ( d[ { X( 0 ) , X( 1 ) } ] == -0.5 ) &&
+	 ( d[ { X( 0 ) , X( 3 ) } ] == -2 ) ,
+	 "QuadFunction::remove_variable(): delta() is minus the term" );
+ }
+
+ // now x1, x2, x3: x1 goes with a_21 = -1
+ q->remove_variables( DRange( 0 , 1 ) );
+ {
+  auto d = check_removal( 1 , "QuadFunction::remove_variables( Range ): "
+			  "one QuadFunctionModSbst per term" );
+  check( ( d.size() == 1 ) && ( d[ { X( 1 ) , X( 2 ) } ] == 1 ) ,
+	 "QuadFunction::remove_variables( Range ): delta() is minus the "
+	 "term" );
+ }
+
+ // now x2, x3: x3 goes with a_32 = 1.5
+ q->remove_variables( DSubset( { 1 } ) , true );
+ {
+  auto d = check_removal( 1 , "QuadFunction::remove_variables( Subset ): "
+			  "one QuadFunctionModSbst per term" );
+  check( ( d.size() == 1 ) && ( d[ { X( 2 ) , X( 3 ) } ] == -1.5 ) ,
+	 "QuadFunction::remove_variables( Subset ): delta() is minus the "
+	 "term" );
+ }
+
+ // and with no Observer to tell, nothing is said
+ q->add_variables( { { &( *x )[ 0 ] , 1 , 1 } } , { { 1 , 0 , 3 } } ,
+		   eNoMod );
+ take( solver );
+ q->remove_variable( 1 , eNoMod );
+ assert( take( solver ).empty() );
+ assert( q->get_num_active_var() == 1 );
+ assert( q->get_matrix().nonZeros() == 0 );
+
+ block->unregister_Solvers( true );
+ delete block;
+ delete rows;
+ delete x;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The convexity follows every change of the quadratic part, whichever class
+ * makes it: the diagonal changed by modify_term() and modify_terms() of
+ * DQuadFunction, a Variable added by add_variable() of DQuadFunction, and
+ * the off-diagonal terms changed by QuadFunction with no Observer, which
+ * once kept the convexity found before the change. */
+
+static void test_Quad_convexity_after_change( void )
+{
+ std::vector< ColVariable > x( 3 );
+ DQuadFunction::v_coeff_triple t = { { & x[ 0 ] , 0 , 1 } ,
+				     { & x[ 1 ] , 0 , 1 } };
+ auto f = new QuadFunction( std::move( t ) , { { 1 , 0 , 0.5 } } );
+ auto d = static_cast< DQuadFunction * >( f );
+
+ // H = [ 2 0.5 ; 0.5 2 ]
+ check( f->is_convex() && ( ! f->is_concave() ) ,
+	"QuadFunction: convex at the start" );
+
+ d->modify_term( 1 , 0 , -1 );                       // H = [ 2 0.5 ; 0.5 -2 ]
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not convex after the modify_term() of DQuadFunction" );
+
+ std::vector< double > neg{ -1 , -1 } , lin{ 0 , 0 };
+ d->modify_terms( neg.cbegin() , lin.cbegin() , DRange( 0 , 2 ) );
+ check( ( ! f->is_convex() ) && f->is_concave() ,   // H = [ -2 0.5 ; 0.5 -2 ]
+	"QuadFunction: concave after the modify_terms( Range ) of "
+	"DQuadFunction" );
+
+ std::vector< double > zero{ 0 , 0 };
+ d->modify_terms( zero.cbegin() , lin.cbegin() , DSubset( { 0 , 1 } ) );
+ f->modify_term( 1 , 0 , 0 );                        // H = 0
+ check( f->is_convex() && f->is_concave() ,
+	"QuadFunction: both convex and concave with a zero Hessian" );
+
+ f->modify_term( 1 , 0 , 1 );                        // H = [ 0 1 ; 1 0 ]
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not convex after modify_term( i , j )" );
+
+ d->modify_terms( neg.cbegin() , lin.cbegin() , DSubset( { 0 , 1 } ) );
+ check( f->is_concave() ,                            // H = [ -2 1 ; 1 -2 ]
+	"QuadFunction: concave after the modify_terms( Subset ) of "
+	"DQuadFunction" );
+
+ // a Variable added by DQuadFunction, which has no off-diagonal term yet
+ d->add_variable( & x[ 2 ] , 0 , 1 );                // H_22 = 2
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not convex after the add_variable() of DQuadFunction" );
+ check( f->get_quadratic_coefficient( 2 , 0 ) == 0 ,
+	"QuadFunction: no off-diagonal term for a Variable added by "
+	"DQuadFunction" );
+
+ f->modify_term( 2 , 1 , 3 );                        // H_21 = 3
+ check( f->get_quadratic_coefficient( 1 , 2 ) == 3 ,
+	"QuadFunction::modify_term() on a Variable added by DQuadFunction" );
+
+ d->modify_term( 2 , 0 , -1 );                       // H_22 = -2
+ f->modify_term( 2 , 1 , 0 );                        // H_21 = 0
+ check( f->is_concave() , "QuadFunction: concave again" );
+
+ f->add_nd_term( & x[ 0 ] , & x[ 2 ] , 5 );          // H_20 = 5
+ check( ( ! f->is_convex() ) && ( ! f->is_concave() ) ,
+	"QuadFunction: not concave after add_nd_term() with no Observer" );
+
+ d->clear();
+ check( f->is_convex() && f->is_concave() ,
+	"QuadFunction: both convex and concave after clear()" );
+
+ delete f;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1043,6 +1285,9 @@ int main( int argc , char ** argv )
     test_DQuad_Modification();
     test_Quad_off_diagonal_indices();
     test_Quad_Modification();
+    test_Quad_compute_after_change();
+    test_Quad_remove_Modification();
+    test_Quad_convexity_after_change();
 
     if( n_failed ) {
      std::cerr << "QuadFunction_test: " << n_failed << " check(s) failed"

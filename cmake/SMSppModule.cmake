@@ -10,14 +10,27 @@
 #     call SMSpp_force_load_<name>() (<name> is <target> if none is given),   #
 #     so that every linker keeps the library, whose classes register          #
 #     themselves in the factories from static objects that nothing names;     #
+#     the first call of a module also defines <module>_all (<module> is the   #
+#     PROJECT_NAME of the module), which builds every library and program of  #
+#     the module but those of its test/ directory, i.e., what its install     #
+#     rules install, so that cmake --build <build> --target <module>_all and  #
+#     cmake --install <build>/<module> install the whole module;              #
 #   - smspp_keep_modules() makes the programs and libraries of the calling    #
 #     directory and of those below it link whole the static libraries they    #
 #     link, for the same reason;                                              #
 #   - smspp_copy_runtime(<target>) copies next to <target> the DLLs it needs, #
-#     where there are any;                                                    #
+#     where there are any (with the map of the classes of an installed core,  #
+#     in smspp), and makes a program depend on smspp_plugins, the target that #
+#     builds all the plugins;                                                 #
 #   - smspp_plugin(<target> [EXPORT <set>]) makes the shared library <target> #
 #     a plugin, which a program loads when it asks the factory for one of     #
 #     its classes, and SMSpp_PLUGIN_DIR is where the build tree has them;     #
+#   - smspp_backend(<module> <name> <var>) gives in <var> the target that the #
+#     sources of a class of <module> wrapping an external library go in: the  #
+#     plugin <name> with the shared libraries, <module> with the static ones; #
+#   - smspp_link_modules(<target> <name> ...) links <target> to the library   #
+#     SMS++::<name> of each module that is there and is no plugin, i.e., is   #
+#     static, the plugins being loaded when the factory is asked for them;    #
 #   - SMSpp_BASH is the bash that runs the scripts of the tests;              #
 #   - SMSpp_CMAKE_DIR is the directory of this file, and of the find modules  #
 #     that the modules share (e.g., FindCPLEX.cmake).                         #
@@ -87,6 +100,45 @@ namespace {
             $<INSTALL_INTERFACE:${_dest}/${_file}>)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${_file} DESTINATION ${_dest})
     _smspp_module_plugin(${target})
+    if (NOT TARGET ${PROJECT_NAME}_all)
+        add_custom_target(${PROJECT_NAME}_all)
+        cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY \
+                [[${PROJECT_SOURCE_DIR}]] CALL _smspp_module_all \
+                [[${PROJECT_NAME}_all]] [[${PROJECT_SOURCE_DIR}]])")
+    endif ()
+endfunction()
+
+# the libraries and programs of dir and of the directories below it, but
+# test/ and those left out of all, in out
+function(_smspp_module_targets dir out)
+    set(_found ${${out}})
+    get_property(_targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach (_t IN LISTS _targets)
+        get_target_property(_type ${_t} TYPE)
+        get_target_property(_out ${_t} EXCLUDE_FROM_ALL)
+        if ((_type MATCHES "_LIBRARY$" OR _type STREQUAL "EXECUTABLE")
+                AND NOT _type STREQUAL "INTERFACE_LIBRARY" AND NOT _out)
+            list(APPEND _found ${_t})
+        endif ()
+    endforeach ()
+    get_property(_dirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+    foreach (_d IN LISTS _dirs)
+        get_filename_component(_name "${_d}" NAME)
+        get_property(_out DIRECTORY "${_d}" PROPERTY EXCLUDE_FROM_ALL)
+        if (NOT _name STREQUAL "test" AND NOT _out)
+            _smspp_module_targets("${_d}" _found)
+        endif ()
+    endforeach ()
+    set(${out} ${_found} PARENT_SCOPE)
+endfunction()
+
+# at the end of the directory of the module, when its targets are defined
+function(_smspp_module_all target dir)
+    set(_targets "")
+    _smspp_module_targets("${dir}" _targets)
+    if (_targets)
+        add_dependencies(${target} ${_targets})
+    endif ()
 endfunction()
 
 # ----- Keeping the static libraries ---------------------------------------- #
@@ -171,14 +223,27 @@ endfunction()
 # conda build, whose environment has them), and copies them one target at a
 # time, since two copies of the same DLL into a directory collide.
 function(smspp_copy_runtime target)
+    # a program also needs the plugins, which it does not link but may load,
+    # hence building it alone (cmake --build --target) builds them too
+    get_target_property(_type ${target} TYPE)
+    if (_type STREQUAL "EXECUTABLE")
+        _smspp_plugins_target()
+        add_dependencies(${target} smspp_plugins)
+    endif ()
     if (DEFINED ENV{CONDA_BUILD})
         return()
     endif ()
     set(_dlls $<TARGET_RUNTIME_DLLS:${target}>)
     set(_script ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SMSppCopyRuntime.cmake)
+    # the map of the classes of an installed core goes with its DLL, which
+    # reads it in the subdirectory smspp of its own directory
+    set(_map "")
+    if (SMSpp_CLASS_MAP AND (EXISTS "${SMSpp_CLASS_MAP}"))
+        set(_map "-DSMSpp_MAP=${SMSpp_CLASS_MAP};")
+    endif ()
     add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "$<$<BOOL:${_dlls}>:${CMAKE_COMMAND};\
--DSMSpp_FILES=$<JOIN:${_dlls},?>;\
+-DSMSpp_FILES=$<JOIN:${_dlls},?>;${_map}\
 -DSMSpp_DESTINATION=$<TARGET_FILE_DIR:${target}>;-P;${_script}>"
             COMMAND_EXPAND_LISTS
             VERBATIM)
@@ -232,6 +297,14 @@ endfunction()
 
 # the shared libraries to be loaded before the plugin target, at the end of
 # the configuration, when every target that it links is defined
+# smspp_plugins builds all the plugins of the tree, and every program
+# depends on it [see smspp_copy_runtime()]
+function(_smspp_plugins_target)
+    if (NOT TARGET smspp_plugins)
+        add_custom_target(smspp_plugins)
+    endif ()
+endfunction()
+
 function(_smspp_plugin_preload target)
     set(_seen "")
     set(_libs "")
@@ -283,6 +356,8 @@ function(smspp_plugin target)
     if (NOT _type STREQUAL "SHARED_LIBRARY")
         return()
     endif ()
+    _smspp_plugins_target()
+    add_dependencies(smspp_plugins ${target})
     # the generator expression keeps a generator of several configurations
     # (e.g., Visual Studio) from appending the one built to the directory,
     # where the loader would not look for it
@@ -300,7 +375,53 @@ function(smspp_plugin target)
             RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-    install(FILES "${_table}" DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    # OPTIONAL: a cross build writes no table [see _smspp_plugin_tables()]
+    install(FILES "${_table}" DESTINATION ${CMAKE_INSTALL_LIBDIR} OPTIONAL)
+endfunction()
+
+# The target of a class that wraps an external library (e.g., a solver that
+# may be missing): with the shared libraries a plugin of its own, which
+# links the library of the module and takes its version, so that neither
+# the module nor whoever links it needs the external library; with the
+# static ones the library of the module, which then needs it.
+function(smspp_backend module name var)
+    get_target_property(_type ${module} TYPE)
+    if (NOT _type STREQUAL "SHARED_LIBRARY")
+        set(${var} ${module} PARENT_SCOPE)
+        return()
+    endif ()
+    add_library(${name} SHARED)
+    target_link_libraries(${name} PUBLIC ${module})
+    get_target_property(_version ${module} VERSION)
+    get_target_property(_soversion ${module} SOVERSION)
+    if (_version)
+        set_target_properties(${name} PROPERTIES VERSION ${_version})
+    endif ()
+    if (_soversion)
+        set_target_properties(${name} PROPERTIES SOVERSION ${_soversion})
+    endif ()
+    add_library(SMS++::${name} ALIAS ${name})
+    smspp_plugin(${name} EXPORT ${module}Targets)
+    set(${var} ${name} PARENT_SCOPE)
+endfunction()
+
+# A program asks the factory for the classes of a module by name, and a
+# plugin is loaded then; an archive is linked, and whole [see
+# smspp_keep_modules()].
+function(smspp_link_modules target)
+    foreach (_name IN LISTS ARGN)
+        if (NOT TARGET SMS++::${_name})
+            continue()
+        endif ()
+        get_target_property(_real SMS++::${_name} ALIASED_TARGET)
+        if (NOT _real)
+            set(_real SMS++::${_name})
+        endif ()
+        get_target_property(_type ${_real} TYPE)
+        if (NOT _type STREQUAL "SHARED_LIBRARY")
+            target_link_libraries(${target} PRIVATE SMS++::${_name})
+        endif ()
+    endforeach ()
 endfunction()
 
 # the tables of the library of a module [see smspp_keep_module()]

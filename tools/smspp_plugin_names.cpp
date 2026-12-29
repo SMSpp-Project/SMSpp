@@ -9,9 +9,10 @@
  *
  * loads the libraries, which the plugin links and whose classes are not its
  * own, then the plugin, and writes in the table a line with the name of
- * each :Block and :Solver that the plugin has put in the factories, and the
- * path of the plugin relative to the directory of the table (its file name,
- * where the table is next to it).
+ * each class that the plugin has put in any factory made with the macros
+ * of SMSFactory.h [see SMSpp_recorded_classes()], those of the modules
+ * included, and the path of the plugin relative to the directory of the
+ * table (its file name, where the table is next to it).
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
@@ -30,8 +31,7 @@
 // the paths of std::filesystem, so that nothing has to be linked for them
 #define BOOST_DLL_USE_STD_FS
 
-#include "Block.h"
-#include "Solver.h"
+#include "SMSFactory.h"
 
 #include <boost/dll/shared_library.hpp>
 
@@ -51,14 +51,10 @@ using namespace SMSpp_di_unipi_it;
 /*-------------------------------- FUNCTIONS -------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-/// the names of the :Block and of the :Solver in the factories, sorted
+/// the names of the classes registered in any factory, sorted
 
 static std::vector< std::string > names( void ) {
- auto n = Block::get_factory_names();
- const auto s = Solver::get_factory_names();
- n.insert( n.end() , s.begin() , s.end() );
- std::sort( n.begin() , n.end() );
- return( n );
+ return( SMSpp_recorded_classes() );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -1113,6 +1113,51 @@ static void test_Modification_in_FRealObjective( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* compute( false ) after compute( true ) keeps the value, and after each of
+ * the methods that modify the LinearFunction gives the new one, although
+ * the Variable have not changed. */
+
+static void test_compute_after_change( void )
+{
+ std::vector< ColVariable > x( 5 );
+ for( Index i = 0 ; i < x.size() ; ++i )
+  x[ i ].set_value( i + 1 );
+
+ // f = x0 + 2 x1 + 3 x2 + 4 = 18
+ LinearFunction f( { { & x[ 0 ] , 1 } , { & x[ 1 ] , 2 } , { & x[ 2 ] , 3 } } ,
+		   4 );
+ auto value = [ & f ]() {
+  assert( f.compute( false ) == LinearFunction::kOK );
+  return( f.get_value() );
+  };
+
+ assert( f.compute( true ) == LinearFunction::kOK );
+ assert( f.get_value() == 18 );
+ assert( value() == 18 );
+
+ f.modify_coefficient( 0 , 5 );                       // 5 + 4 + 9 + 4
+ assert( value() == 22 );
+ f.modify_coefficients( { 1 , 1 } , Subset( { 1 , 2 } ) , true );
+ assert( value() == 14 );                             // 5 + 2 + 3 + 4
+ f.modify_coefficients( { 2 } , Range( 0 , 1 ) );     // 2 + 2 + 3 + 4
+ assert( value() == 11 );
+ f.set_constant_term( 0 );
+ assert( value() == 7 );
+ f.add_variable( & x[ 3 ] , 1 );                      // + 4
+ assert( value() == 11 );
+ f.add_variables( { { & x[ 4 ] , 1 } } );             // + 5
+ assert( value() == 16 );
+ f.remove_variable( 4 );
+ assert( value() == 11 );
+ f.remove_variables( Range( 3 , 4 ) );
+ assert( value() == 7 );
+ f.remove_variables( Subset( { 0 } ) );               // - 2
+ assert( value() == 5 );
+ f.clear();
+ assert( value() == 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1127,6 +1172,7 @@ int main( int argc , char ** argv )
  test_dry_run();
  test_Modification_in_FRowConstraint();
  test_Modification_in_FRealObjective();
+ test_compute_after_change();
 
  if( n_failed ) {
   std::cerr << "LinearFunction_test: " << n_failed << " check(s) failed"

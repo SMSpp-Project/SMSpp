@@ -13,9 +13,9 @@
  * asks the groups of each Block for their elements [see BlockInspection.h],
  * and to find out which type the elements of a group really are it tries a
  * fixed list of concrete types, the one in inspection::for_each_concrete():
- * ColVariable for the Variable, FRowConstraint and the :OneVarConstraint for
- * the Constraint. Should a group hold a type that is not there, the list has
- * to be extended.
+ * ColVariable for the Variable, FRowConstraint, the :OneVarConstraint and
+ * the cones of ConeConstraint.h for the Constraint. Should a group hold a
+ * type that is not there, the list has to be extended.
  *
  * Also, AbstractPath has a specific management for:
  *
@@ -103,9 +103,9 @@ namespace SMSpp_di_unipi_it
  * asks the groups of each Block for their elements [see BlockInspection.h],
  * and to find out which type the elements of a group really are it tries a
  * fixed list of concrete types, the one in inspection::for_each_concrete():
- * ColVariable for the Variable, FRowConstraint and the :OneVarConstraint for
- * the Constraint. Should a group hold a type that is not there, the list has
- * to be extended.
+ * ColVariable for the Variable, FRowConstraint, the :OneVarConstraint and
+ * the cones of ConeConstraint.h for the Constraint. Should a group hold a
+ * type that is not there, the list has to be extended.
  *
  * Also, AbstractPath has a specific management for:
  *

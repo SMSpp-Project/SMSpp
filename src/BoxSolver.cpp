@@ -23,6 +23,8 @@
 
 #include "BoxSolver.h"
 
+#include "ConeConstraint.h"
+
 #include "FRealObjective.h"
 
 #include "FRowConstraint.h"
@@ -141,12 +143,18 @@ double BoxSolver::objective_weight( const Objective * obj ) const
 
 int BoxSolver::compute( bool changedvars )
 {
- lock();  // lock the mutex: this is done again inside MILPSolver::compute,
+ // lock the mutex, given back however this ends, the exceptions included
+ std::lock_guard< BoxSolver > held( *this );
 
- if( ! f_Block ) {    // no Block
-  f_state = kError;   // that's an error
-  goto Return_state;  // all done
-  }
+ if( ! f_Block )                // no Block
+  return( f_state = kError );   // that's an error
+
+ // the Block is lock()-ed, since its Variable may take values below, unless
+ // the identity of this Solver owns it already, and given back however
+ // this ends; one that cannot be locked is reported by the return value
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  return( kBlockLocked );
 
  if( f_sense < 0 )     // have to compute/update the sense
   check_sense( f_Block );
@@ -295,7 +303,6 @@ int BoxSolver::compute( bool changedvars )
   }
 
  Return_state:
- unlock();  // unlock the mutex
  return( f_state );
 
  }  // end( BoxSolver::compute )
@@ -467,13 +474,16 @@ void BoxSolver::get_dual_solution( Configuration *solc )
  // produce other dual values - - - - - - - - - - - - - - - - - - - - - - - -
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  // the Constraint that are not box ones are ignored, i.e., relaxed, hence
- // their dual value is 0
+ // their dual value is 0, all its k values for a cone
  {
   const auto f = []( FRowConstraint & c ) { c.set_dual( 0 ); };
+  const auto fc = []( VectorConeConstraint & c ) {
+   c.set_dual( static_cast< const double * >( nullptr ) ); };
 
   for( auto bk : f_desc )
-   bk->for_each_constraint_group( [ & f ]( const BaseGroup & g ) {
-     g.for_each_as< FRowConstraint >( f ); } );
+   bk->for_each_constraint_group( [ & f , & fc ]( const BaseGroup & g ) {
+     g.for_each_as< FRowConstraint >( f ) ||
+      g.for_each_as< VectorConeConstraint >( fc ); } );
 
   f_sol_comp |= 4;
   } 
@@ -563,6 +573,16 @@ void BoxSolver::add_Modification( sp_Mod & mod )
 {
  if( f_no_Mod || ( ! f_Block ) )
   return;
+
+ // Batched edits carry the same changes as individual notifications.
+ // In particular a grouped rate-bound update invalidates both senses
+ // of the box objective used to certify Lagrangian infeasibility.
+ if( const auto group =
+       std::dynamic_pointer_cast< const GroupModification >( mod ) ) {
+  for( auto child : group->sub_Modifications() )
+   add_Modification( child );
+  return;
+ }
 
  // changing the sense
  if( memo_pointer_cast< const ObjectiveMod >( mod ) ) {
@@ -682,8 +702,10 @@ void BoxSolver::check_sense( Block * blck )
 
 /*--------------------------------------------------------------------------*/
 
-void BoxSolver::get_var_data( ColVariable & var ,
-			      VarValue & l , VarValue & u )
+void BoxSolver::get_box( ColVariable & var , Block * blck ,
+			 ColVariable::VarValue & l ,
+			 ColVariable::VarValue & u ,
+			 bool zero_duals , bool integer )
 {
  // initialize upper and lower bound
  if( var.is_fixed() )
@@ -694,21 +716,19 @@ void BoxSolver::get_var_data( ColVariable & var ,
   }
 
  // scan through all active stuff: compute in l and u the tightest lower
- // and upper bounds, and in cl, cu the pointer to the OneVarConstraint that
- // correspond to the "tight" cl / cu (if any)
+ // and upper bounds
  for( Block::Index i = 0 ; i < var.get_num_active() ; ++i ) {
   auto ai = var.get_active( i );
 
   // check that the ThinVarDepInterface belongs to the Block (or any of
   // its sub-Block, recursively)
-  auto blck = ai->get_Block();
-  while( blck && ( blck != f_Block ) )
-   blck = blck->get_f_Block();
+  auto b = ai->get_Block();
+  while( b && ( b != blck ) )
+   b = b->get_f_Block();
 
-  if( ! blck )  // if not
-   continue;    // ignore it: it must be defined in a Block enclosing the
-                // one to which BoxSolver is registered, which means it is
-                // not something that BoxSolver "sees"
+  if( ! b )     // if not
+   continue;    // ignore it: it must be defined in a Block enclosing blck,
+                // which means it is not something that blck "says"
 
   // a OneVarConstraint, which bounds var only if it is not relaxed
   if( auto ovr = memo_cast< OneVarConstraint * >( ai ) ) {
@@ -719,7 +739,7 @@ void BoxSolver::get_var_data( ColVariable & var ,
      u = rhs;
     }
 
-   if( f_sol & 2 )        // the dual solution is required
+   if( zero_duals )       // the dual solution is required
     ovr->set_dual( 0 );   // it is 0 unless otherwise proven
    }
 
@@ -730,11 +750,19 @@ void BoxSolver::get_var_data( ColVariable & var ,
  // if the variable is integer, appropriately shrink the interval by making
  // the extremes integer; note that if, say, l == u == a fractional number,
  // this immediately makes the interval empty, as it should be
- if( var.is_integer() ) {
+ if( integer && var.is_integer() ) {
   l = std::ceil( l );
   u = std::floor( u );
   }
- }  // end( BoxSolver::get_var_data )
+ }  // end( BoxSolver::get_box )
+
+/*--------------------------------------------------------------------------*/
+
+void BoxSolver::get_var_data( ColVariable & var ,
+			      VarValue & l , VarValue & u )
+{
+ get_box( var , f_Block , l , u , f_sol & 2 );
+ }
 
 /*--------------------------------------------------------------------------*/
 

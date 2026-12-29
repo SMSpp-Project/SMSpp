@@ -37,6 +37,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include "Block.h"
+#include "ConeConstraint.h"
 #include "FRealObjective.h"
 #include "FRowConstraint.h"
 #include "OneVarConstraint.h"
@@ -74,7 +75,59 @@ namespace SMSpp_di_unipi_it::inspection
 	   f( static_cast< UBConstraint * >( nullptr ) ) ||
 	   f( static_cast< NNConstraint * >( nullptr ) ) ||
 	   f( static_cast< NPConstraint * >( nullptr ) ) ||
-	   f( static_cast< ZOConstraint * >( nullptr ) ) );
+	   f( static_cast< ZOConstraint * >( nullptr ) ) ||
+	   f( static_cast< SOConeConstraint * >( nullptr ) ) ||
+	   f( static_cast< RotatedSOConeConstraint * >( nullptr ) ) ||
+	   f( static_cast< ExponentialConeConstraint * >( nullptr ) ) ||
+	   f( static_cast< PowerConeConstraint * >( nullptr ) ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// calls f() on each element of a group of ConeConstraint, typed on it
+ /** Calls f( T & ) on each element of \p group, T being the cone of the
+  * core that the elements are, or derive from, and returns true; returns
+  * false, having called \p f no times, if the elements are none of the
+  * cones of the core. As for BaseGroup::elements_are(), an empty group
+  * answers true if its elements are exactly a cone of the core, its type
+  * being enough to tell, and false if they are of a class derived from one,
+  * there being no element to ask: as cone_kind_of(), which says the same
+  * on every group. */
+
+ template< class F >
+ inline bool for_each_cone( const BaseGroup & group , F f )
+ {
+  return( for_each_as_any_of< SOConeConstraint , RotatedSOConeConstraint ,
+			      ExponentialConeConstraint ,
+			      PowerConeConstraint >( group , f ) );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the ConeConstraint::cone_kind of the elements of \p group, -1 if none
+ /** Read from the type of the elements if they are exactly a cone of the
+  * core, hence also for an empty group; otherwise, if they derive from
+  * ConeConstraint, from the first element [see
+  * ConeConstraint::get_cone_kind()], so that an empty group of a class
+  * derived from a cone answers -1, as it answers false to
+  * BaseGroup::elements_are(). It is >= 0 whenever for_each_cone() answers
+  * true, and also for a cone that is not of the core [see
+  * ConeConstraint::eConeKindLast], which a site that refuses cones then
+  * refuses as well. */
+
+ inline int cone_kind_of( const BaseGroup & group )
+ {
+  const auto type = group.get_element_type();
+  if( type == typeid( SOConeConstraint ) )
+   return( ConeConstraint::eSOCone );
+  if( type == typeid( RotatedSOConeConstraint ) )
+   return( ConeConstraint::eRotatedSOCone );
+  if( type == typeid( ExponentialConeConstraint ) )
+   return( ConeConstraint::eExpCone );
+  if( type == typeid( PowerConeConstraint ) )
+   return( ConeConstraint::ePowerCone );
+  if( group.get_num_elements() && group.elements_are< ConeConstraint >() )
+   return( static_cast< const ConeConstraint * >(
+			   group.get_Constraint( 0 ) )->get_cone_kind() );
+  return( -1 );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -570,35 +623,11 @@ namespace SMSpp_di_unipi_it::inspection
   // them, and the numbering is the same whichever it is
   Constraint * found = nullptr;
 
-  auto pick = [ & found , index = id.second ]( const BaseGroup & g ) {
-   found = element_at< FRowConstraint >( g , index );
-   if( found )
-    return;
-   found = element_at< BoxConstraint >( g , index );
-   if( found )
-    return;
-   found = element_at< LB0Constraint >( g , index );
-   if( found )
-    return;
-   found = element_at< UB0Constraint >( g , index );
-   if( found )
-    return;
-   found = element_at< LBConstraint >( g , index );
-   if( found )
-    return;
-   found = element_at< UBConstraint >( g , index );
-   if( found )
-    return;
-   found = element_at< NNConstraint >( g , index );
-   if( found )
-    return;
-   found = element_at< NPConstraint >( g , index );
-   if( found )
-    return;
-   found = element_at< ZOConstraint >( g , index );
-   };
-
-  pick( *group );
+  for_each_concrete< Constraint >( [ & ]( auto * tag ) {
+    using T = std::remove_pointer_t< decltype( tag ) >;
+    found = element_at< T >( *group , id.second );
+    return( found != nullptr );
+    } );
 
   return( found );
   }
@@ -654,15 +683,7 @@ namespace SMSpp_di_unipi_it::inspection
       } ) );
     };
 
-   ( by_cell( static_cast< FRowConstraint * >( nullptr ) ) ||
-     by_cell( static_cast< BoxConstraint * >( nullptr ) ) ||
-     by_cell( static_cast< LB0Constraint * >( nullptr ) ) ||
-     by_cell( static_cast< UB0Constraint * >( nullptr ) ) ||
-     by_cell( static_cast< LBConstraint * >( nullptr ) ) ||
-     by_cell( static_cast< UBConstraint * >( nullptr ) ) ||
-     by_cell( static_cast< NNConstraint * >( nullptr ) ) ||
-     by_cell( static_cast< NPConstraint * >( nullptr ) ) ||
-     by_cell( static_cast< ZOConstraint * >( nullptr ) ) );
+   for_each_concrete< Constraint >( by_cell );
    };
 
   const auto & statics = block->get_static_constraint_groups();

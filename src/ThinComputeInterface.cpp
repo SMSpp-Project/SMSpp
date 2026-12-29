@@ -833,12 +833,11 @@ void ComputeConfig::load( std::istream & input )
 
 void ComputeConfig::merge_overrides( std::istream & input )
 {
- // body format is identical to ComputeConfig::load — same diff/relax
- // header, same six count+pairs blocks, same trailing extra slot — but
- // each name/value pair is fed through set_par so that entries already
- // present in this ComputeConfig (loaded from the included base file)
- // are replaced and new entries are appended, instead of the whole
- // vectors being resized and overwritten.
+ // the body is that of load() (the same differential and relaxation
+ // header, the same six blocks of a count and its pairs, the same final
+ // extra slot), but each pair goes through set_par(), so that a parameter
+ // already given by the included file is replaced and a new one is added,
+ // instead of the vectors being resized and overwritten
 
  static const std::string sre(
                   "ComputeConfig::merge_overrides: stream read error" );
@@ -946,10 +945,11 @@ void ComputeConfig::merge_overrides( std::istream & input )
    checkfail( input , sre );
    input.seekg( pos );
    checkfail( input , sre );
-   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-   if( Configuration::f_factory().find( SMSpp_classname_normalise(
-				 std::move( next ) ) ) ==
-       Configuration::f_factory().end() )
+   // a Configuration of a plugin not loaded yet is one, and a token that
+   // is no class is no reason to say how to get it
+   if( ! SMSpp_find_or_load( Configuration::f_factory() ,
+			     SMSpp_classname_normalise( std::move( next ) ) ,
+			     false ) )
     return;
    }
   }
@@ -981,6 +981,7 @@ State * State::deserialize( const std::string & filename )
    }
   }
  try {
+  NcLock lock;
   netCDF::NcFile f( fn.c_str() , netCDF::NcFile::read );
   return( State::deserialize( f , idx ) );
   }
@@ -1076,20 +1077,22 @@ State * State::new_State( const netCDF::NcGroup & group )
 
 /*--------------------------------------------------------------------------*/
 
-std::string & state_filename_prefix()
+// the prefix, set and read from any thread [see FilenamePrefix]
+
+static FilenamePrefix & state_filename_prefix( void )
 {
- static std::string prefix;
+ static FilenamePrefix prefix;
  return( prefix );
  }
 
 void State::set_filename_prefix( std::string && prefix )
 {
- state_filename_prefix() = std::move( prefix );
+ state_filename_prefix().set( std::move( prefix ) );
  }
 
 const std::string & State::get_filename_prefix()
 {
- return( state_filename_prefix() );
+ return( state_filename_prefix().get() );
  }
 
 /*--------------------------------------------------------------------------*/

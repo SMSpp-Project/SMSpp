@@ -197,6 +197,14 @@ class FRealObjective : public RealObjective , public Observer {
 
 /*--------------------------------------------------------------------------*/
 
+ using RealObjective::set_par;  // restore the hidden overloaded methods
+ using RealObjective::get_int_par;
+ using RealObjective::get_dbl_par;
+ using RealObjective::get_str_par;
+ using RealObjective::get_vint_par;
+ using RealObjective::get_vdbl_par;
+ using RealObjective::get_vstr_par;
+
  void set_par( idx_type par , int value ) override {
   if( f_function )
    f_function->set_par( par , value );

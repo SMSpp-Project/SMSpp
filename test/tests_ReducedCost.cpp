@@ -26,6 +26,7 @@
 
 #include "AbstractBlock.h"
 #include "ColVariable.h"
+#include "ConeConstraint.h"
 #include "DQuadFunction.h"
 #include "FRealObjective.h"
 #include "FRowConstraint.h"
@@ -36,6 +37,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 // last, so that the headers above are read as the library was compiled
 #include "TestAssert.h"
@@ -161,9 +163,10 @@ static void test_linear_program( int sense )
 
 /*--------------------------------------------------------------------------*/
 
-/* A Block with a sub-Block whose Objective has weight 2 and whose Variable
- * have weight 3: from the root, the problem is min 2 x s.t. 3 x >= 1, with
- * x >= 0 in the sub-Block and the row in the root, whose optimum is x = 1/3
+/* A Block with a sub-Block whose Objective has weight 2 and whose
+ * constraints weight is 3: from the root, the problem is min 2 x s.t.
+ * 3 x >= 1, with x >= 0 in the sub-Block and the row in the root, whose
+ * optimum is x = 1/3
  * with the dual value - 2/3 of the row, and reduced cost 2 - 3 2/3 = 0;
  * from the sub-Block, the row is not seen and the weight not applied. */
 
@@ -172,7 +175,7 @@ static void test_weights( void )
  AbstractBlock root;
  AbstractBlock sub( & root );
  sub.set_objective_weight( 2 , eNoMod );
- sub.set_variable_weight( 3 , eNoMod );
+ sub.set_constraints_weight( 3 , eNoMod );
 
  ColVariable x( & sub );
  x.set_type( ColVariable::kNonNegative , eNoMod );
@@ -238,8 +241,9 @@ static void test_quadratic( void )
 /*--------------------------------------------------------------------------*/
 
 /* The cases that are refused: a row that is not differentiated (here a
- * QuadFunction) with a nonzero dual value, and Objective with different
- * senses; the same row with zero dual value adds nothing. */
+ * QuadFunction) with a nonzero dual value, Objective with different senses
+ * and a ConeConstraint that is not relaxed, named in the message; the same
+ * row with zero dual value adds nothing. */
 
 static void test_refused( void )
 {
@@ -259,6 +263,24 @@ static void test_refused( void )
  o2.set_sense( Objective::eMax , eNoMod );
  assert( throws( [ & ]() { reduced_cost( x ); } ) );
  assert( near( reduced_cost( x , & o2 ) , 2 ) );
+
+ // a cone that is not relaxed is refused, also with a zero dual, as how
+ // its dual enters the reduced cost is not decided; a relaxed one is not
+ {
+  ColVariable y;
+  SOConeConstraint c( nullptr , { & x , & y } );
+  bool named = false;
+  try {
+   reduced_cost( x , & o2 );
+   }
+  catch( const std::logic_error & e ) {
+   named = std::string( e.what() ).find( "second-order cone" ) !=
+           std::string::npos;
+   }
+  assert( named );
+  c.relax( true , eNoMod );
+  assert( near( reduced_cost( x , & o2 ) , 2 ) );
+  }
 
  std::cout << "refused: OK" << std::endl;
  }

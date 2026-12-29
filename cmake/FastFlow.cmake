@@ -22,7 +22,10 @@ macro(smspp_fetch_fastflow)
     FetchContent_Declare(
             fastflow
             GIT_REPOSITORY https://github.com/fastflow/fastflow.git
-            GIT_TAG master
+            # a fixed commit, the head of master when it was last moved, the
+            # same as packaging/modules.py and the port of the umbrella: the
+            # only release, 3.0.0, is of 2020
+            GIT_TAG d476f66ab924d8d122f54b4b90aee00ef979aea8
             # no CMakeLists.txt there: the sources are fetched, not built
             SOURCE_SUBDIR none)
     FetchContent_MakeAvailable(fastflow)

@@ -199,6 +199,14 @@ class FRowConstraint : public RowConstraint, public Observer {
 
 /*--------------------------------------------------------------------------*/
 
+ using RowConstraint::set_par;  // restore the hidden overloaded methods
+ using RowConstraint::get_int_par;
+ using RowConstraint::get_dbl_par;
+ using RowConstraint::get_str_par;
+ using RowConstraint::get_vint_par;
+ using RowConstraint::get_vdbl_par;
+ using RowConstraint::get_vstr_par;
+
  void set_par( idx_type par , int value ) override {
   if( f_function )
    f_function->set_par( par , value );

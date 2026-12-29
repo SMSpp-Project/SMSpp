@@ -7,12 +7,16 @@
  * GroupChange, BoxSolver, UpdateSolver, R3BSolver (also on the LP dual of
  * an AbstractBlock), and what the base Solver class does by itself
  * (registration to a Block, the queue of Modification, the tables of the
- * parameters, the log file).
+ * parameters, the log file, the lock of the Block in get_Solution()),
+ * together with the set_par() and get_*_par() that a class of the core
+ * which redefines some of them has to keep.
  *
  * BoxSolver is taken over box LPs and separable box QPs whose optimum is
  * known in closed form, in both senses, and over the two cases where there
  * is no optimum, a box that is empty and a cost pushing towards an infinite
- * bound, against what the Solver interface says has to be answered then.
+ * bound, against what the Solver interface says has to be answered then,
+ * and over a Block with no sense, whose compute() throws and leaves the
+ * Solver unlocked.
  *
  * A check that fails because of a defect of the library prints what it
  * found and what it expected, and the test goes on with the next one; the
@@ -31,7 +35,9 @@
 #include "AbstractBlock.h"
 #include "AbstractChange.h"
 #include "AbstractPath.h"
+#include "BendersBFunction.h"
 #include "BoxSolver.h"
+#include "C05SumFunction.h"
 #include "CDASolver.h"
 #include "Change.h"
 #include "DataMapping.h"
@@ -40,13 +46,18 @@
 #include "FRealObjective.h"
 #include "FRowConstraint.h"
 #include "GlobalInformation.h"
+#include "LagBFunction.h"
 #include "LinearFunction.h"
 #include "OneVarConstraint.h"
+#include "PolyhedralFunction.h"
 #include "QuadFunction.h"
 #include "R3BSolver.h"
 #include "UpdateSolver.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <concepts>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -56,6 +67,7 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 // last, so that the headers above are read as the library was compiled
@@ -595,6 +607,80 @@ static void test_AbstractChange_fix( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// eChgLB and eChgUB on a variable whose first BoxConstraint among its active
+/// stuff, which is sorted by address [see ColVariable::add_active()], is
+/// not a bound of it in the Block, being of the father or relaxed: only the
+/// BoxConstraint of the Block, x in [ 0 , 10 ], is changed, and the undo
+/// brings back its side
+
+static void test_AbstractChange_bounds( void )
+{
+ for( int where = 0 ; where < 2 ; ++where ) {
+  auto father = new AbstractBlock;
+  auto block = block_with_x( 1 , father );
+  father->add_nested_Block( block );
+  auto & x = x_of( block );
+  const AbstractPath path( &x[ 0 ] , block );
+  const std::string what = where ? "relaxed" : "of the father";
+
+  auto first = kept( new std::vector< BoxConstraint >( 1 ) );
+  auto second = kept( new std::vector< BoxConstraint >( 1 ) );
+  if( &( *second )[ 0 ] < &( *first )[ 0 ] )
+   std::swap( first , second );
+  auto & other = ( *first )[ 0 ];
+  auto & box = ( *second )[ 0 ];
+  other.set_variable( &x[ 0 ] , eNoMod );
+  other.set_lhs( 2 , eNoMod );
+  other.set_rhs( 4 , eNoMod );
+  ( where ? block : father )->add_static_constraint( *first , "other" );
+  if( where )
+   other.relax( true , eNoMod );
+  box.set_variable( &x[ 0 ] , eNoMod );
+  box.set_lhs( 0 , eNoMod );
+  box.set_rhs( 10 , eNoMod );
+  block->add_static_constraint( *second , "box" );
+
+  Change * u = nullptr;
+  expect( ! throws< std::exception >( [ & ]() {
+   u = AbstractChange( AbstractChange::eChgUB , { 6 } , { path } )
+	 .apply( block , true );
+   } ) ,
+	  "eChgUB, " + what + ": throws" );
+  expect( ( box.get_rhs() == 6 ) && ( other.get_rhs() == 4 ) ,
+	  "eChgUB, " + what + ": the sides are " +
+	    std::to_string( box.get_rhs() ) + " and " +
+	    std::to_string( other.get_rhs() ) + ", expected 6 and 4" );
+  if( u ) {
+   delete u->apply( block );
+   delete u;
+   }
+  expect( box.get_rhs() == 10 , "eChgUB, " + what + ": the undo gives " +
+				 std::to_string( box.get_rhs() ) +
+				 ", expected 10" );
+
+  u = nullptr;
+  expect( ! throws< std::exception >( [ & ]() {
+   u = AbstractChange( AbstractChange::eChgLB , { 3 } , { path } )
+	 .apply( block , true );
+   } ) ,
+	  "eChgLB, " + what + ": throws" );
+  expect( ( box.get_lhs() == 3 ) && ( other.get_lhs() == 2 ) ,
+	  "eChgLB, " + what + ": the sides are " +
+	    std::to_string( box.get_lhs() ) + " and " +
+	    std::to_string( other.get_lhs() ) + ", expected 3 and 2" );
+  if( u ) {
+   delete u->apply( block );
+   delete u;
+   }
+  expect( box.get_lhs() == 0 , "eChgLB, " + what + ": the undo gives " +
+				std::to_string( box.get_lhs() ) +
+				", expected 0" );
+
+  delete father;
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a box model: ColVariable with a BoxConstraint each, a separable Objective
 
 struct BoxModel {
@@ -1068,7 +1154,8 @@ static void test_UpdateSolver( void )
  * kind of R3 Block allows, the solution is mapped back, a change of the
  * original Block reaches the mirror, and the mirror goes when R3BSolver is
  * detached. Without its extra Configuration there is no R3 Block, and one
- * that is not the vector of the three Configuration is refused. */
+ * that is not the vector of the three Configuration is refused. compute(),
+ * called while another thread holds the Solver, waits for it. */
 
 /// a box LP whose R3 Block is a mirror of it
 
@@ -1096,13 +1183,16 @@ static ComputeConfig * read_cfg( const std::string & text )
  return( dynamic_cast< ComputeConfig * >( Configuration::deserialize( is ) ) );
  }
 
-static void test_R3BSolver( void )
+/// min x_0 - 2 x_1 , 0 <= x_0 <= 2 , -1 <= x_1 <= 1, whose R3 Block is a
+/// mirror of it; box gets its BoxConstraint
+
+static MirroredBlock * mirrored_box_LP( std::vector< BoxConstraint > * & box )
 {
  auto block = new MirroredBlock;
  block->add_static_variable( *kept( new std::vector< ColVariable >( 2 ) ) ,
 			     "x" );
  auto & x = x_of( block );
- auto box = kept( new std::vector< BoxConstraint >( 2 ) );
+ box = kept( new std::vector< BoxConstraint >( 2 ) );
  block->add_static_constraint( *box , "box" );
  const std::vector< double > lb = { 0 , -1 } , ub = { 2 , 1 };
  for( Index j = 0 ; j < 2 ; ++j ) {
@@ -1115,6 +1205,13 @@ static void test_R3BSolver( void )
 				      new LinearFunction( std::move( cp ) ) ) );
  obj->set_sense( Objective::eMin , eNoMod );
  block->set_objective( obj , eNoMod );
+ return( block );
+ }
+
+static void test_R3BSolver( void )
+{
+ std::vector< BoxConstraint > * box = nullptr;
+ auto block = mirrored_box_LP( box );
 
  // no extra Configuration: no R3 Block, nothing to compute
  auto slv = new R3BSolver();
@@ -1149,6 +1246,31 @@ static void test_R3BSolver( void )
  expect( equal( slv->get_lb() , -6 ) , "R3BSolver: after the change of a "
 	 "bound, lb = " + std::to_string( slv->get_lb() ) + ", expected -6" );
 
+ // compute() called by another thread while this one holds the Solver
+ // waits until it is given back, and then leaves the Solver free
+ {
+  std::atomic< bool > done = false;
+  int status = Solver::kError;
+  slv->lock();
+  std::thread t( [ & ]() {
+   status = slv->compute();
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+  const bool waited = ! done;
+  slv->unlock();
+  t.join();
+  expect( waited , "R3BSolver: compute() waits for the Solver" );
+  assert( status == Solver::kOK );
+  bool free = false;
+  std::thread u( [ & ]() {
+   if( ( free = slv->try_lock() ) )
+    slv->unlock();
+   } );
+  u.join();
+  expect( free , "R3BSolver: after compute() the Solver is not locked" );
+  }
+
  // a Relaxation only gives the lower bound, a Restriction the upper one
  slv->set_par( R3BSolver::intR3BKind , R3BSolver::kRelaxation );
  assert( equal( slv->get_lb() , -6 ) && ( slv->get_ub() == INF ) );
@@ -1170,6 +1292,85 @@ static void test_R3BSolver( void )
  delete block;
 
  std::cout << "R3BSolver: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/* The R3 Block is made while the original Block is read_lock()-ed by the
+ * R3BSolver: if another thread holds the Block, set_ComputeConfig() waits
+ * for it to be given back before copying it; if another entity of this
+ * thread holds it, the R3 Block cannot be made and std::runtime_error is
+ * thrown; if the identity of the R3BSolver holds it, nothing is taken and
+ * the R3 Block is made. */
+
+static void test_R3BSolver_lock( void )
+{
+ std::vector< BoxConstraint > * box = nullptr;
+ auto block = mirrored_box_LP( box );
+ auto slv = new R3BSolver();
+ block->register_Solver( slv );
+ auto cfg = read_cfg( r3bs_cfg );
+ assert( cfg );
+
+ // another thread holds the Block: the R3 Block waits for it
+ {
+  int other = 0;
+  std::atomic< bool > held = false , release = false , done = false;
+  std::thread w( [ & ]() {
+   const bool got = block->lock( & other );
+   held = true;
+   while( ! release )
+    std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+   if( got )
+    block->unlock( & other );
+   } );
+  while( ! held )
+   std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+  std::thread m( [ & ]() {
+   slv->set_ComputeConfig( cfg );
+   done = true;
+   } );
+  std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+  const bool waited = ( ! done ) && ( slv->get_R3B() == nullptr );
+  release = true;
+  w.join();
+  m.join();
+  expect( waited , "R3BSolver: the R3 Block waits for the Block held by "
+	  "another thread" );
+  assert( slv->get_R3B() && ( slv->compute() == Solver::kOK ) );
+  assert( equal( slv->get_lb() , -2 ) );
+  }
+
+ // another entity of this thread holds the Block: no R3 Block, and the
+ // Block is left as it was
+ {
+  int other = 0;
+  assert( block->lock( & other ) );
+  const bool refused = throws< std::runtime_error >( [ & ]() {
+   slv->set_ComputeConfig( cfg ); } );
+  const bool still = block->is_owned_by( & other );
+  block->unlock( & other );
+  expect( refused && ( slv->get_R3B() == nullptr ) , "R3BSolver: the R3 "
+	  "Block is made while the Block is held in this thread" );
+  expect( still , "R3BSolver: the lock of the Block is not left as found" );
+  }
+
+ // the identity of the R3BSolver holds the Block: the R3 Block is made
+ assert( block->lock( slv->id() ) );
+ slv->set_ComputeConfig( cfg );
+ const bool owned = block->is_owned_by( slv->id() );
+ block->unlock( slv->id() );
+ expect( slv->get_R3B() && owned , "R3BSolver: the R3 Block is not made "
+	 "under the lock of its own identity" );
+ assert( slv->compute() == Solver::kOK );
+ ( *box )[ 1 ].set_rhs( 3 );
+ assert( ( slv->compute() == Solver::kOK ) && equal( slv->get_lb() , -6 ) );
+
+ delete cfg;
+ block->unregister_Solver( slv );
+ delete slv;
+ delete block;
+
+ std::cout << "R3BSolver under the lock of the Block: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1491,6 +1692,113 @@ static void test_Solver_parameters( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A class that redefines some of the set_par() or get_*_par() of its base
+ * hides all the others, by index and by name, when it is the static type of
+ * the call, and a double may then be converted to the int of the version it
+ * redefines; each class below has all of them, as ThinComputeInterface. */
+
+using vint = std::vector< int >;
+using vdbl = std::vector< double >;
+using vstr = std::vector< std::string >;
+
+template< class T , class V >
+concept has_set_par = requires {
+ static_cast< void ( T::* )( Solver::idx_type , V ) >( & T::set_par );
+ static_cast< bool ( T::* )( const std::string & , V ) >( & T::set_par );
+ };
+
+template< class T >
+concept has_get_par = requires( const T & t , Solver::idx_type i ,
+				const std::string & n ) {
+ { t.get_int_par( i ) } -> std::same_as< int >;
+ { t.get_int_par( n ) } -> std::same_as< int >;
+ { t.get_dbl_par( i ) } -> std::same_as< double >;
+ { t.get_dbl_par( n ) } -> std::same_as< double >;
+ { t.get_str_par( n ) } -> std::same_as< const std::string & >;
+ { t.get_vint_par( n ) } -> std::same_as< const vint & >;
+ { t.get_vdbl_par( n ) } -> std::same_as< const vdbl & >;
+ { t.get_vstr_par( n ) } -> std::same_as< const vstr & >;
+ };
+
+template< class T >
+concept has_all_pars =
+ has_set_par< T , int > && has_set_par< T , double > &&
+ has_set_par< T , std::string && > &&
+ has_set_par< T , const std::string & > &&
+ has_set_par< T , vint && > && has_set_par< T , const vint & > &&
+ has_set_par< T , vdbl && > && has_set_par< T , const vdbl & > &&
+ has_set_par< T , vstr && > && has_set_par< T , const vstr & > &&
+ has_get_par< T >;
+
+static_assert( has_all_pars< Solver > );
+static_assert( has_all_pars< BoxSolver > );
+static_assert( has_all_pars< R3BSolver > );
+static_assert( has_all_pars< DQuadFunction > );
+static_assert( has_all_pars< PolyhedralFunction > );
+static_assert( has_all_pars< C05SumFunction > );
+static_assert( has_all_pars< LagBFunction > );
+static_assert( has_all_pars< BendersBFunction > );
+static_assert( has_all_pars< FRealObjective > );
+static_assert( has_all_pars< FRowConstraint > );
+
+/* On objects: a double reaches the version of the double also when the
+ * index is that of an int parameter of the class, which the int version of
+ * the class would take, and the versions by name are there. */
+
+static void test_parameter_overloads( void )
+{
+ using idx_type = Solver::idx_type;
+
+ BoxSolver box;
+ assert( box.set_par( "intPDSol" , 0 ) );
+ const idx_type pds = BoxSolver::intPDSol;
+ assert( pds < box.get_num_dbl_par() );
+ box.set_par( pds , 5.0 );
+ expect( box.get_int_par( "intPDSol" ) == 0 ,
+	 "BoxSolver::set_par( idx , double ) goes to the int version" );
+ assert( box.set_par( "dblRelAcc" , 1e-7 ) );
+
+ // intGPMaxSz > 0 makes the int version of DQuadFunction throw
+ DQuadFunction dq;
+ const idx_type gp = C05Function::intGPMaxSz;
+ assert( gp < dq.get_num_dbl_par() );
+ expect( ! throws< std::invalid_argument >( [ & ]() {
+	  dq.set_par( gp , 2.5 ); } ) ,
+	 "DQuadFunction::set_par( idx , double ) goes to the int version" );
+ assert( dq.set_par( "intGPMaxSz" , 0 ) );
+ assert( dq.get_int_par( "intGPMaxSz" ) == 0 );
+
+ // intPoolSides of LagBFunction, by index and by name, after the others
+ // and before intLastLagBFPar
+ LagBFunction lbf;
+ const idx_type ps = LagBFunction::intPoolSides;
+ static_assert( LagBFunction::intPoolSides ==
+		LagBFunction::intPoolQuadMem + 1 );
+ static_assert( LagBFunction::intLastLagBFPar ==
+		LagBFunction::intPoolSides + 1 );
+ expect( lbf.get_dflt_int_par( ps ) == 0 ,
+	 "LagBFunction: intPoolSides is not 0 by default" );
+ expect( lbf.get_int_par( ps ) == 0 ,
+	 "LagBFunction: intPoolSides does not start at its default" );
+ lbf.set_par( ps , 1 );
+ expect( lbf.get_int_par( ps ) == 1 ,
+	 "LagBFunction: intPoolSides is not kept by index" );
+ expect( lbf.get_int_par( "intPoolSides" ) == 1 ,
+	 "LagBFunction: intPoolSides is not read by name" );
+ expect( lbf.int_par_str2idx( "intPoolSides" ) == ps ,
+	 "LagBFunction: the name intPoolSides has a wrong index" );
+ expect( lbf.int_par_idx2str( ps ) == "intPoolSides" ,
+	 "LagBFunction: the index of intPoolSides has a wrong name" );
+ expect( lbf.int_par_idx2str( LagBFunction::intPoolQuadMem ) ==
+	 "intPoolQuadMem" , "LagBFunction: intPoolQuadMem has moved" );
+ assert( lbf.set_par( "intPoolSides" , 0 ) );
+ expect( lbf.get_int_par( ps ) == 0 ,
+	 "LagBFunction: intPoolSides is not kept by name" );
+
+ std::cout << "set_par() and get_*_par() overloads: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /// a FakeSolver that shows where it logs
 
 class LogProbe : public FakeSolver {
@@ -1540,6 +1848,120 @@ static void test_Solver_log_file( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A compute() of BoxSolver that throws (here, on a Block whose Objective
+ * has no sense) gives back the mutex of the Solver, which another thread
+ * can then take. */
+
+static void test_BoxSolver_throw_unlocks( void )
+{
+ auto block = block_with_x( 1 );
+ auto slv = new BoxSolver();
+ block->register_Solver( slv );
+
+ expect( throws< std::invalid_argument >( [ & ]() { slv->compute(); } ) ,
+	 "BoxSolver::compute() of a Block with no sense does not throw" );
+ bool taken = false;
+ std::thread probe( [ & ]() {
+  taken = slv->try_lock();
+  if( taken )
+   slv->unlock();
+  } );
+ probe.join();
+ expect( taken , "BoxSolver::compute() that throws leaves the Solver "
+	 "locked" );
+
+ block->unregister_Solver( slv );
+ delete slv;
+ delete block;
+ std::cout << "BoxSolver that throws: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+/// a Solver (or CDASolver) whose solution is x[ 0 ] = 1, and no dual
+
+template< class Base >
+class LockProbe : public Base {
+ public:
+ int compute( bool changedvars = true ) override { return( Base::kOK ); }
+
+ void get_var_solution( Configuration * solc = nullptr ) override {
+  x_of( Base::f_Block )[ 0 ].set_value( 1 );
+  }
+
+ void get_dual_solution( Configuration * solc = nullptr ) { }
+
+ [[nodiscard]] const std::string & private_name( void ) const override {
+  static const std::string name( "LockProbe" );
+  return( name );
+  }
+ };
+
+/*--------------------------------------------------------------------------*/
+/* get_Solution() of Solver and CDASolver locks the Block only if it is not
+ * the owner already, and then gives it back: a Block that the Solver owns
+ * stays owned by it, and a Block that another entity of the same thread
+ * owns, which lock() cannot take, makes it throw std::runtime_error and is
+ * left to that entity, instead of being unlock()-ed by a non-owner. */
+
+template< class Probe >
+static void check_get_Solution_lock( const std::string & what )
+{
+ auto block = block_with_x( 1 );
+ auto slv = new Probe();
+ block->register_Solver( slv );
+
+ // free: locked and given back
+ auto sol = slv->get_Solution();
+ expect( sol && equal( x_of( block )[ 0 ].get_value() , 1 ) ,
+	 what + "::get_Solution() of a free Block gives no solution" );
+ delete sol;
+ int other = 0;
+ expect( block->lock( & other ) ,
+	 what + "::get_Solution() leaves a free Block locked" );
+ block->unlock( & other );
+
+ // owned by the Solver: still owned afterwards
+ assert( block->lock( slv->id() ) );
+ sol = slv->get_Solution();
+ expect( sol , what + "::get_Solution() of an owned Block gives no solution" );
+ delete sol;
+ expect( block->is_owned_by( slv->id() ) ,
+	 what + "::get_Solution() unlocks a Block that its Solver owned" );
+ block->unlock( slv->id() );
+
+ // owned by another entity of this thread: lock() fails
+ assert( block->lock( & other ) );
+ bool refused = false;
+ try {
+  delete slv->get_Solution();
+  }
+ catch( std::runtime_error & ) {
+  refused = true;
+  }
+ catch( std::logic_error & e ) {
+  expect( false , what + "::get_Solution() unlocks a Block it does not "
+	  "own: " + e.what() );
+  }
+ expect( refused , what + "::get_Solution() of a Block it cannot lock "
+	 "does not throw std::runtime_error" );
+ expect( block->is_owned_by( & other ) ,
+	 what + "::get_Solution() takes the Block from its owner" );
+ if( block->is_owned_by( & other ) )
+  block->unlock( & other );
+
+ block->unregister_Solver( slv );
+ delete slv;
+ delete block;
+ }
+
+static void test_get_Solution_lock( void )
+{
+ check_get_Solution_lock< LockProbe< Solver > >( "Solver" );
+ check_get_Solution_lock< LockProbe< CDASolver > >( "CDASolver" );
+ std::cout << "get_Solution() and the lock of the Block: done" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( int argc , char ** argv )
 {
@@ -1547,6 +1969,7 @@ int main( int argc , char ** argv )
  test_DataMapping();
  test_Change();
  test_AbstractChange_fix();
+ test_AbstractChange_bounds();
  test_BoxSolver_LP();
  test_BoxSolver_QP();
  test_BoxSolver_duals();
@@ -1556,11 +1979,15 @@ int main( int argc , char ** argv )
  test_BoxSolver_not_separable();
  test_UpdateSolver();
  test_R3BSolver();
+ test_R3BSolver_lock();
  test_R3BSolver_dual();
  test_Solver_registration();
  test_Solver_Modification_queue();
  test_Solver_parameters();
+ test_parameter_overloads();
  test_Solver_log_file();
+ test_get_Solution_lock();
+ test_BoxSolver_throw_unlocks();
 
  while( ! given.empty() )
   given.pop_back();

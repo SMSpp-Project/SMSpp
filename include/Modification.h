@@ -426,7 +426,24 @@ class Modification {
   * direction. The bits are to be read through the static methods below
   * (is_physical(), may_shrink_region(), lower_bound_stays_valid(), ...)
   * rather than tested one by one, so that the encoding can change without
-  * anyone noticing. */
+  * anyone noticing.
+  *
+  * One more bit, eVariableOp, is never set in what a Modification changes: it
+  * only makes sense in what is read [see Solver::concerned_by()]. A
+  * VariableGroupMod says that a Variable, or a set of Variable, has just
+  * been added or removed, and holds all the Modification of the changes
+  * that this causes in the model, those of the linear rows as well as those
+  * of the quadratic, conic or any other Constraint and of the Objective. A
+  * reader that declares eVariableOp says that it takes the VariableGroupMod
+  * whole: if the Variable have been removed, being told that their columns
+  * are gone is enough for it, and it does not need to read the rest. Since
+  * a reader that does not read eModVarSet does not get the VariableGroupMod
+  * at all, eVariableOp implies it, and it is declared together with it. A
+  * :Block may leave out the Modification inside a VariableGroupMod of
+  * removed Variable only if all those listening to it declare eVariableOp
+  * [see Block::variable_ops_taken_whole()], so that a reader that does not
+  * keeps getting them. It is outside eModAll, which is "all the bits" of
+  * what a Modification changes. */
 
  using ModConcern = unsigned short int;
 
@@ -442,6 +459,7 @@ class Modification {
  static constexpr ModConcern eRegnGrow   =  512;  ///< region may grow
  static constexpr ModConcern eObjUp      = 1024;  ///< objective may increase
  static constexpr ModConcern eObjDown    = 2048;  ///< objective may decrease
+ static constexpr ModConcern eVariableOp = 4096;  ///< Variable ops whole
 
  static constexpr ModConcern eModAbst     =  254;  ///< all the abstract kinds
  static constexpr ModConcern eModAnything =  255;  ///< all the kinds
@@ -1098,11 +1116,18 @@ class GroupModification : public AModification {
  * some way to allow the individual Modification to be dispensed with in the
  * knowledge that the enclosing  VariableGroupMod is enough to convey all the
  * necessary information to all the :Solver being currently employed. This
- * should be a non-default behaviour for which currently no general mechanism
- * is provided, so it necessarily needs be :Block-specific. It is not clear
- * if this is general enough to make it effective or if a general mechanism
- * will have to be provided for it to work as intended, but for now we keep
- * it minimal. */
+ * is a non-default behaviour: a Solver that takes a VariableGroupMod whole
+ * declares Modification::eVariableOp in what it reads [see
+ * Solver::concerned_by()], and a :Block that issues a VariableGroupMod of
+ * removed Variable may leave out all the Modification of the Constraint
+ * (linear, quadratic, conic or other) and of the Objective that the removal
+ * causes if Block::variable_ops_taken_whole() says that all those listening
+ * to it declare the bit. One VariableGroupMod covers the whole set of
+ * Variable added or removed together [see vars()], not one of them at a
+ * time. Added Variable still carry the individual Modification, since they
+ * are where the coefficients of the new columns are read from; a reader
+ * that declares eVariableOp knows, however, that they are all the changes
+ * the addition causes, and may build the columns from them in one go. */
 
 class VariableGroupMod : public GroupModification {
 

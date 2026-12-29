@@ -413,6 +413,77 @@ static void test_BranchEstimator( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/// the rule: the strategies, the observations and the estimates
+
+static void test_BranchingRule( void )
+{
+ // ids 7, 3, 5 name the variables, the positions are 0, 1, 2
+ const std::vector< BranchCandidate > all = {
+  { 7 , 0.5 , 0.5 , 1 , 0 , 0 } , { 3 , 0.4 , 0.4 , 1 , 0 , 0 } ,
+  { 5 , 0.3 , 0.3 , 1 , 0 , 0 } };
+ const BranchingRule::Fixed fixed = []( void ) { return( 0.0 ); };
+
+ BranchingRule r;
+ auto cands = all;
+ expect( r.choose( cands , 10 , false , fixed , nullptr ) == 0 ,
+	 "choose: eMostFractional takes the first candidate" );
+
+ // strong branching on the first two, the second not evaluated "up"
+ r.set_strategy( BranchingRule::eStrongBranching );
+ r.set_strong_cands( 2 );
+ r.set_estimate( 1 );
+ std::vector< std::size_t > asked;
+ const BranchingRule::Evaluator kids = [ & ]( std::size_t i ) {
+  asked.push_back( i );
+  return( i == 0 ? std::array< double , 2 >{ 11 , 11 }
+	         : std::array< double , 2 >{ 14 , NaN } );
+  };
+ cands = all;
+ const auto c = r.choose( cands , 10 , false , fixed , kids );
+ expect( ( cands.size() == 2 ) && ( asked.size() == 2 ) && ( asked[ 0 ] == 0 )
+	 && ( asked[ 1 ] == 1 ) ,
+	 "choose: strong branching on the first intStrongCands, by position" );
+ expect( c == 0 , "choose: a child not evaluated is no improvement" );
+
+ // the observations went to the ids: 3 "down" only, 7 both ways
+ PseudoCosts pc;
+ pc.record( 7 , 0 , 0.5 , 1 );
+ pc.record( 7 , 1 , 0.5 , 1 );
+ pc.record( 3 , 0 , 0.4 , 4 );
+ const auto e = r.estimates( all , 3 , 10 , false , fixed );
+ const auto pe = pc.estimates( all , 1 , 10 , false );
+ expect( ( e.size() == 2 ) && equal( e[ 0 ] , pe[ 0 ] ) &&
+	 equal( e[ 1 ] , pe[ 1 ] ) ,
+	 "estimates: the pseudocosts of the observations of strong branching" );
+ expect( throws< std::logic_error >( [ & ] {
+	  r.estimates( all , 9 , 10 , false , fixed ); } ) ,
+	 "estimates: throws for an id that is no candidate" );
+
+ r.observe( 5 , 1 , 0.7 , 10 , 10.7 , false );
+ r.reset();
+ const auto e0 = r.estimates( all , 7 , 10 , false , fixed );
+ expect( equal( e0[ 0 ] , 10 ) && equal( e0[ 1 ] , 10 ) ,
+	 "reset: no pseudocost is left" );
+
+ r.set_strategy( BranchingRule::eOnline );
+ expect( throws< std::invalid_argument >( [ & ] {
+	  cands = all;
+	  r.choose( cands , 10 , false , fixed , kids ); } ) ,
+	 "choose: throws for eOnline" );
+ r.set_strategy( BranchingRule::eLearned );
+ expect( throws< std::invalid_argument >( [ & ] {
+	  cands = all;
+	  r.choose( cands , 10 , false , fixed , kids ); } ) ,
+	 "choose: throws for eLearned with no model" );
+ r.set_strategy( BranchingRule::eStrongBranching );
+ r.set_strong_cands( 0 );
+ expect( throws< std::invalid_argument >( [ & ] {
+	  cands = all;
+	  r.choose( cands , 10 , false , fixed , kids ); } ) ,
+	 "choose: throws for no candidate of strong branching" );
+ }
+
+/*--------------------------------------------------------------------------*/
 
 int main( void )
 {
@@ -422,6 +493,7 @@ int main( void )
  test_PseudoCosts();
  test_LearnedPseudoCosts();
  test_BranchEstimator();
+ test_BranchingRule();
 
  if( n_failures ) {
   std::cout << "BranchingRule_unit_test: " << n_failures

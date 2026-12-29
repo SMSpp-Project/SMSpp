@@ -46,6 +46,7 @@
 // standard C++ libraries (alphabetical order)
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -331,6 +332,86 @@ using KD_c_Vec_List_p_Const = const boost::multi_array< List_p_Const , K >;
 ///< c_Vec_List_p_Const< K > is a const K-D vector of lists of Constraint *
 
 /** @} end( group( Constraint_TYPES ) ) */
+
+/*--------------------------------------------------------------------------*/
+/// a scoped active lock on a std::atomic_flag
+/** The object spins on the std::atomic_flag until it sets it, and clears it
+ * when it is destroyed, unless unlock() has cleared it already, so that the
+ * flag is given back however the scope is left, also by an exception (say,
+ * the std::bad_alloc of a push_back()):
+ *
+ *     FlagLock lck( f_mod_lock );
+ *     v_mod.push_back( mod );
+ *     lck.unlock();  // or at the end of the scope
+ *
+ * The flags protecting short critical sections, such as the one of the
+ * queue of the Modification of a Solver, are meant to be taken this way. */
+
+class FlagLock {
+ public:
+  explicit FlagLock( std::atomic_flag & flag ) : f_flag( flag ) {
+   while( f_flag.test_and_set( std::memory_order_acquire ) )
+    ;
+   }
+
+  FlagLock( const FlagLock & ) = delete;
+  FlagLock & operator=( const FlagLock & ) = delete;
+
+  ~FlagLock() { unlock(); }
+
+  /// clears the flag, if it is still held
+  void unlock( void ) {
+   if( f_held ) {
+    f_flag.clear( std::memory_order_release );
+    f_held = false;
+    }
+   }
+
+ private:
+  std::atomic_flag & f_flag;  ///< the flag that is held
+  bool f_held = true;         ///< true until the flag is cleared
+ };
+
+/*--------------------------------------------------------------------------*/
+/// a global prefix of file names, set and read from any thread
+/** The prefix that Block, Configuration, Solution and State put before the
+ * name of the files they read and write [see Block::set_filename_prefix()]
+ * is held here. Each value set is kept, in a std::list that never shrinks
+ * and holds each value once, and the current one is published by an atomic
+ * pointer, so that the reference that get() returns stays valid and
+ * unchanged also if set() is called afterwards, from any thread; set() takes
+ * a std::mutex, get() takes nothing. The values set during a run are few, so
+ * that keeping them all costs nothing. */
+
+class FilenamePrefix {
+ public:
+  FilenamePrefix( void ) = default;
+
+  FilenamePrefix( const FilenamePrefix & ) = delete;
+  FilenamePrefix & operator=( const FilenamePrefix & ) = delete;
+
+  /// makes \p prefix the current prefix
+  void set( std::string && prefix ) {
+   std::lock_guard< std::mutex > guard( f_mutex );
+   auto it = std::find( v_values.begin() , v_values.end() , prefix );
+   if( it == v_values.end() ) {
+    v_values.push_back( std::move( prefix ) );
+    it = std::prev( v_values.end() );
+    }
+   p_current.store( & *it , std::memory_order_release );
+   }
+
+  /// the current prefix, valid for the whole life of the object
+  [[nodiscard]] const std::string & get( void ) const {
+   return( *p_current.load( std::memory_order_acquire ) );
+   }
+
+ private:
+  std::mutex f_mutex;                         ///< taken by set()
+  std::list< std::string > v_values{ "" };    ///< all the values set
+  std::atomic< const std::string * > p_current{ & v_values.front() };
+  ///< the current value, one of v_values
+ };
 
 } // end( namespace SMS_di_unipi_it )
 

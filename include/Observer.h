@@ -27,6 +27,7 @@
 /*--------------------------------------------------------------------------*/
 
 #include "Modification.h"
+#include "SMSTypedefs.h"
 
 #include <atomic>
 #include <limits>
@@ -670,15 +671,13 @@ class Observer {
  static ChnlName new_channel_name( void ) {
   ChnlName retval;
 
-  // try to acquire lock, spin on failure
-  while( f_ch_lock.test_and_set( std::memory_order_acquire ) )
-   ;
+  // the active lock is given back however the method is left, also by an
+  // exception (say, the std::bad_alloc of an insert())
+  FlagLock lck( f_ch_lock );
 
   if( v_free_chnl.empty() ) {
-   if( f_next_chnl >= max_channel_name ) {
-    f_ch_lock.clear( std::memory_order_release );
+   if( f_next_chnl >= max_channel_name )
     throw( std::logic_error( "Observer: max number of channels exhausted" ) );
-    }
    retval = f_next_chnl++;
    }
   else {
@@ -691,8 +690,6 @@ class Observer {
    retval = *rit;
    v_free_chnl.erase( std::next( rit ).base() );
    }
-  
-  f_ch_lock.clear( std::memory_order_release );  // release lock
 
   return( retval );
   }
@@ -701,43 +698,31 @@ class Observer {
  /// release an existing channel name to be available again
 
  static void release_channel_name( ChnlName chnl ) {
-  // try to acquire lock, spin on failure
-  while( f_ch_lock.test_and_set( std::memory_order_acquire ) )
-   ;
+  // the active lock is given back however the method is left, also by an
+  // exception (say, the std::bad_alloc of an insert())
+  FlagLock lck( f_ch_lock );
 
-  if( chnl >= f_next_chnl ) {
-   f_ch_lock.clear( std::memory_order_release );
+  if( chnl >= f_next_chnl )
    throw( std::invalid_argument( "Observer: wrong channel name" ) );
-   }
-  
+
   if( chnl == f_next_chnl - 1 ) {
    --f_next_chnl;
    #ifndef NDEBUG
-    if( ! f_next_chnl ) {
-     f_ch_lock.clear( std::memory_order_release );
+    if( ! f_next_chnl )
      throw( std::logic_error( "Observer: error in channels management" ) );
-     }
    #endif
-   if( v_free_chnl.empty() ) {
-    f_ch_lock.clear( std::memory_order_release );
-    return;
-    }
    for( auto rit = v_free_chnl.rbegin() ;
 	( rit != v_free_chnl.rend() ) && ( *rit == f_next_chnl - 1 ) ; ) {
     rit = decltype( rit )( v_free_chnl.erase( std::next( rit ).base() ) );
     --f_next_chnl;
     #ifndef NDEBUG
-     if( ! f_next_chnl ) {
-      f_ch_lock.clear( std::memory_order_release );
+     if( ! f_next_chnl )
       throw( std::logic_error( "Observer: error in channels management" ) );
-      }
     #endif
     }
    }
   else
    v_free_chnl.insert( chnl );
-  
-  f_ch_lock.clear( std::memory_order_release );  // release lock
   }
 
 /** @} ---------------------------------------------------------------------*/

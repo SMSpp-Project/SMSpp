@@ -82,6 +82,25 @@ int main( void )
  assert( ab->get_number_static_variables() == 1 );
  assert( ab->get_number_static_constraints() == 2 );
 
+ // a cone and its Modification, through the exports
+ {
+  SOConeConstraint c( nullptr , { & ( *x )[ 0 ] , & ( *x )[ 1 ] } );
+  assert( c.get_cone_kind() == ConeConstraint::eSOCone );
+  c.set_dual( std::vector< double >( { 1 , 0 } ) );
+  const VectorConeConstraint & v = c;
+  assert( v.get_dual().size() == 2 );
+  ConeConstraintMod m( & c , ConeConstraintMod::eChgConst );
+  assert( m.cone() == & c );
+  ConeConstraintModVarsAddd a( & c , {} , 0 );
+  ConeConstraintModVarsRngd r( & c , {} , { 0 , 0 } );
+  ConeConstraintModVarsSbst s( & c , {} , {} );
+  const ConeConstraintModVars & mv = a;
+  assert( mv.vars().empty() && r.vars().empty() && s.removed().empty() );
+  assert( RotatedSOConeConstraint::valid( 2 ) &&
+	  ExponentialConeConstraint::valid( 3 ) &&
+	  PowerConeConstraint::valid( 3 ) );
+  }
+
  // the factory, by classname
  std::unique_ptr< Block > fresh( Block::new_Block( "AbstractBlock" ) );
  assert( dynamic_cast< AbstractBlock * >( fresh.get() ) );

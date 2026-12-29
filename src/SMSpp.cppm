@@ -42,6 +42,7 @@ module;
 #include "QuadFunction.h"
 #include "R3BSolver.h"
 #include "RBlockConfig.h"
+#include "SMSFactoryDir.h"
 #include "SMSTerminate.h"
 #include "UpdateSolver.h"
 
@@ -76,6 +77,7 @@ export namespace SMSpp_di_unipi_it {
  // Block.h
  using SMSpp_di_unipi_it::Block;
  using SMSpp_di_unipi_it::BlockConfig;
+ using SMSpp_di_unipi_it::BlockLock;
  using SMSpp_di_unipi_it::BlockMod;
  using SMSpp_di_unipi_it::BlockModAD;
  using SMSpp_di_unipi_it::BlockModAdd;
@@ -104,6 +106,7 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::BranchCandidate;
  using SMSpp_di_unipi_it::BranchEstimator;
  using SMSpp_di_unipi_it::BranchingFeatures;
+ using SMSpp_di_unipi_it::BranchingRule;
  using SMSpp_di_unipi_it::LearnedBranching;
  using SMSpp_di_unipi_it::LearnedPseudoCosts;
  using SMSpp_di_unipi_it::PseudoCosts;
@@ -151,6 +154,19 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::ColVariableSolution;
  using SMSpp_di_unipi_it::Vec_ColVariableSolution;
  using SMSpp_di_unipi_it::c_Vec_ColVariableSolution;
+
+ // ConeConstraint.h
+ using SMSpp_di_unipi_it::ConeConstraint;
+ using SMSpp_di_unipi_it::ConeConstraintMod;
+ using SMSpp_di_unipi_it::ConeConstraintModVars;
+ using SMSpp_di_unipi_it::ConeConstraintModVarsAddd;
+ using SMSpp_di_unipi_it::ConeConstraintModVarsRngd;
+ using SMSpp_di_unipi_it::ConeConstraintModVarsSbst;
+ using SMSpp_di_unipi_it::ExponentialConeConstraint;
+ using SMSpp_di_unipi_it::PowerConeConstraint;
+ using SMSpp_di_unipi_it::RotatedSOConeConstraint;
+ using SMSpp_di_unipi_it::SOConeConstraint;
+ using SMSpp_di_unipi_it::VectorConeConstraint;
 
  // Configuration.h
  using SMSpp_di_unipi_it::Configuration;
@@ -232,9 +248,11 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::MasterProblemBlock;
  using SMSpp_di_unipi_it::MasterProblemLowerBoundMod;
  using SMSpp_di_unipi_it::MasterProblemMod;
+ using SMSpp_di_unipi_it::MasterProblemModelValueSolver;
  using SMSpp_di_unipi_it::MasterProblemParamMod;
  using SMSpp_di_unipi_it::MasterProblemRngdMod;
  using SMSpp_di_unipi_it::MasterProblemSbstMod;
+ using SMSpp_di_unipi_it::MasterProblemSensitivitySolver;
 
  // Modification.h
  using SMSpp_di_unipi_it::AModification;
@@ -320,7 +338,23 @@ export namespace SMSpp_di_unipi_it {
  // SMSFactory.h
  using SMSpp_di_unipi_it::SMSpp_classname_normalise;
  using SMSpp_di_unipi_it::SMSpp_factory_mutex;
+ using SMSpp_di_unipi_it::SMSpp_factory_names;
+ using SMSpp_di_unipi_it::SMSpp_find_in_factory;
+ using SMSpp_di_unipi_it::SMSpp_find_or_load;
+ using SMSpp_di_unipi_it::SMSpp_is_usable;
+ using SMSpp_di_unipi_it::SMSpp_library_function;
+ using SMSpp_di_unipi_it::SMSpp_library_symbol;
+ using SMSpp_di_unipi_it::SMSpp_load_library;
  using SMSpp_di_unipi_it::SMSpp_load_plugin;
+ using SMSpp_di_unipi_it::SMSpp_record_class;
+ using SMSpp_di_unipi_it::SMSpp_recorded_classes;
+ using SMSpp_di_unipi_it::SMSpp_resolve_class;
+ using SMSpp_di_unipi_it::SMSpp_set_usable;
+
+ // SMSFactoryDir.h
+ using SMSpp_di_unipi_it::SMSpp_dir_closing_command;
+ using SMSpp_di_unipi_it::SMSpp_dir_open_to_others;
+ using SMSpp_di_unipi_it::SMSpp_dir_replaced_through;
 
  // SMSStreams.h
  using SMSpp_di_unipi_it::eatcomments;
@@ -333,6 +367,8 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::smspp_terminate;
 
  // SMSTypedefs.h
+ using SMSpp_di_unipi_it::FilenamePrefix;
+ using SMSpp_di_unipi_it::FlagLock;
  using SMSpp_di_unipi_it::Inf;
  using SMSpp_di_unipi_it::KD_Vec_List_p_Const;
  using SMSpp_di_unipi_it::KD_Vec_List_p_Var;
@@ -377,6 +413,7 @@ export namespace SMSpp_di_unipi_it {
 
  // SMSnetCDF.h
  using SMSpp_di_unipi_it::NcDeferredPuts;
+ using SMSpp_di_unipi_it::NcLock;
  using SMSpp_di_unipi_it::NcMemFile;
  using SMSpp_di_unipi_it::_nc_read_type;
  using SMSpp_di_unipi_it::check_dimensions;
@@ -458,10 +495,12 @@ export namespace SMSpp_di_unipi_it {
 
   // BlockInspection.h
   using SMSpp_di_unipi_it::inspection::Index;
+  using SMSpp_di_unipi_it::inspection::cone_kind_of;
   using SMSpp_di_unipi_it::inspection::describe_groups;
   using SMSpp_di_unipi_it::inspection::element_at;
   using SMSpp_di_unipi_it::inspection::fill_ComputeConfig_Constraint;
   using SMSpp_di_unipi_it::inspection::for_each_concrete;
+  using SMSpp_di_unipi_it::inspection::for_each_cone;
   using SMSpp_di_unipi_it::inspection::for_each_named_as;
   using SMSpp_di_unipi_it::inspection::for_each_named_as_any_of;
   using SMSpp_di_unipi_it::inspection::get_Constraint;

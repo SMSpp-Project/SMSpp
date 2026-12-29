@@ -14,8 +14,9 @@
  * a GroupModification (nested, forced, empty, emptied, discarded, and
  * hijacking the default channel), over the path of a Modification from a
  * sub-Block to the Solver of its father, also for a sub-Block constructed
- * while the Solver is registered, and over the mapping of the Modification
- * to another Block, a mirror among them.
+ * while the Solver is registered, and for one borrowed by a Block that is not
+ * its father, and over the mapping of the Modification to another Block, a
+ * mirror among them.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -34,6 +35,7 @@
 #include "LinearFunction.h"
 #include "UpdateSolver.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <list>
 #include <memory>
@@ -1212,6 +1214,60 @@ static void test_nested_channels( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* A Block deleted with a nested channel still open deletes the whole tree
+ * of the channel, once: the outermost GroupModification, which owns the
+ * nested ones, and not the innermost one, which its father owns. */
+
+namespace {
+struct CountedGroup : GroupModification {
+ static inline int live = 0;
+ CountedGroup( void ) { ++live; }
+ ~CountedGroup() override { --live; }
+ };
+}
+
+static void test_open_nested_channel_deleted( void )
+{
+ auto block = new AbstractBlock;
+ const auto ch = block->open_channel( 0 , new CountedGroup );
+ block->open_channel( ch , new CountedGroup );
+ block->open_channel( ch , new CountedGroup );
+ assert( CountedGroup::live == 3 );
+ delete block;
+ if( CountedGroup::live != 0 ) {
+  std::cout << "open nested channel deleted with its Block: "
+	    << CountedGroup::live << " GroupModification left" << std::endl;
+  std::exit( 1 );
+  }
+ std::cout << "open nested channel deleted with its Block: OK"
+	   << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/* A Block destroyed with a channel still open, nested or not, gives back
+ * its name: more Blocks than there are names can each open one. */
+
+static void test_open_channel_name_released( void )
+{
+ bool ok = true;
+ try {
+  for( Observer::ChnlName i = 0 ; i <= Observer::max_channel_name ; ++i ) {
+   auto block = new AbstractBlock;
+   block->open_channel( block->open_channel() );
+   delete block;
+   }
+  }
+ catch( std::logic_error & ) {
+  ok = false;
+  }
+ expect( ok , "name of a channel open in a destroyed Block given back" );
+ std::cout << "name of an open channel released with its Block: "
+	   << ( ok ? "OK" : "FAILED" ) << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* close_channel( ch , true ) at depth 3 ships the outermost
  * GroupModification of the channel, the one with no father that holds the
  * whole tree, and closes the channel. */
@@ -1809,6 +1865,51 @@ static void test_map_Modifications( void )
 
 /*--------------------------------------------------------------------------*/
 
+/* map_back_Modification() of a Block whose own map is the default takes a
+ * Modification of a sub-Block of the R3 Block to the sub-Block of the Block
+ * in the same position, with the sub-Block of the R3 Block as its R3 Block;
+ * one of the R3 Block itself, or of a Block that is not among its
+ * sub-Block, is not mapped [see Block::map_back_Modification()]. */
+
+static void test_map_back_to_a_sub_Block( void )
+{
+ AbstractBlock orig;
+ auto first = new AbstractBlock( & orig );
+ auto mapping = new MappingBlock;
+ orig.add_nested_Block( first );
+ orig.add_nested_Block( mapping );
+
+ AbstractBlock r3b;
+ auto r3first = new AbstractBlock( & r3b );
+ auto r3second = new AbstractBlock( & r3b );
+ r3b.add_nested_Block( r3first );
+ r3b.add_nested_Block( r3second );
+
+ auto mod = std::make_shared< NBModification >( r3second );
+ mapping->mapped = { mod.get() };
+ expect( orig.map_back_Modification( & r3b , mod.get() ) ,
+	 "map_back_Modification() does not map a Modification of a "
+	 "sub-Block of the R3 Block" );
+ expect( ( mapping->asked.size() == 1 ) &&
+	 ( mapping->asked[ 0 ] == mod.get() ) ,
+	 "map_back_Modification() does not ask the sub-Block in the same "
+	 "position" );
+
+ auto own = std::make_shared< NBModification >( & r3b );
+ AbstractBlock other;
+ auto stray = std::make_shared< NBModification >( & other );
+ expect( ( ! orig.map_back_Modification( & r3b , own.get() ) ) &&
+	 ( ! orig.map_back_Modification( & r3b , stray.get() ) ) ,
+	 "map_back_Modification() maps a Modification of the R3 Block "
+	 "itself, or of a Block not in it" );
+ expect( mapping->asked.size() == 1 , "map_back_Modification() asks a "
+	 "sub-Block for a Modification that is not of its counterpart" );
+
+ std::cout << "map_back_Modification() to a sub-Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /* The mirror of a Block kept in sync by an UpdateSolver is changed issuing
  * the Modification that the UpdateSolver asks for, which reach a Solver
  * registered to the mirror [see Block::map_forward_Modification()]. */
@@ -1845,6 +1946,67 @@ static void test_Modification_to_a_mirror( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* A sub-Block borrowed by a Block that is not its father, i.e., among the
+ * sub-Block of the latter but with its own father, as the
+ * TwoStageStochasticBlock of a ScenarioReductionBlock: when no one listens
+ * to the borrower any longer, the borrowed sub-Block stays listened to by
+ * its father, and its Modification still reach the Solver of the latter.
+ * Both ways are checked: the last Solver of the borrower unregistered, and
+ * the one of the father of the borrower. */
+
+static void test_borrowed_sub_Block( void )
+{
+ auto father = new AbstractBlock;
+ auto son = new AbstractBlock( father );
+ father->add_nested_Block( son );
+ auto s = kept( new std::vector< ColVariable >( 1 ) );
+ son->add_static_variable( *s , "s" );
+ auto & v = ( *s )[ 0 ];
+ auto fslv = new FakeSolver();
+ father->register_Solver( fslv );
+ auto & fmods = fslv->get_Modification_list();
+
+ auto top = new AbstractBlock;
+ auto borrower = new AbstractBlock( top );
+ top->add_nested_Block( borrower );
+ borrower->access_nested_Blocks().push_back( son );  // not its father
+ assert( son->get_f_Block() == father );
+
+ auto bslv = new FakeSolver();
+ borrower->register_Solver( bslv );
+ borrower->unregister_Solver( bslv , true );
+ expect( son->anyone_there() , "a borrowed sub-Block is not listened to "
+	 "after the last Solver of the borrower goes, while its father has "
+	 "one" );
+ fmods.clear();
+ v.is_fixed( true , eNoBlck );
+ expect( fmods.size() == 1 , "the Modification of a borrowed sub-Block "
+	 "do not reach the Solver of its father after the last Solver of the "
+	 "borrower goes" );
+
+ auto tslv = new FakeSolver();
+ top->register_Solver( tslv );
+ top->unregister_Solver( tslv , true );
+ expect( son->anyone_there() , "a borrowed sub-Block is not listened to "
+	 "after the Solver of the father of the borrower goes, while its "
+	 "father has one" );
+ fmods.clear();
+ v.is_fixed( false , eNoBlck );
+ expect( fmods.size() == 1 , "the Modification of a borrowed sub-Block "
+	 "do not reach the Solver of its father after the Solver of the "
+	 "father of the borrower goes" );
+
+ // with no Solver of its father either, no one listens to it
+ father->unregister_Solvers( true );
+ assert( ! son->anyone_there() );
+
+ borrower->access_nested_Blocks().clear();  // given back before deleting
+ delete top;
+ delete father;
+ std::cout << "borrowed sub-Block: OK" << std::endl;
+ }
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------------- MAIN ---------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1864,6 +2026,8 @@ int main( void )
  test_modes_and_listening();
  test_channel();
  test_nested_channels();
+ test_open_nested_channel_deleted();
+ test_open_channel_name_released();
  test_forced_close();
  test_empty_channel();
  test_default_channel();
@@ -1871,7 +2035,9 @@ int main( void )
  test_sub_Block();
  test_sub_Block_of_set_Block();
  test_map_Modifications();
+ test_map_back_to_a_sub_Block();
  test_Modification_to_a_mirror();
+ test_borrowed_sub_Block();
 
  while( ! given.empty() )
   given.pop_back();

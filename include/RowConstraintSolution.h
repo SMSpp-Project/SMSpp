@@ -81,7 +81,34 @@ namespace SMSpp_di_unipi_it
  * Conversely, this may not necessarily play well with Block that rely on
  * a "physical representation" of the solution information, since the
  * information saved here may not be enough to fully reconstruct it
- * (although it well may). */
+ * (although it well may).
+ *
+ * A group of the cones of vectors of the core [see VectorConeConstraint] keeps
+ * its slot among the groups, with k values per cone instead of one: its values
+ * are the duals of its cones one after the other, and its offsets [see
+ * get_static_cone_offsets()] say where each cone starts, the last one being
+ * the number of values (k may differ from cone to cone). A static group has
+ * one vector of offsets, a dynamic group one per cell. Each group also has its
+ * kind [see get_static_cone_kinds()], -1 for a group of RowConstraint and the
+ * ConeConstraint::cone_kind of its cones otherwise [see
+ * inspection::cone_kind_of()], read from the type of the group (hence known
+ * also for an empty one) if the cones are exactly of a class of the core. A
+ * static group of a class derived from one is taken as well, its kind read
+ * from its first cone; an empty such group, whose type says nothing, and the
+ * cells of a dynamic group of such a class, which cannot be walked without
+ * their type, are refused with std::logic_error, as a group of an unknown type
+ * is. write() compares the kind of every group with that of the Block, the
+ * offsets of a static group exactly and those of a dynamic cell on the cones
+ * held by both, and throws std::logic_error on a difference, while read()
+ * re-initializes this Solution from the Block on it; a dynamic cell of cones
+ * is padded as one of rows is, the cones beyond the stored ones getting a zero
+ * dual. The kinds and offsets are serialized only if some group is of cones,
+ * as StaticConeKinds and DynamicConeKinds (int, over NumberStaticGroups and
+ * NumberDynamicGroups) and StaticConeOffsets / StaticConeOffsetsStart and
+ * DynamicConeOffsets / DynamicConeOffsetsStart (int, one vector per static
+ * group and per dynamic cell, as StaticDuals and DynamicDuals), so that a
+ * Solution with no cone is written as before, and a file without them has no
+ * group of cones. */
 
 class RowConstraintSolution : public Solution {
 
@@ -226,7 +253,10 @@ public:
   * Solution. The Solution provided as argument must have the same structure
   * as this Solution. If the dual value associated with a RowConstraint is "v"
   * in this Solution and "v2" in the Solution provided as argument, then it
-  * will become "v + multiplier * v2" in this Solution. */
+  * will become "v + multiplier * v2" in this Solution. The structure is
+  * checked on the whole tree of nested Solutions before any value is
+  * changed: if it differs, std::logic_error is thrown and this Solution is
+  * as it was. */
 
  virtual void sum( const Solution * solution , double multiplier ) override;
 
@@ -242,7 +272,8 @@ public:
   * the dual values of its RowConstraint in storage order: for a
   * boost::multi_array this is the order of its data(), and for a group whose
   * cells are std::vector it is cell by cell. The group may hold the
-  * RowConstraint or pointers to them. */
+  * RowConstraint or pointers to them. A group of ConeConstraint has k
+  * values per cone, where get_static_cone_offsets() says. */
 
  const std::vector< std::vector< double > > &
  get_static_constraint_dual_values( void ) const {
@@ -257,11 +288,51 @@ public:
   * one std::vector of double per cell of its grid, in storage order, holding
   * the dual values of the RowConstraint of the std::list of that cell in list
   * order. The vector of a cell may be longer than the list, if the list was
-  * longer when the values were read. */
+  * longer when the values were read. A group of ConeConstraint has k values
+  * per cone, where get_dynamic_cone_offsets() says. */
 
  const std::vector< std::vector< std::vector< double > > > &
  get_dynamic_constraint_dual_values( void ) const {
   return( dynamic_constraint_dual_values );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns the kind of each group of static Constraint
+ /** -1 for a group of RowConstraint, the ConeConstraint::cone_kind of its
+  * cones for a group of ConeConstraint; empty, or shorter than the number
+  * of groups, means -1 for the groups not there. */
+
+ const std::vector< int > & get_static_cone_kinds( void ) const {
+  return( static_cone_kinds );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns the kind of each group of dynamic Constraint
+ /** As get_static_cone_kinds(), for the dynamic groups. */
+
+ const std::vector< int > & get_dynamic_cone_kinds( void ) const {
+  return( dynamic_cone_kinds );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns the offsets of the cones of each group of static Constraint
+ /** For a group of ConeConstraint, the position in its values of the first
+  * dual of each cone, and one past the last; empty for a group of
+  * RowConstraint (and for a group of cones read as nothing, meaning no
+  * cone). */
+
+ const std::vector< std::vector< int > > &
+ get_static_cone_offsets( void ) const {
+  return( static_cone_offsets );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// returns the offsets of the cones of each cell of each dynamic group
+ /** As get_static_cone_offsets(), with one vector per cell. */
+
+ const std::vector< std::vector< std::vector< int > > > &
+ get_dynamic_cone_offsets( void ) const {
+  return( dynamic_cone_offsets );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -299,6 +370,20 @@ protected:
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- PROTECTED METHODS -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// throws std::logic_error if \p other cannot be summed to this Solution
+ /** All that sum() checks, at this level and in every nested Solution,
+  * changing nothing; an empty Solution takes any \p other. */
+
+ void check_sum( const RowConstraintSolution & other ) const;
+
+/*--------------------------------------------------------------------------*/
+
+ /// adds \p multiplier times \p other, which check_sum() has accepted
+
+ void add( const RowConstraintSolution & other , double multiplier );
+
 /*--------------------------------------------------------------------------*/
 
  /// reads (if read) or writes the dual values of the static Constraint
@@ -381,6 +466,18 @@ protected:
  std::vector< std::vector< std::vector< double > > >
   dynamic_constraint_dual_values;
  ///< the dual values of the dynamic Constraint, one vector per cell per group
+
+ std::vector< int > static_cone_kinds;
+ ///< the kind of each static group, -1 for one of RowConstraint
+
+ std::vector< int > dynamic_cone_kinds;
+ ///< the kind of each dynamic group, -1 for one of RowConstraint
+
+ std::vector< std::vector< int > > static_cone_offsets;
+ ///< the offsets of the cones of each static group
+
+ std::vector< std::vector< std::vector< int > > > dynamic_cone_offsets;
+ ///< the offsets of the cones of each cell of each dynamic group
 
  Vec_RowConstraintSolution nested_solutions;
  ///< vector of RowConstraintSolutions of the nested Blocks

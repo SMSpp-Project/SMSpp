@@ -25,6 +25,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -973,6 +975,32 @@ void SMSpp_di_unipi_it::read_stacked(
  }
 
 /*--------------------------------------------------------------------------*/
+/*----------------------- METHODS of NcDeferredPuts ------------------------*/
+/*--------------------------------------------------------------------------*/
+
+int & NcDeferredPuts::depth( void )
+{
+ thread_local int d = 0;
+ return( d );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::function< void( void ) > > & NcDeferredPuts::queue( void )
+{
+ thread_local std::vector< std::function< void( void ) > > q;
+ return( q );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+std::recursive_mutex & NcLock::mutex( void )
+{
+ static std::recursive_mutex m;
+ return( m );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*-------------------------- METHODS of NcMemFile --------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1021,6 +1049,20 @@ NcMemFile::NcMemFile( std::span< const unsigned char > image )
  throw( std::logic_error( "NcMemFile::NcMemFile: in-memory files need "
 			  "netCDF-C 4.6.2 or later" ) );
 #endif
+ }
+
+/*--------------------------------------------------------------------------*/
+
+NcMemFile::~NcMemFile()
+{
+ // closed here, while f_lock is still held, rather than by the destructor
+ // of netCDF::NcFile, which comes after that of f_lock
+ try {
+  netCDF::NcFile::close();
+  }
+ catch( netCDF::exceptions::NcException & e ) {
+  std::cerr << e.what() << std::endl;
+  }
  }
 
 /*--------------------------------------------------------------------------*/

@@ -82,7 +82,7 @@ void PolyhedralFunction::deserialize( const netCDF::NcGroup & group ,
    throw( std::invalid_argument(
     "A col size in netCDF::NcGroup does not match with active variable" ) );
 
- MultiVector tA;
+ MultiVector tA , tD;
  RealVector tb;
  BoolVector tvert;
 
@@ -116,6 +116,33 @@ void PolyhedralFunction::deserialize( const netCDF::NcGroup & group ,
    }
   }
 
+ // read the optional matrix of coefficients of the parameter
+ // variables; both entries are absent if the PolyhedralFunction
+ // does not depend on parameter variables
+ auto np = group.getDim( "PolyFunction_NumPar" );
+ auto ncdD = group.getVar( "PolyFunction_D" );
+
+ if( np.isNull() != ncdD.isNull() )
+  throw( std::logic_error(
+    "PolyFunction_NumPar and PolyFunction_D must be provided together" ) );
+
+ if( ! ncdD.isNull() ) {
+  const auto npar = np.getSize();
+
+  // check that D is a matrix with the same number of rows as A
+  // and as many columns as specified by PolyFunction_NumPar
+  if( tA.empty() || ( ! npar ) || ( ncdD.getDimCount() != 2 ) ||
+      ( ncdD.getDim( 0 ) != nr ) || ( ncdD.getDim( 1 ) != np ) )
+   throw( std::logic_error( "invalid dimensions of PolyFunction_D" ) );
+
+  // retrieve the coefficients of the parameter variables
+  tD.resize( tA.size() );
+  for( Index i = 0 ; i < tD.size() ; ++i ) {
+   tD[ i ].resize( npar );
+   ncdD.getVar( { i , 0 } , { 1 , npar } , tD[ i ].data() );
+  }
+ }
+
  bool cnvx = true;
  auto sgn = group.getDim( "PolyFunction_sign" );
  if( ! sgn.isNull() )
@@ -128,26 +155,35 @@ void PolyhedralFunction::deserialize( const netCDF::NcGroup & group ,
  else
   nclb.getVar( & bound );
 
+ // tb contains the parameter-independent constant terms. The
+ // effective ones are computed by set_PolyhedralFunction() if
+ // the parameter variables have already been provided
  set_PolyhedralFunction( std::move( tA ) , std::move( tb ) , bound , cnvx ,
-			 issueMod , std::move( tvert ) );
+			 issueMod , std::move( tvert ) , std::move( tD ) );
 
  }  // end( PolyhedralFunction::deserialize )
 
 /*--------------------------------------------------------------------------*/
 
-std::vector< std::string > PolyhedralFunction::expected_dims( void ) const {
- static const std::vector< std::string > ed =
- { "PolyFunction_NumVar" , "PolyFunction_NumRow" , "PolyFunction_sign" };
+std::vector< std::string > PolyhedralFunction::expected_dims( void ) const
+{
+ static const std::vector< std::string > ed = { "PolyFunction_NumVar" ,
+						"PolyFunction_NumRow" ,
+						"PolyFunction_sign" ,
+						"PolyFunction_NumPar" };
 
  return( ed );
  }
 
 /*--------------------------------------------------------------------------*/
 
-std::vector< std::string > PolyhedralFunction::expected_vars( void ) const {
- static const std::vector< std::string > ev =
- { "PolyFunction_A" , "PolyFunction_b" , "PolyFunction_Vert" ,
-   "PolyFunction_lb" };
+std::vector< std::string > PolyhedralFunction::expected_vars( void ) const
+{
+ static const std::vector< std::string > ev = {
+  "PolyFunction_A" , "PolyFunction_b" , "PolyFunction_Vert" ,
+  "PolyFunction_lb" ,
+  "PolyFunction_D"
+  };
 
  return( ev );
  }
@@ -178,7 +214,16 @@ void PolyhedralFunction::set_variables( VarVector && x )
 				   " ] and x[ "
 				   + std::to_string( sorted[ i + 1 ] ) + " ]"
 				   ) );
-   }
+  }
+
+ // check that no active variable is also a parameter variable
+ if( ! v_p.empty() )
+  for( Index i = 0 ; i < x.size() ; ++i )
+   if( std::find( v_p.begin() , v_p.end() , x[ i ] ) != v_p.end() )
+    throw( std::invalid_argument( "PolyhedralFunction::set_variables: "
+				  "ColVariable in x[ " +
+				  std::to_string( i ) +
+				  " ] is already a parameter variable" ) );
  #endif
 
  v_x = std::move( x );
@@ -189,11 +234,70 @@ void PolyhedralFunction::set_variables( VarVector && x )
  }  // end( PolyhedralFunction::set_variables )
 
 /*--------------------------------------------------------------------------*/
+
+void PolyhedralFunction::set_parameter_variables( VarVector && p )
+{
+ if( ( ! v_D.empty() ) && ( v_D[ 0 ].size() != p.size() ) )
+  throw( std::logic_error(
+    "PolyhedralFunction::set_parameter_variables: wrong p.size()" ) );
+
+ for( const auto & pi : p )
+  if( ! pi )
+   throw( std::invalid_argument(
+     "PolyhedralFunction::set_parameter_variables: null pointer" ) );
+
+ #ifndef NDEBUG
+ // check that all the parameter variables are distinct
+ if( p.size() > 1 ) {
+  std::vector< Index > sorted( p.size() );
+  std::iota( sorted.begin() , sorted.end() , 0 );
+  std::sort( sorted.begin() , sorted.end() , [ &p ]( Index i , Index j ) {
+   return( std::less< ColVariable * >{}( p[ i ] , p[ j ] ) );
+   } );
+
+  for( Index i = 0 ; i < p.size() - 1 ; ++i )
+   if( p[ sorted[ i ] ] == p[ sorted[ i + 1 ] ] )
+    throw(
+      std::invalid_argument( "PolyhedralFunction::set_parameter_variables: "
+			     "repeated ColVariable in p[ " +
+			     std::to_string( sorted[ i ] ) + " ] and p[ " +
+			     std::to_string( sorted[ i + 1 ] ) + " ]" ) );
+  }
+
+ // check that no parameter variable is also an active variable
+ for( Index i = 0 ; i < p.size() ; ++i )
+  if( std::find( v_x.begin() , v_x.end() , p[ i ] ) != v_x.end() )
+   throw( std::invalid_argument(
+     "PolyhedralFunction::set_parameter_variables: "
+     "ColVariable in p[ " +
+     std::to_string( i ) + " ] is already an active variable" ) );
+ #endif
+
+ v_p = std::move( p );
+
+ // update the constant terms if D has already been defined
+ if( ! v_D.empty() )
+  update_from_parameters( eNoMod );
+
+ f_next = 0;
+ set_f_uncomputed();
+
+ }  // end( PolyhedralFunction::set_parameter_variables )
+
+/*--------------------------------------------------------------------------*/
+
+/*--------------------------------------------------------------------------*/
 /*-------- METHODS DESCRIBING THE BEHAVIOR OF THE PolyhedralFunction -------*/
 /*--------------------------------------------------------------------------*/
 
 int PolyhedralFunction::compute( bool changedvars )
 {
+ // if D has been provided, the corresponding parameter variables
+ // must also have been provided before evaluating the function
+ if( ( ! v_D.empty() ) && ( v_p.size() != v_D[ 0 ].size() ) )
+  throw( std::logic_error( "PolyhedralFunction::compute: "
+			   "inconsistent number of parameter variables" ) );
+
  if( ( ! changedvars ) && is_f_computed() )
   return( kOK );      //  nothing changed since last call, nothing to do
 
@@ -844,8 +948,22 @@ void PolyhedralFunction::serialize( netCDF::NcGroup & group ) const
   for( Index i = 0 ; i < get_nrows() ; ++i )
    ncdA.putVar( { i , 0 } , { 1 , nvar } , v_A[ i ].data() );
 
-  ( group.addVar( "PolyFunction_b" , netCDF::NcDouble() , nr ) ).putVar(
-				      { 0 } , { get_nrows() } , v_b.data() );
+  // store the parameter-independent constants, also when the
+  // effective constants already include the contribution of D p
+  ( group.addVar( "PolyFunction_b" , netCDF::NcDouble() , nr ) )
+    .putVar( { 0 } , { get_nrows() } , get_bbar().data() );
+
+  // D may have been provided before the parameter Variable
+  if( ( ! v_D.empty() ) && ( ! v_D.front().empty() ) ) {
+   const auto npar = v_D.front().size();
+
+   auto np = group.addDim( "PolyFunction_NumPar" , npar );
+   auto ncdD =
+     group.addVar( "PolyFunction_D" , netCDF::NcDouble() , { nr , np } );
+
+   for( Index i = 0 ; i < get_nrows() ; ++i )
+    ncdD.putVar( { i , 0 } , { 1 , npar } , v_D[ i ].data() );
+   }
 
   // which rows are vertical, only written if any is
   if( f_n_vert ) {
@@ -1037,7 +1155,7 @@ void PolyhedralFunction::serialize_State( netCDF::NcGroup & group ,
 void PolyhedralFunction::map_active( c_Vec_p_Var & vars , Subset & map ,
 				     bool ordered ) const
 {
- if( ! v_x.size() )
+ if( vars.empty() )
   return;
 
  if( map.size() < vars.size() )
@@ -1047,7 +1165,7 @@ void PolyhedralFunction::map_active( c_Vec_p_Var & vars , Subset & map ,
   Index found = 0;
   for( Index i = 0 ; i < v_x.size() ; ++i ) {
    auto itvi = std::lower_bound( vars.begin() , vars.end() , v_x[ i ] );
-   if( itvi != vars.end() ) {
+   if( ( itvi != vars.end() ) && ( *itvi == v_x[ i ] ) ) {
     map[ std::distance( vars.begin() , itvi ) ] = i;
     ++found;
     }
@@ -1072,12 +1190,9 @@ void PolyhedralFunction::map_active( c_Vec_p_Var & vars , Subset & map ,
 /*------------- METHODS FOR MODIFYING THE PolyhedralFunction ---------------*/
 /*--------------------------------------------------------------------------*/
 
-void PolyhedralFunction::set_PolyhedralFunction( MultiVector && A ,
-						 RealVector && b ,
-						 FunctionValue bound ,
-						 bool is_convex ,
-						 ModParam issueMod ,
-						 BoolVector && is_vert )
+void PolyhedralFunction::set_PolyhedralFunction(
+  MultiVector && A , RealVector && b , FunctionValue bound , bool is_convex ,
+  ModParam issueMod , BoolVector && is_vert , MultiVector && D )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
@@ -1097,11 +1212,25 @@ void PolyhedralFunction::set_PolyhedralFunction( MultiVector && A ,
   throw( std::invalid_argument( "is_vert and A must have the same rows "
 				"(or is_vert empty)" ) );
 
- f_is_convex = is_convex;
+ if( ( ! D.empty() ) && ( ! v_p.empty() ) )
+  if( v_p.size() != D[ 0 ].size() )
+   throw( std::invalid_argument( "D and p must have the same columns" ) );
+
+ if( ( ! D.empty() ) && ( D.size() != A.size() ) )
+  throw( std::invalid_argument( "D and A must have the same rows" ) );
+
+ if( ! D.empty() ) {
+  const Index k = D[ 0 ].size();
+  for( auto & d : D )
+   if( d.size() != k )
+    throw( std::invalid_argument( "all rows D must have the same size" ) );
+  }
 
  if( A.empty() ) {
   v_A.clear();
   v_b.clear();
+  v_D.clear();
+  v_bbar.clear();
   v_is_vert.clear();
   f_n_vert = 0;
   }
@@ -1113,6 +1242,15 @@ void PolyhedralFunction::set_PolyhedralFunction( MultiVector && A ,
 
   v_A = std::move( A );
   v_b = std::move( b );
+  v_D = std::move( D );
+
+  // store the parameter-independent constant terms only if the
+  // PolyhedralFunction depends on parameter variables
+  if( ! v_D.empty() )
+   v_bbar = v_b;
+  else
+   v_bbar.clear();
+
   // count vertical rows; keep v_is_vert empty if none, to preserve the
   // default "no vertical" representation; otherwise store it
   f_n_vert = Index( std::count( is_vert.begin() , is_vert.end() , true ) );
@@ -1122,6 +1260,7 @@ void PolyhedralFunction::set_PolyhedralFunction( MultiVector && A ,
    v_is_vert.clear();
   }
 
+ f_is_convex = is_convex;
  f_bound = bound;
  f_max_glob = f_next = 0;
  f_inf_idx = 0;
@@ -1130,6 +1269,12 @@ void PolyhedralFunction::set_PolyhedralFunction( MultiVector && A ,
  v_aA.clear();
  v_ab.clear();
  v_avert.clear();
+
+ // if the parameter variables have already been provided, update the
+ // constant terms according to their current values; otherwise this
+ // is deferred until set_parameter_variables() is called
+ if( ( ! v_D.empty() ) && ( ! v_p.empty() ) )
+  update_from_parameters( eNoMod );
 
  set_f_uncomputed();  // the function value has changed
  f_Lipschitz_constant = -Inf< FunctionValue >();
@@ -1146,6 +1291,29 @@ void PolyhedralFunction::set_PolyhedralFunction( MultiVector && A ,
                                Observer::par2chnl( issueMod ) );
 
  }  // end( PolyhedralFunction::set_PolyhedralFunction )
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunction::update_from_parameters( ModParam issueMod )
+{
+ if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
+  return;
+
+ if( v_D.empty() )  // no dependence on the parameter variables
+  return;
+
+ c_Index m = v_D.size();
+ RealVector nb( m );
+
+ // compute the new effective constant terms
+ compute_effective_constants( Range( 0 , m ) , nb.begin() );
+
+ // update the effective constant terms, leaving the parameter-independent
+ // ones unchanged, and issue the appropriate Modification
+ guts_of_modify_constants( nb , Range( 0 , m ) , issueMod ,
+			   ConstantUpdate::FromParameters );
+
+ }  // end( PolyhedralFunction::update_from_parameters )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1209,6 +1377,18 @@ void PolyhedralFunction::add_variables( VarVector && nx , MultiVector && nA ,
    throw( std::invalid_argument( "PolyhedralFunction::add_variables: "
 				 "all rows nA must have the size of nx" ) );
 
+ #ifndef NDEBUG
+ // check that none of the new active variables is already
+ // a parameter variable
+ if( ! v_p.empty() )
+  for( Index i = 0 ; i < nn ; ++i )
+   if( std::find( v_p.begin() , v_p.end() , nx[ i ] ) != v_p.end() )
+    throw( std::invalid_argument( "PolyhedralFunction::add_variables: "
+				  "ColVariable in nx[ " +
+				  std::to_string( i ) +
+				  " ] is already a parameter variable" ) );
+ #endif
+
  if( ! n ) {    // very easy case: adding to nothing
   v_A = std::move( nA );
   v_x = std::move( nx );
@@ -1253,6 +1433,15 @@ void PolyhedralFunction::add_variable( ColVariable * const var ,
 
  if( var == nullptr )  // actually nothing to add
   return;              // cowardly (and silently) return
+
+ #ifndef NDEBUG
+ // check that the new active variable is not already
+ // a parameter variable
+ if( std::find( v_p.begin() , v_p.end() , var ) != v_p.end() )
+  throw( std::invalid_argument(
+    "PolyhedralFunction::add_variable: "
+    "the ColVariable is already a parameter variable" ) );
+ #endif
 
  // with some Variable already there, the rows are those of A, if any
  if( v_x.empty() && v_A.empty() )
@@ -1505,10 +1694,16 @@ static PolyhedralFunction::Subset sort_rows(
 
 void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
 				      Range range , ModParam issueMod ,
-				      BoolVector && is_vert )
+				      BoolVector && is_vert ,
+				      ConstantUpdate update )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ // FromParameters is reserved for update_from_parameters()
+ if( update == ConstantUpdate::FromParameters )
+  throw( std::invalid_argument( "PolyhedralFunction::modify_rows: "
+				"invalid ConstantUpdate" ) );
 
  if( range.second <= range.first )  // actually nothing to modify
   return;                           // cowardly (and silently) return
@@ -1525,13 +1720,16 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
  if( ( ! is_vert.empty() ) && ( is_vert.size() != nA.size() ) )
   throw( std::invalid_argument( "is_vert size must match nA, or be empty" ) );
 
- // copy rows
- for( Index i = 0 , j = range.first ; i < nA.size() ; ++i ) {
-  if( nA[ i ].size() != v_x.size() )
+ // check all the row sizes before anything is changed
+ for( const auto & a : nA )
+  if( a.size() != v_x.size() )
    throw( std::invalid_argument( "wrong row size" ) );
 
+ // actually change the rows, updating the constant terms according
+ // to the specified type of update and leaving D unchanged
+ for( Index i = 0 , j = range.first ; i < nA.size() ; ++i , ++j ) {
   v_A[ j ] = std::move( nA[ i ] );
-  v_b[ j++ ] = nb[ i ];
+  assign_constant( j , nb[ i ] , update );
   }
 
  // update v_is_vert for the modified range. If is_vert is empty the modified
@@ -1607,12 +1805,12 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
     which.push_back( i );
 
  // issue the PolyhedralFunctionModRngd: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is
  // C05FunctionMod::AllLinearizationChanged
  // note: the explicit definition of type here was originally avoided by
  //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
+ //       meant that the same expression had a check if which was nonempty
  //       and a std-move of which that would make it empty, i.e., the
  //       perfect example of an expression with side-effects whose result
  //       depended on the order of the sub-expressions and therefore was
@@ -1635,10 +1833,16 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
 void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
 				      Subset && rows , bool ordered ,
 				      ModParam issueMod ,
-				      BoolVector && is_vert )
+				      BoolVector && is_vert ,
+				      ConstantUpdate update )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ // FromParameters is reserved for update_from_parameters()
+ if( update == ConstantUpdate::FromParameters )
+  throw( std::invalid_argument( "PolyhedralFunction::modify_rows: "
+				"invalid ConstantUpdate" ) );
 
  if( rows.empty() )  // actually nothing to modify
   return;            // cowardly (and silently) return
@@ -1678,9 +1882,11 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
   if( a.size() != v_x.size() )
    throw( std::invalid_argument( "wrong row size" ) );
 
+ // actually change the rows, updating the constant terms according
+ // to the specified type of update and leaving D unchanged
  for( Index i = 0 ; i < rows.size() ; ++i ) {
   v_A[ rows[ i ] ] = std::move( nA[ i ] );
-  v_b[ rows[ i ] ] = b[ i ];
+  assign_constant( rows[ i ] , b[ i ] , update );
   }
 
  // update v_is_vert for the modified rows (same logic as in the Range version)
@@ -1768,12 +1974,12 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
   }
 
  // issue the PolyhedralFunctionModSbst: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is
  // C05FunctionMod::AllLinearizationChanged
  // note: the explicit definition of type here was originally avoided by
  //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
+ //       meant that the same expression had a check if which was nonempty
  //       and a std-move of which that would make it empty, i.e., the
  //       perfect example of an expression with side-effects whose result
  //       depended on the order of the sub-expressions and therefore was
@@ -1795,10 +2001,15 @@ void PolyhedralFunction::modify_rows( MultiVector && nA , c_RealVector & nb ,
 
 void PolyhedralFunction::modify_row( Index i , RealVector && Ai ,
 				     FunctionValue bi , ModParam issueMod ,
-				     bool is_vert )
+				     bool is_vert , ConstantUpdate update )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ // FromParameters is reserved for update_from_parameters()
+ if( update == ConstantUpdate::FromParameters )
+  throw( std::invalid_argument( "PolyhedralFunction::modify_row: "
+				"invalid ConstantUpdate" ) );
 
  if( i >= get_nrows() )
   throw( std::invalid_argument( "wrong row name" ) );
@@ -1806,9 +2017,10 @@ void PolyhedralFunction::modify_row( Index i , RealVector && Ai ,
  if( Ai.size() != v_x.size() )
   throw( std::invalid_argument( "wrong row size" ) );
 
- // actually change things
+ // actually change the row, updating the constant term according
+ // to the specified type of update and leaving D unchanged
  v_A[ i ] = std::move( Ai );
- v_b[ i ] = bi;
+ assign_constant( i , bi , update );
 
  // keep v_is_vert / f_n_vert consistent
  if( is_vert ) {
@@ -1879,12 +2091,12 @@ void PolyhedralFunction::modify_row( Index i , RealVector && Ai ,
   }
 
  // issue the PolyhedralFunctionModRngd: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is
  // C05FunctionMod::AllLinearizationChanged
  // note: the explicit definition of type here was originally avoided by
  //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
+ //       meant that the same expression had a check if which was nonempty
  //       and a std-move of which that would make it empty, i.e., the
  //       perfect example of an expression with side-effects whose result
  //       depended on the order of the sub-expressions and therefore was
@@ -1904,8 +2116,9 @@ void PolyhedralFunction::modify_row( Index i , RealVector && Ai ,
 
 /*--------------------------------------------------------------------------*/
 
-void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
-					   ModParam issueMod )
+void PolyhedralFunction::guts_of_modify_constants(
+  std::span< const FunctionValue > nb , Range range , ModParam issueMod ,
+  ConstantUpdate update )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
@@ -1919,10 +2132,17 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
  if( nb.size() != range.second - range.first )
   throw( std::invalid_argument( "range and nb sizes do not match" ) );
 
+ // select the constant terms against which the new ones have to be
+ // compared. At fixed values of the parameter Variable, changes in
+ // the parameter-independent constant terms result in identical
+ // changes in the corresponding effective ones
+ c_RealVector & old_b =
+   ( update == ConstantUpdate::Independent ) ? get_bbar() : get_b();
+
  // first check if actually something has changed
  FunctionValue shift = 0;
  for( Index i = 0 ; i < nb.size() ; ++i )
-  if( nb[ i ] > v_b[ range.first + i ] ) {
+  if( nb[ i ] > old_b[ range.first + i ] ) {
    if( shift == - C05FunctionMod::INFshift ) {
     shift = C05FunctionMod::NaNshift;
     break;
@@ -1930,8 +2150,7 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
    else
     shift = C05FunctionMod::INFshift;
    }
-  else
-  if( nb[ i ] < v_b[ range.first + i ] ) {
+  else if( nb[ i ] < old_b[ range.first + i ] ) {
    if( shift == C05FunctionMod::INFshift ) {
     shift = C05FunctionMod::NaNshift;
     break;
@@ -1943,9 +2162,10 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
  if( shift == 0 )  // actually nothing is changing
   return;          // cowardly (and silently) return
 
- // actually change the constants
- for( Index i = 0 , j = range.first ; i < nb.size() ; ++i )
-  v_b[ j++ ] = nb[ i ];
+ // actually change the constant terms according to the specified
+ // type of update
+ for( Index i = 0 , j = range.first ; i < nb.size() ; ++i , ++j )
+  assign_constant( j , nb[ i ] , update );
 
  set_f_uncomputed();                // the function value has changed
  // but note that the Lipschitz constant obviously has not
@@ -1997,11 +2217,11 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
   }
 
  // issue the PolyhedralFunctionModRngd: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is C05FunctionMod::AlphaChanged
  // note: the explicit definition of type here was originally avoided by
  //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
+ //       meant that the same expression had a check if which was nonempty
  //       and a std-move of which that would make it empty, i.e., the
  //       perfect example of an expression with side-effects whose result
  //       depended on the order of the sub-expressions and therefore was
@@ -2016,16 +2236,123 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
                                 Observer::par2concern( issueMod ) ) ,
                                Observer::par2chnl( issueMod ) );
 
+ }  // end( PolyhedralFunction::guts_of_modify_constants )
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunction::assign_constant( Index i , FunctionValue bi ,
+					  ConstantUpdate update )
+{
+ // if there is no dependence on the parameter Variable, only the
+ // effective constant term is stored
+ if( v_D.empty() ) {
+  v_b[ i ] = bi;
+  return;
+  }
+
+ switch( update ) {
+  case( ConstantUpdate::Independent ):
+   // update the effective constant term at fixed parameter values
+   if( bi != v_bbar[ i ] )
+    v_b[ i ] += bi - v_bbar[ i ];
+
+   v_bbar[ i ] = bi;
+   break;
+
+  case( ConstantUpdate::Effective ):
+   // update the parameter-independent constant term at fixed
+   // parameter values
+   if( bi != v_b[ i ] )
+    v_bbar[ i ] += bi - v_b[ i ];
+
+   v_b[ i ] = bi;
+   break;
+
+  case( ConstantUpdate::FromParameters ):
+   // the parameter-independent constant term is left unchanged
+   v_b[ i ] = bi;
+   break;
+  }
+
+ }  // end( PolyhedralFunction::assign_constant )
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunction::compute_effective_constants(
+  Range range , RealVector::iterator out ) const
+{
+ if( range.second <= range.first )  // nothing to compute
+  return;
+
+ if( ( v_D.size() != v_b.size() ) || ( v_bbar.size() != v_b.size() ) )
+  throw( std::logic_error( "PolyhedralFunction::compute_effective_constants: "
+			   "inconsistent numbers of rows" ) );
+
+ if( range.second > v_D.size() )
+  throw( std::invalid_argument( "wrong indices in range" ) );
+
+ if( v_p.size() != v_D[ 0 ].size() )
+  throw( std::logic_error( "PolyhedralFunction::compute_effective_constants: "
+			   "wrong p.size()" ) );
+
+ // retrieve the current values of the parameter variables
+ RealVector p( v_p.size() );
+ for( Index j = 0 ; j < v_p.size() ; ++j ) {
+  #ifndef NDEBUG
+  if( ! v_p[ j ] )
+   throw( std::logic_error( "PolyhedralFunction::compute_effective_constants: "
+			    "null parameter variable" ) );
+  #endif
+
+  p[ j ] = v_p[ j ]->get_value();
+  }
+
+ // compute the effective constant terms of the given range of rows
+ for( Index i = range.first ; i < range.second ; ++i ) {
+  #ifndef NDEBUG
+  if( v_D[ i ].size() != p.size() )
+   throw( std::logic_error( "PolyhedralFunction::compute_effective_constants: "
+			    "D and p must have the same columns" ) );
+  #endif
+
+  *( out++ ) = std::inner_product( v_D[ i ].begin() , v_D[ i ].end() ,
+				   p.begin() ,
+				   v_bbar[ i ] );
+  }
+
+ }  // end( PolyhedralFunction::compute_effective_constants )
+
+/*--------------------------------------------------------------------------*/
+
+void PolyhedralFunction::modify_constants( c_RealVector & nb , Range range ,
+					   ModParam issueMod ,
+					   ConstantUpdate update )
+{
+ if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
+  return;
+
+ // FromParameters is reserved for update_from_parameters()
+ if( update == ConstantUpdate::FromParameters )
+  throw( std::invalid_argument( "PolyhedralFunction::modify_constants: "
+				"invalid ConstantUpdate" ) );
+
+ guts_of_modify_constants( nb , range , issueMod , update );
+
  }  // end( PolyhedralFunction::modify_constants( range ) )
 
 /*--------------------------------------------------------------------------*/
 
-void PolyhedralFunction::modify_constants( c_RealVector & nb ,
-					   Subset && rows , bool ordered ,
-					   ModParam issueMod )
+void PolyhedralFunction::modify_constants( c_RealVector & nb , Subset && rows ,
+					   bool ordered , ModParam issueMod ,
+					   ConstantUpdate update )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ // FromParameters is reserved for update_from_parameters()
+ if( update == ConstantUpdate::FromParameters )
+  throw( std::invalid_argument( "PolyhedralFunction::modify_constants: "
+				"invalid ConstantUpdate" ) );
 
  if( rows.empty() )  // actually nothing to modify
   return;            // cowardly (and silently) return
@@ -2048,10 +2375,17 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb ,
  if( rows.back() >= get_nrows() )
   throw( std::invalid_argument( "wrong row name" ) );
 
+ // select the constant terms against which the new ones have to be
+ // compared. At fixed values of the parameter Variable, changes in
+ // the parameter-independent constant terms result in identical
+ // changes in the corresponding effective ones
+ c_RealVector & old_b =
+   ( update == ConstantUpdate::Independent ) ? get_bbar() : get_b();
+
  // first check if actually something has changed
  FunctionValue shift = 0;
  for( Index i = 0 ; i < rows.size() ; ++i )
-  if( b[ i ] > v_b[ rows[ i ] ] ) {
+  if( b[ i ] > old_b[ rows[ i ] ] ) {
    if( shift == - C05FunctionMod::INFshift ) {
     shift = C05FunctionMod::NaNshift;
     break;
@@ -2059,8 +2393,7 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb ,
    else
     shift = C05FunctionMod::INFshift;
    }
-  else
-  if( b[ i ] < v_b[ rows[ i ] ] ) {
+  else if( b[ i ] < old_b[ rows[ i ] ] ) {
    if( shift == C05FunctionMod::INFshift ) {
     shift = C05FunctionMod::NaNshift;
     break;
@@ -2072,9 +2405,10 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb ,
  if( shift == 0 )  // actually nothing is changing
   return;          // cowardly (and silently) return
 
- // actually change the constants
+ // actually change the constant terms according to the specified
+ // type of update
  for( Index i = 0 ; i < rows.size() ; ++i )
-  v_b[ rows[ i ] ] = b[ i ];
+  assign_constant( rows[ i ] , b[ i ] , update );
 
  set_f_uncomputed();                // the function value has changed
  // but note that the Lipschitz constant obviously has not
@@ -2138,11 +2472,11 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb ,
   }
 
  // issue the PolyhedralFunctionModSbst: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is C05FunctionMod::AlphaChanged
  // note: the explicit definition of type here was originally avoided by
  //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
+ //       meant that the same expression had a check if which was nonempty
  //       and a std-move of which that would make it empty, i.e., the
  //       perfect example of an expression with side-effects whose result
  //       depended on the order of the sub-expressions and therefore was
@@ -2157,93 +2491,30 @@ void PolyhedralFunction::modify_constants( c_RealVector & nb ,
                                 shift , Observer::par2concern( issueMod ) ) ,
                                Observer::par2chnl( issueMod ) );
 
- }  // end( PolyhedralFunction::modify_constants )
+ }  // end( PolyhedralFunction::modify_constants( subset ) )
 
 /*--------------------------------------------------------------------------*/
 
 void PolyhedralFunction::modify_constant( Index i , FunctionValue bi ,
-					  ModParam issueMod )
+					  ModParam issueMod ,
+					  ConstantUpdate update )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ // FromParameters is reserved for update_from_parameters()
+ if( update == ConstantUpdate::FromParameters )
+  throw( std::invalid_argument( "PolyhedralFunction::modify_constant: "
+				"invalid ConstantUpdate" ) );
+
+ // check the row index before constructing the range, since i + 1
+ // may overflow if i == Inf< Index >()
  if( i >= get_nrows() )
   throw( std::invalid_argument( "wrong row name" ) );
 
- if( bi == v_b[ i ] )  // actually nothing is changing
-  return;              // cowardly (and silently) return
-
- FunctionValue shift = bi > v_b[ i ] ?   C05FunctionMod::INFshift
-                                     : - C05FunctionMod::INFshift;
- // actually change the constant
- v_b[ i ] = bi;
-
- set_f_uncomputed();                // the function value has changed
- // but note that the Lipschitz constant obviously has not
-
- // reset all aggregated linearizations, since there is no way to know if
- // they are still valid
- if( ( ! f_Observer ) ||
-     ( ! f_Observer->issue_mod( issueMod , Function::eModFValues ) ) ) {
-  reset_aggregate_linearizations();
-  return;
-  }
-
- Subset which;
-
- // now search if some of the changed rows are in the global pool
- if( ! v_aA.empty() ) {  // meanwhile, reset aggregate linearizations
-  Subset whiche;
-
-  v_aA.clear();
-  v_ab.clear();
-  v_avert.clear();
-
-  // now search the changed constant is in the global pool
-  for( Index j = 0 ; j < f_max_glob ; ++j )
-   if( v_glob[ j ] < 0 ) {
-    v_glob[ j ] = Inf< int >();
-    whiche.push_back( j );
-    }
-   else
-    if( v_glob[ j ] == int( i + 1 ) )
-     which.push_back( j );
-
-  update_f_max_glob();
-
-  // a separate C05FunctionMod for removals (if any)
-  if( ! whiche.empty() )
-   f_Observer->add_Modification( std::make_shared< C05FunctionMod >(
-                                  this , C05FunctionMod::GlobalPoolRemoved ,
-                                  std::move( whiche ) , 0 ,
-                                  Observer::par2concern( issueMod ) ) ,
-                                 Observer::par2chnl( issueMod ) );
- }
- else {  // there are no aggregate linearizations
-  for( Index j = 0 ; j < f_max_glob ; ++j )
-   if( v_glob[ j ] == int( i + 1 ) )
-    which.push_back( j );
-  }
-
- // issue the PolyhedralFunctionModRngd: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
- // C05FunctionMod::NothingChanged, otherwise is C05FunctionMod::AlphaChanged
- // note: the explicit definition of type here was originally avoided by
- //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
- //       and a std-move of which that would make it empty, i.e., the
- //       perfect example of an expression with side-effects whose result
- //       depended on the order of the sub-expressions and therefore was
- //       compiler-dependent, meaning extremely-hard-to-find errors 
- auto type = which.empty() ? C05FunctionMod::NothingChanged
-                           : C05FunctionMod::AlphaChanged;
-
- f_Observer->add_Modification( std::make_shared< PolyhedralFunctionModRngd >(
-                                this , type ,
-                                PolyhedralFunctionMod::ModifyCnst ,
-                                Range( i , i + 1 ) , std::move( which ) ,
-                                shift , Observer::par2concern( issueMod ) ) ,
-                               Observer::par2chnl( issueMod ) );
+ // exploit the range version without allocating a temporary RealVector
+ guts_of_modify_constants( std::span< const FunctionValue >( &bi , 1 ) ,
+			   Range( i , i + 1 ) , issueMod , update );
 
  }  // end( PolyhedralFunction::modify_constant )
 
@@ -2357,11 +2628,11 @@ void PolyhedralFunction::modify_bound( FunctionValue newbound ,
    }  // end( if( wasset ) )
 
   // issue the PolyhedralFunctionModRngd: if which.empty() then no
-  // linearization in the global pool is impacted anf therefore the type is
+  // linearization in the global pool is impacted and therefore the type is
   // C05FunctionMod::NothingChanged, otherwise is C05FunctionMod::AlphaChanged
   // note: the explicit definition of type here was originally avoided by
   //       having the ? expression directly in the constructor, but this
-  //       meant that the same expressio had a check if which was nonempty
+  //       meant that the same expression had a check if which was nonempty
   //       and a std-move of which that would make it empty, i.e., the
   //       perfect example of an expression with side-effects whose result
   //       depended on the order of the sub-expressions and therefore was
@@ -2414,8 +2685,8 @@ void PolyhedralFunction::modify_bound( FunctionValue newbound ,
 /*--------------------------------------------------------------------------*/
 
 void PolyhedralFunction::add_rows( MultiVector && nA , c_RealVector & nb ,
-				   ModParam issueMod ,
-				   BoolVector && is_vert )
+				   ModParam issueMod , BoolVector && is_vert ,
+				   MultiVector && nD )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
@@ -2427,6 +2698,9 @@ void PolyhedralFunction::add_rows( MultiVector && nA , c_RealVector & nb ,
  if( ( ! is_vert.empty() ) && ( is_vert.size() != k ) )
   throw( std::invalid_argument( "is_vert size must match nA, or be empty" ) );
 
+ if( ( ! nD.empty() ) && ( nD.size() != k ) )
+  throw( std::invalid_argument( "nD size must match nA, or be empty" ) );
+
  if( ! k )  // actually nothing to add
   return;   // cowardly (and silently) return
 
@@ -2435,16 +2709,58 @@ void PolyhedralFunction::add_rows( MultiVector && nA , c_RealVector & nb ,
   if( a.size() != n )
    throw( std::invalid_argument( "some rows of nA have a wrong size" ) );
 
+ c_Index np = nD.empty() ? 0 : nD[ 0 ].size();
+ for( const auto & d : nD )
+  if( d.size() != np )
+   throw( std::invalid_argument( "some rows of nD have a wrong size" ) );
+
+ if( np ) {
+  if( ( ! v_p.empty() ) && ( np != v_p.size() ) )
+   throw( std::invalid_argument( "nD and p must have the same columns" ) );
+
+  if( ( ! v_D.empty() ) && ( np != v_D[ 0 ].size() ) )
+   throw( std::invalid_argument( "nD and D must have the same columns" ) );
+  }
+
  // update the Lipschitz constant (if computed)
  if( f_Lipschitz_constant >= 0 )
   compute_Lipschitz_constant( nA , f_Lipschitz_constant );
 
  c_Index oldnr = v_A.size();
 
+ // materialise v_D iff at least one row (current or new) depends
+ // on the parameter variables
+ if( np || ( ! v_D.empty() ) ) {
+
+  // if these are the first parameter-dependent rows, all the
+  // previously existing rows are independent of the parameter
+  // variables
+  if( v_D.empty() ) {
+   v_D.assign( oldnr , RealVector( np , 0 ) );
+   v_bbar = v_b;
+   }
+
+  // store the parameter-independent constant terms of the new rows
+  v_bbar.insert( v_bbar.end() , nb.begin() , nb.end() );
+
+  // append the coefficients of the parameter variables
+  if( ! np )
+   v_D.insert( v_D.end() , k , RealVector( v_D[ 0 ].size() , 0 ) );
+  else
+   v_D.insert( v_D.end() , std::make_move_iterator( nD.begin() ) ,
+	       std::make_move_iterator( nD.end() ) );
+  }
+
  v_A.insert( v_A.end() , std::make_move_iterator( nA.begin() ) ,
                          std::make_move_iterator( nA.end() ) );
 
  v_b.insert( v_b.end() , nb.begin() , nb.end() );
+
+ // compute the effective constant terms of the newly added rows
+ // if the parameter variables have already been provided
+ if( np && ( ! v_p.empty() ) )
+  compute_effective_constants( Range( oldnr , oldnr + k ) ,
+			       v_b.begin() + oldnr );
 
  // append per-row vertical flags. We materialise v_is_vert iff at least one
  // row (current or new) is vertical; otherwise we keep it empty
@@ -2481,7 +2797,8 @@ void PolyhedralFunction::add_rows( MultiVector && nA , c_RealVector & nb ,
 /*--------------------------------------------------------------------------*/
 
 void PolyhedralFunction::add_row( RealVector && Ai , FunctionValue bi ,
-				  ModParam issueMod , bool is_vert )
+				  ModParam issueMod , bool is_vert ,
+				  RealVector && Di )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
@@ -2489,7 +2806,42 @@ void PolyhedralFunction::add_row( RealVector && Ai , FunctionValue bi ,
  if( Ai.size() != v_x.size() )
   throw( std::invalid_argument( "Ai has a wrong size" ) );
 
+ if( ! Di.empty() ) {
+  if( ( ! v_p.empty() ) && ( Di.size() != v_p.size() ) )
+   throw( std::invalid_argument( "Di and p must have the same size" ) );
+
+  if( ( ! v_D.empty() ) && ( Di.size() != v_D[ 0 ].size() ) )
+   throw( std::invalid_argument( "Di and D must have the same columns" ) );
+  }
+
  c_Index oldnr = v_A.size();
+
+ // materialise v_D iff at least one row (current or new) depends
+ // on the parameter variables
+ if( ( ! Di.empty() ) || ( ! v_D.empty() ) ) {
+
+  // if this is the first parameter-dependent row, all the previously
+  // existing rows are independent of the parameter variables
+  if( v_D.empty() ) {
+   v_D.assign( oldnr , RealVector( Di.size() , 0 ) );
+   v_bbar = v_b;
+   }
+
+  // store the parameter-independent constant term of the new row
+  v_bbar.push_back( bi );
+
+  if( ! Di.empty() ) {
+   // compute the effective constant term of the new row if the
+   // parameter variables have already been provided
+   for( Index j = 0 ; j < v_p.size() ; ++j )
+    bi += Di[ j ] * v_p[ j ]->get_value();
+
+   v_D.push_back( std::move( Di ) );
+   }
+  else
+   // the new row is independent of the parameter variables
+   v_D.emplace_back( v_D[ 0 ].size() , 0 );
+  }
 
  v_A.push_back( std::move( Ai ) );
  v_b.push_back( bi );
@@ -2551,6 +2903,14 @@ void PolyhedralFunction::delete_rows( Range range , ModParam issueMod )
  v_A.erase( v_A.begin() + range.first , v_A.begin() + range.second );
  // kill stuff in v_b[]
  v_b.erase( v_b.begin() + range.first , v_b.begin() + range.second );
+
+ // kill the corresponding rows of v_D[] and the corresponding
+ // parameter-independent constant terms, if any
+ if( ! v_D.empty() ) {
+  v_D.erase( v_D.begin() + range.first , v_D.begin() + range.second );
+  v_bbar.erase( v_bbar.begin() + range.first , v_bbar.begin() + range.second );
+  }
+
  // kill stuff in v_is_vert[] (if present); update f_n_vert and shrink to
  // empty if no vertical row remains
  if( ! v_is_vert.empty() ) {
@@ -2604,12 +2964,12 @@ void PolyhedralFunction::delete_rows( Range range , ModParam issueMod )
   return;                  // noone is there: all done
 
  // issue the PolyhedralFunctionModRng: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is
  // C05FunctionMod::GlobalPoolRemoved
  // note: the explicit definition of type here was originally avoided by
  //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
+ //       meant that the same expression had a check if which was nonempty
  //       and a std-move of which that would make it empty, i.e., the
  //       perfect example of an expression with side-effects whose result
  //       depended on the order of the sub-expressions and therefore was
@@ -2661,6 +3021,13 @@ void PolyhedralFunction::delete_rows( Subset && rows , bool ordered ,
  // empty (when there is no Variable)
  compact( v_A , rows );
  compact( v_b , rows );
+
+ // kill the corresponding rows of v_D[] and the corresponding
+ // parameter-independent constant terms, if any
+ if( ! v_D.empty() ) {
+  compact( v_D , rows );
+  compact( v_bbar , rows );
+  }
 
  // kill stuff in v_is_vert[] for the same indices (if present); since we
  // sorted rows above, we can just erase from back to front
@@ -2725,12 +3092,12 @@ void PolyhedralFunction::delete_rows( Subset && rows , bool ordered ,
   return;                  // noone is there: all done
 
  // issue the PolyhedralFunctionModSbst: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is
  // C05FunctionMod::GlobalPoolRemoved
  // note: the explicit definition of type here was originally avoided by
  //       having the ? expression directly in the constructor, but this
- //       meant that the same expressio had a check if which was nonempty
+ //       meant that the same expression had a check if which was nonempty
  //       and a std-move of which that would make it empty, i.e., the
  //       perfect example of an expression with side-effects whose result
  //       depended on the order of the sub-expressions and therefore was
@@ -2761,6 +3128,14 @@ void PolyhedralFunction::delete_row( Index i , ModParam issueMod )
 
  v_A.erase( v_A.begin() + i );      // kill i in v_A[]
  v_b.erase( v_b.begin() + i );      // kill i in v_b[]
+
+ // kill the corresponding row of v_D[] and the corresponding
+ // parameter-independent constant term, if any
+ if( ! v_D.empty() ) {
+  v_D.erase( v_D.begin() + i );
+  v_bbar.erase( v_bbar.begin() + i );
+  }
+
  if( ! v_is_vert.empty() ) {        // and kill i in v_is_vert[] if present
   if( v_is_vert[ i ] )
    --f_n_vert;
@@ -2809,7 +3184,7 @@ void PolyhedralFunction::delete_row( Index i , ModParam issueMod )
   return;                  // noone is there: all done
 
  // issue the PolyhedralFunctionModRngd: if which.empty() then no
- // linearization in the global pool is impacted anf therefore the type is
+ // linearization in the global pool is impacted and therefore the type is
  // C05FunctionMod::NothingChanged, otherwise is
  // C05FunctionMod::GlobalPoolRemoved
  // note: the explicit definition of type here was originally avoided by
@@ -2840,8 +3215,10 @@ void PolyhedralFunction::delete_rows( ModParam issueMod )
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
- v_A.clear();   // delete original rows
+ v_A.clear();  // delete original rows
  v_b.clear();
+ v_D.clear();  // and the corresponding parameter data
+ v_bbar.clear();
  v_is_vert.clear();    // and the per-row vertical flags
  f_n_vert = 0;
  f_bound = get_default_bound();
@@ -2871,9 +3248,9 @@ void PolyhedralFunction::delete_rows( ModParam issueMod )
 
 /*--------------------------------------------------------------------------*/
 
-void PolyhedralFunction::remove_parallel_rows( FunctionValue abs_error ,
-					       FunctionValue rel_error ,
-					       ModParam issueMod )
+void PolyhedralFunction::remove_parallel_rows(
+  FunctionValue abs_error , FunctionValue rel_error , ModParam issueMod ,
+  bool treat_parameters_as_free )
 {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
@@ -2883,10 +3260,45 @@ void PolyhedralFunction::remove_parallel_rows( FunctionValue abs_error ,
 
  assert( v_A.size() == v_b.size() );
 
+ // if the parameter Variable are treated as fixed, they must
+ // have already been provided
+ if( ( ! treat_parameters_as_free ) && ( ! v_D.empty() ) &&
+     ( v_p.size() != v_D.front().size() ) )
+  throw( std::logic_error(
+    "PolyhedralFunction::remove_parallel_rows: wrong p.size()" ) );
+
  const double sign = f_is_convex ? - 1.0 : 1.0;
+
+ // the coefficients of the parameter Variable have to be compared
+ // only if the latter are treated as free and D is not empty
+ const bool compare_D = treat_parameters_as_free && ( ! v_D.empty() );
+
+ // if the parameter Variable are treated as free, dominance is
+ // determined by comparing the parameter-independent constant
+ // terms, otherwise the effective ones are used
+ c_RealVector & b = compare_D ? v_bbar : v_b;
 
  Subset rows_to_remove;
  std::vector< bool > removed( v_A.size() , false );
+
+ // lambda function used to check whether two vectors of
+ // coefficients coincide within the prescribed absolute
+ // and relative tolerances
+ auto equal_coefficients = [ abs_error , rel_error ]( c_RealVector & a ,
+						     c_RealVector & b ) {
+  assert( a.size() == b.size() );
+
+  for( Index j = 0 ; j < a.size() ; ++j ) {
+   const auto diff = std::abs( a[ j ] - b[ j ] );
+
+   if( ( diff > abs_error ) ||
+       ( diff >
+	 rel_error * std::max( std::abs( a[ j ] ) , std::abs( b[ j ] ) ) ) )
+    return( false );
+   }
+
+  return( true );
+  };  // end(equal_coefficients)
 
  for( Index i = 0 ; i < v_A.size() ; ++i ) {
   if( removed[ i ] )
@@ -2896,28 +3308,29 @@ void PolyhedralFunction::remove_parallel_rows( FunctionValue abs_error ,
    if( removed[ k ] )
     continue;
 
-   assert( v_A[ i ].size() == v_A[ k ].size() );
+   // a diagonal and a vertical linearization cannot dominate
+   // each other
+   if( ( ! v_is_vert.empty() ) && ( v_is_vert[ i ] != v_is_vert[ k ] ) )
+    continue;
 
-   bool parallel = true;
-   for( Index j = 0 ; j < v_A[ i ].size() ; ++j )
-    if( ( std::abs( v_A[ i ][ j ] - v_A[ k ][ j ] ) > abs_error ) ||
-	( std::abs( v_A[ i ][ j ] - v_A[ k ][ j ] ) > rel_error *
-	  std::max( std::abs( v_A[ i ][ j ] ) ,
-		    std::abs( v_A[ k ][ j ] ) ) ) ) {
-     parallel = false;
-     break;
-     }
+   // check the coefficients of the active variables
+   if( ! equal_coefficients( v_A[ i ] , v_A[ k ] ) )
+    continue;
 
-   if( parallel ) {
-    // keep the dominating row ( the one with the better constant )
-    if( sign * v_b[ i ] > sign * v_b[ k ] ) {
-     removed[ i ] = true;
-     rows_to_remove.push_back( i );
-     break;
-     }
-    removed[ k ] = true;
-    rows_to_remove.push_back( k );
+   // check the coefficients of the parameter Variable, if required
+   if( compare_D && ( ! equal_coefficients( v_D[ i ] , v_D[ k ] ) ) )
+    continue;
+
+   // the two rows are parallel within the prescribed tolerances:
+   // keep the dominating one (the one with the better constant term)
+   if( sign * b[ i ] > sign * b[ k ] ) {
+    removed[ i ] = true;
+    rows_to_remove.push_back( i );
+    break;
     }
+
+   removed[ k ] = true;
+   rows_to_remove.push_back( k );
    }
   }
 

@@ -1,0 +1,54 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - BBFCfg-PDSol.txt  - - - - - - - - - - - - -
+#
+# A txt description of a relaxed ComputeConfig of a BendersBFunction that
+# only carries, by name, the parameter intPDSol of a BoxSolver and one that
+# no Solver knows, neither known to the BendersBFunction; it is read by
+# tests_BendersBFunction.cpp when the inner Block has no Solver yet, and the
+# BoxSolver registered later is to get the first and ignore the second
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+ComputeConfig # exact type of the ComputeConfig object
+
+3  # f_diff == 1 ==> all non-provided parameters are not changed, and
+   # f_relax == 1 (+ 2) ==> the unknown parameter names are ignored
+
+2  # number of integer parameters
+
+# now all the integer parameters
+intPDSol      3  # of the inner Solver, unknown to the BendersBFunction
+intNoSuchPar  1  # known to no Solver
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# pointer to the "extra" Configuration
+*  # [none]
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END BBFCfg-PDSol.txt  - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

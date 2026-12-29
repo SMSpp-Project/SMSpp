@@ -32,7 +32,10 @@
 /*--------------------------------------------------------------------------*/
 
 #include <atomic>
+#include <ranges>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include "Modification.h"
 
@@ -228,7 +231,9 @@ class Solver : public ThinComputeInterface
   * kUnbounded and kInfeasible given enough time (although "enough" can be
   * longer than the thermal death of the universe), unless an error occurs,
   * but not all problems are even decidable and therefore allow an exact
-  * Solver. Besides, non-exact Solver also make full sense in many cases. */
+  * Solver. Besides, non-exact Solver also make full sense in many cases. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kStopIter ,  ///< stopped because of iteration limit
                /**< The Solver didn't manage to either obtain any feasible
@@ -245,7 +250,9 @@ class Solver : public ThinComputeInterface
   * process. An *exact* solver will always eventually return kOK / kUnbounded
   * / kInfeasible (although "eventually" may be after the thermal death of the
   * universe) given enough resources, unless an error occurs, but not all
-  * problems are decidable and therefore allow an exact Solver. */
+  * problems are decidable and therefore allow an exact Solver. A
+  * CDASolver that has a dual solution after this return gives it at the
+  * same dual point as its bound [see CDASolver::has_dual_solution()]. */
 
   kCutOff ,  ///< stopped because a cutoff has been reached
              /**< The Solver has obtained a value beyond one of the cutoffs
@@ -484,12 +491,14 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
  /// public enum for the string algorithmic parameters
  /** Public enum describing the different algorithmic parameters of "string"
-  * type that any Solver should reasonably have (none so far). The value
+  * type that any Solver should reasonably have. The value
   * strLastAlgPar is provided so that the list can be easily extended by
   * derived classes. */
 
  enum str_par_type_S {
   strLogFileName = strLastAlgParTCI ,  ///< string name for the log file
+  /**< Name of the file where the Solver writes its log; default empty,
+   * i.e., no log file [see set_par( idx_type , std::string && )]. */
   strLastAlgPar  ///< first allowed new string parameter
   /**< Convenience value for easily allow derived classes to extend the set
    * of string algorithmic parameters. */
@@ -559,7 +568,11 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
  /// construct a :Solver of specific type using the Solver factory
  /** Use the Solver factory to construct a :Solver object of type specified
-  * by classname (a std::string with the name of the class inside). Note that
+  * by classname (a std::string with the name of the class inside). If there
+  * is no class with the given name, also in the plugins [see
+  * SMSpp_load_plugin()], std::invalid_argument is thrown, after a line on
+  * std::cerr that says which module has it, if a module of SMS++ does, and
+  * how to get it [see SMSpp_resolve_class()]. Note that
   * the method is static because the factory is static, hence it is to be
   * called as
   *
@@ -581,10 +594,12 @@ class Solver : public ThinComputeInterface
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically that :Solver .cpp file. If the
-  *   name of the class contains any parentheses, then one must enclose the
-  *   name of the class in parentheses and instead add the line
+  *   class is an instantiation of a template, then one must instead add the
+  *   line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MySolver< int > one could
@@ -597,13 +612,9 @@ class Solver : public ThinComputeInterface
  static Solver * new_Solver( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  auto f = find_in_factory( classname_ );
-  // not linked: the plugin that registers it, if any [see SMSFactory.h],
-  // which another thread may have just loaded
-  if( ! f ) {
-   SMSpp_load_plugin( classname_ );
-   f = find_in_factory( classname_ );
-   }
+  // not linked: the plugin that registers it, if any, else says which
+  // module has it [see SMSFactory.h]
+  const auto f = SMSpp_find_or_load( Solver::f_factory() , classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Solver factory" ) );
@@ -621,15 +632,19 @@ class Solver : public ThinComputeInterface
   * The name is normalised as new_Solver() normalises it, hence the same
   * spellings work here. As new_Solver(), it loads the plugin that registers
   * the :Solver if the program is not linked to it, and a plugin that cannot
-  * be loaded does not hold it [see SMSpp_load_plugin()].
+  * be loaded does not hold it [see SMSpp_load_plugin()]. A :Solver that
+  * has told the factory how to know whether it can be used, e.g., whether
+  * the external library that it opens when it is used, or the license of
+  * that library, is there, is held only if it can [see
+  * SMSpp_set_usable()].
   *
   * @param classname The name of the :Solver class asked about. */
 
  static bool has_Solver( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 					        std::string( classname ) ) );
-  if( find_in_factory( classname_ ) )
-   return( true );
+  if( SMSpp_find_in_factory( Solver::f_factory() , classname_ ) )
+   return( SMSpp_is_usable( classname_ ) );
   // not linked: the plugin that registers it, if any [see SMSFactory.h]
   try {
    SMSpp_load_plugin( classname_ );
@@ -637,7 +652,8 @@ class Solver : public ThinComputeInterface
   catch( const std::runtime_error & ) {
    return( false );
    }
-  return( bool( find_in_factory( classname_ ) ) );
+  return( SMSpp_find_in_factory( Solver::f_factory() , classname_ ) &&
+	  SMSpp_is_usable( classname_ ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -647,12 +663,7 @@ class Solver : public ThinComputeInterface
   * [see SMSpp_load_plugin()]. */
 
  static std::vector< std::string > get_factory_names( void ) {
-  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-  std::vector< std::string > names;
-  names.reserve( Solver::f_factory().size() );
-  for( const auto & el : Solver::f_factory() )
-   names.push_back( el.first );
-  return( names );
+  return( SMSpp_factory_names( Solver::f_factory() ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -807,6 +818,7 @@ class Solver : public ThinComputeInterface
 /*--------------------------------------------------------------------------*/
 
  using ThinComputeInterface::set_par;  // restore the hidden overloaded methods
+ using ThinComputeInterface::get_str_par;
 
  /// move the string parameters of Solver
  /** Move in the string parameters specific of Solver, together with
@@ -839,8 +851,9 @@ class Solver : public ThinComputeInterface
  /// true if the Solver handles a change of the weights of a sub-Block
  /** Returns true if the Solver handles a BlockWeightMod coming from a
   * sub-Block of its Block, i.e., a change of the weight of the Objective or
-  * of the Variable of the sub-Block [see Block::set_objective_weight() and
-  * Block::set_variable_weight()], which changes the problem it solves. A
+  * of the constraints weight of the sub-Block [see
+  * Block::set_objective_weight() and
+  * Block::set_constraints_weight()], which changes the problem it solves. A
   * Solver that does not is never left solving the old problem: the change
   * is refused, with std::logic_error, before anything is changed. The
   * default is false, a :Solver that handles it says so. */
@@ -850,16 +863,16 @@ class Solver : public ThinComputeInterface
   }
 
 /*--------------------------------------------------------------------------*/
- /// true if the Solver applies the weights of the Variable of a sub-Block
- /** Returns true if the Solver multiplies the coefficients of the Variable
-  * of a sub-Block of its Block in the Constraint outside of the sub-Block
-  * by their weight [see Block::set_variable_weight()]. A Solver that does
-  * not would silently solve another problem, hence it refuses, with
-  * std::logic_error, a Block below which a weight of the Variable is not 1
+ /// true if the Solver applies the constraints weights of the sub-Block
+ /** Returns true if the Solver multiplies the term of a sub-Block of its
+  * Block in the Constraint outside of the sub-Block by its constraints
+  * weight [see Block::set_constraints_weight()]. A Solver that does not
+  * would silently solve another problem, hence it refuses, with
+  * std::logic_error, a Block below which a constraints weight is not 1
   * [see set_Block()]. The default is false, a :Solver that applies them
   * says so. */
 
- [[nodiscard]] virtual bool handles_variable_weight( void ) const {
+ [[nodiscard]] virtual bool handles_constraints_weight( void ) const {
   return( false );
   }
 
@@ -1017,9 +1030,90 @@ class Solver : public ThinComputeInterface
   * identity") of the Solver to any value; when called with nullptr argument,
   * the id() is reset to the default "this". Note that a Solver should always
   * lend its id() to its sub-Solver, if any, so that "lending can be
-  * propagated downwards" along a chain of sub-Solver. */
+  * propagated downwards" along a chain of sub-Solver [see lend_id()]. */
 
  void set_id( void * id = nullptr ) override { f_id = id ? id : this; }
+
+/*--------------------------------------------------------------------------*/
+ /// lend the "identity" \p id to each Solver in \p solvers
+ /** Calls set_id( \p id ) of each Solver in \p solvers (any range of
+  * pointers to Solver, e.g., the registered Solver of a Block [see
+  * Block::get_registered_solvers()]), which with \p id == nullptr takes
+  * the identity back from them. This is how an entity that has had an
+  * identity lent [see set_id()] propagates it to the Solver it drives on a
+  * Block that it may own with that identity, so that they find it owned
+  * rather than locked by someone else: LagBFunction and BendersBFunction do
+  * so with the Solver of their inner Block, BranchAndXSolver with its
+  * relaxation and heuristic Solver. */
+
+ template< class SolverRange >
+ static void lend_id( const SolverRange & solvers , void * id ) {
+  for( auto s : solvers )
+   s->set_id( id );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// lends an identity for as long as the object lives
+ /** Lends the identity \p id [see set_id()] to one entity, or to each of a
+  * range of them (any range of pointers to ThinComputeInterface, e.g., the
+  * registered Solver of a Block [see Block::get_registered_solvers()], as
+  * in lend_id()), and gives each back the identity it had when the object
+  * is destroyed, also when an exception leaves its scope, or before, by
+  * give_back(); that of an entity with no id() is its own [see set_id()].
+  * The entities can also be added one by one, by add(), as they come.
+  * This is how an entity that owns a Block with its identity runs others
+  * on it, which then find the Block owned rather than locked by someone
+  * else. A nullptr entity is ignored. Of course, those run so must not
+  * write the Block concurrently with anyone else sharing the identity,
+  * since none of their lock() of the Block changes anything. */
+
+ class LentId {
+  public:
+  LentId( void ) = default;
+
+  template< class T >
+  LentId( T * t , void * id ) { add( t , id ); }
+
+  template< class Range > requires std::ranges::range< Range >
+  LentId( const Range & r , void * id ) {
+   try {
+    for( auto t : r )
+     add( t , id );
+    }
+   catch( ... ) {
+    give_back();
+    throw;
+    }
+   }
+
+  ~LentId() { give_back(); }
+
+  /// gives each entity back the identity it had, if not done already
+  void give_back( void ) {
+   for( auto it = v_lent.rbegin() ; it != v_lent.rend() ; ++it )
+    it->first->set_id( it->second );
+   v_lent.clear();
+   }
+
+  /// lends the identity \p id to \p t as well, if it is not nullptr
+  template< class T >
+  void add( T * t , void * id ) {
+   if( ! t )
+    return;
+   void * own = nullptr;
+   if constexpr( requires { t->id(); } )
+    own = t->id();
+   v_lent.emplace_back( t , own );
+   t->set_id( id );
+   }
+
+  LentId( const LentId & ) = delete;
+  LentId & operator=( const LentId & ) = delete;
+
+  private:
+  /// the entities lent the identity, each with the identity it had
+  std::vector< std::pair< ThinComputeInterface * , void * > > v_lent;
+  };
 
 /** @} ---------------------------------------------------------------------*/
 /*---------------------- METHODS FOR EVENTS HANDLING -----------------------*/
@@ -1956,7 +2050,7 @@ class Solver : public ThinComputeInterface
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Solver will be added to the factory. Actually, since
   * Solver::private_name() is pure virtual, this ensures that it is not
@@ -2261,8 +2355,10 @@ class Solver : public ThinComputeInterface
   * The base Solver class provides a std::list of smart pointers to
   * Modification where the Modification are stored. In the implementation of
   * the method in the base class, the std::list is protected from concurrent
-  * access via a std::atomic_flag. This implies active wait is involved, but
-  * operations on the std::list are very quick.
+  * access via a std::atomic_flag, taken by a FlagLock so that it is given
+  * back also if an operation on the std::list throws [see FlagLock]. This
+  * implies active wait is involved, but operations on the std::list are
+  * very quick.
   *
   * Actually, it can be argued that the std::atomic_flag is not even needed,
   * because Modification should only happen when a Block is locked, and
@@ -2282,15 +2378,13 @@ class Solver : public ThinComputeInterface
   if( f_no_Mod )
    return;
 
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+  // the active lock on v_mod is given back also if push_back() throws
+  FlagLock lck( f_mod_lock );
 
   if( memo_pointer_cast< const NBModification >( mod ) )
    v_mod.clear();
 
   v_mod.push_back( mod );
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   }
 
 /*--------------------------------------------------------------------------*/
@@ -2338,58 +2432,36 @@ class Solver : public ThinComputeInterface
  /// add the Modification to the queue, without checking for NBModification
 
  void push_back( sp_Mod & mod ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
-
+  FlagLock lck( f_mod_lock );  // also if push_back() throws
   v_mod.push_back( mod );
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   }
 
 /*--------------------------------------------------------------------------*/
  /// returns the front sp_Mod on the Modification queue, nullptr if empty
 
  sp_Mod front( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
-  auto mod = v_mod.empty() ? sp_Mod() : v_mod.front();
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
-
-  return( mod );
+  FlagLock lck( f_mod_lock );
+  return( v_mod.empty() ? sp_Mod() : v_mod.front() );
   }
 
 /*--------------------------------------------------------------------------*/
  /// removes the front sp_Mod from the Modification queue
 
  void pop_front( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
+  FlagLock lck( f_mod_lock );
   v_mod.pop_front();  // remove the first Modification
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
   }
 
 /*--------------------------------------------------------------------------*/
  /// removes and returns the front sp_Mod from the Modification queue
 
  sp_Mod pop( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
+  FlagLock lck( f_mod_lock );
   sp_Mod mod;
   if( ! v_mod.empty() ) {  // there is anything in the queue
    mod = v_mod.front();    // get the first Modification
    v_mod.pop_front();      // remove it from the queue
    }
-
-  f_mod_lock.clear( std::memory_order_release );  // release lock
-
   return( mod );
   }
 
@@ -2397,13 +2469,41 @@ class Solver : public ThinComputeInterface
  /// clear the Modification queue
 
  void mod_clear( void ) {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-   ;
-
+  FlagLock lck( f_mod_lock );
   v_mod.clear();  // clear all Modification
+  }
 
-  f_mod_lock.clear( std::memory_order_release );  // release lock
+/*--------------------------------------------------------------------------*/
+ /// returns the back sp_Mod on the Modification queue, nullptr if empty
+ /** The returned sp_Mod marks the point of the queue up to which the
+  * Modification are old: mods_after() gives those that came after it. */
+
+ sp_Mod mod_back( void ) {
+  FlagLock lck( f_mod_lock );
+  return( v_mod.empty() ? sp_Mod() : v_mod.back() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// returns the sp_Mod of the queue that came after \p mark
+ /** Returns, in order and without removing them, the sp_Mod of the queue
+  * that came after \p mark, as returned by an earlier mod_back(): those
+  * after it if it is still in the queue, all of them if it is not (an
+  * NBModification has cleared the queue since, see add_Modification()) or
+  * if it is nullptr (the queue was empty). The queue is read in one step
+  * under its active lock, so that the answer is right whatever the other
+  * threads have added or cleared in between, which a count of the queue
+  * taken at two moments is not: an NBModification followed by as many
+  * Modification as were there before leaves the length as it was. This
+  * assumes that, between the two calls, nothing but add_Modification()
+  * and push_back() changes the queue, as is the case while the Solver is
+  * in compute() and is the only one removing from it. */
+
+ std::vector< sp_Mod > mods_after( const sp_Mod & mark ) {
+  FlagLock lck( f_mod_lock );
+  auto it = mark ? std::find( v_mod.begin() , v_mod.end() , mark )
+                 : v_mod.end();
+  it = ( it == v_mod.end() ) ? v_mod.begin() : std::next( it );
+  return( std::vector< sp_Mod >( it , v_mod.end() ) );
   }
 
 /** @} ---------------------------------------------------------------------*/
@@ -2422,23 +2522,12 @@ class Solver : public ThinComputeInterface
  static SolverFactoryMap & f_factory( void );
 
 /*--------------------------------------------------------------------------*/
- /// the constructor of the named :Solver in the factory, empty if none
- /** Read under the lock of the factories [see SMSpp_factory_mutex()], and
-  * returned so that the :Solver is constructed out of it. */
-
- static SolverFactory find_in_factory( const std::string & classname ) {
-  std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-  const auto it = Solver::f_factory().find( classname );
-  return( it == Solver::f_factory().end() ? SolverFactory() : it->second );
-  }
-
-/*--------------------------------------------------------------------------*/
  /// empty placeholder for class-specific static initialization
  /** The method static_initialization() is an empty placeholder which is made
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Solver class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of

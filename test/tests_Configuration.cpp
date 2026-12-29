@@ -2703,6 +2703,14 @@ static void test_map_override( void )
  assert( throws< std::invalid_argument >( []() {
     from_text( "*" + file( "map.txt" ) + " + 1 A" ); } ) );
 
+ // so are an unreadable count and, at the end of the stream, more entries
+ // announced than given
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*" + file( "map.txt" ) + " + x" ); } ) );
+ assert( throws< std::invalid_argument >( []() {
+    from_text( "*" + file( "map.txt" ) +
+	       " + 2 A SimpleConfiguration<int> 5" ); } ) );
+
  // the full text of a meta-configuration refuses a truncated body, and a
  // negative or unreadable count, as well, and a key given twice keeps the
  // last value
@@ -2720,6 +2728,15 @@ static void test_map_override( void )
 			"A SimpleConfiguration<int> 2" );
  assert( m && ( m->f_value.size() == 1 ) &&
 	 ( value_of< int >( m->f_value.at( "A" ) ) == 2 ) );
+ delete m;
+
+ // while it tolerates a count larger than the entries, also when a comment
+ // follows the last one
+ m = text_as< SC_map >( "SimpleConfiguration<std::map<std::string,"
+			"Configuration*>> 3 A SimpleConfiguration<int> 1\n"
+			"# the end\n" );
+ assert( m && ( m->f_value.size() == 1 ) &&
+	 ( value_of< int >( m->f_value.at( "A" ) ) == 1 ) );
  delete m;
 
  std::cout << "override of a meta-configuration: OK" << std::endl;

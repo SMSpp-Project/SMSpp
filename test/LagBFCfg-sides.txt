@@ -1,0 +1,53 @@
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - LagBFCfg-sides.txt  - - - - - - - - - - - - -
+#
+# A txt description of a ComputeConfig of a LagBFunction: that of
+# LagBFCfg-Box.txt, whose BlockSolverConfig registers a BoxSolver in the
+# inner Block, with intPoolSides 1, so that the global pool follows a change
+# of the sides of the inner Block; it is read by tests_LagBFunction.cpp
+#
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+*LagBFCfg-Box.txt +
+
+1  # f_diff == 1 ==> only the entries below are changed
+
+1  # number of integer parameters
+
+# now all the integer parameters
+intPoolSides    1  # the global pool follows a change of the sides
+
+0  # number of double parameters
+
+# now all the double parameters
+# [none]
+
+0  # number of string parameters
+
+# now all the string parameters
+# [none]
+
+0  # number of vector-of-int parameters
+
+# now all the vector-of-int parameters
+# [none]
+
+0  # number of vector-of-double parameters
+
+# now all the vector-of-double parameters
+# [none]
+
+0  # number of vector-of-string parameters
+
+# now all the vector-of-string parameters
+# [none]
+
+# no "extra" Configuration slot: the override keeps the extra of its base,
+# the BlockSolverConfig of the BoxSolver, only if the slot is not there,
+# while a "*  # [none]" would replace it with nothing and leave the inner
+# Block with no Solver
+
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# - - - - - - - - - - - - - - END LagBFCfg-sides.txt  - - - - - - - - - - - -
+# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

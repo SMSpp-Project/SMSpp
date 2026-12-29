@@ -287,7 +287,7 @@ class LinearFunction : public C15Function
   * them. Not that the LinearFunction would have, but the Observer may.
   * By not having any Variable, the Observer can no longer do that. */
 
- void clear( void ) override { v_pairs.clear(); }
+ void clear( void ) override { v_pairs.clear(); f_dirty = true; }
 
 /** @} ---------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
@@ -329,6 +329,13 @@ class LinearFunction : public C15Function
 /*--------------------------------------------------------------------------*/
 /** @name Methods describing the behavior of the LinearFunction
  *  @{ */
+
+ /// computes the value of the LinearFunction
+ /** Computes the value of the LinearFunction at the current value of the
+  * Variable if changedvars is true or if the LinearFunction has changed (any
+  * of the methods modifying it has been called) since the last call;
+  * otherwise the value of the last call is still the right one, and it is
+  * kept. */
 
  int compute( bool changedvars ) final;
 
@@ -809,6 +816,12 @@ class LinearFunction : public C15Function
   * LinearFunction. */
 
  FunctionValue f_value;  ///< the value of the Function
+
+ bool f_dirty = true;
+ ///< true if the LinearFunction has changed since the last compute()
+ /**< Set by every method modifying the LinearFunction and cleared by
+  * compute(), so that compute( false ) computes the value anew if the data
+  * has changed even if the Variable have not. */
 
  FunctionValue f_constant_term;
  ///< the value of the constant term of this Function

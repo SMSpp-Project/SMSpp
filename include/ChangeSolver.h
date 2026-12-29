@@ -260,10 +260,15 @@ class RelaxationSolver : public virtual ChangeSolver
  /// produce the Changes generating the children of the current node
  /** Given the current state of the Block, return the vector of Changes
   * each of which, applied to it, generates one of the children of the
-  * current node of the enumeration tree; the returned vector is not
-  * supposed to be empty, and ownership of the Changes is transferred to
-  * the caller. The Changes are supposed to be "atomic", i.e., directly
-  * applicable via apply().
+  * current node of the enumeration tree, and ownership of the Changes is
+  * transferred to the caller. The Changes are supposed to be "atomic",
+  * i.e., directly applicable via apply(), and the children have to cover
+  * the part of the node that may contain solutions better than the
+  * incumbent (which holds in particular when they partition the node). The
+  * returned vector is not supposed to be empty, unless the last compute()
+  * has solved the node, i.e., has found there a solution of the original
+  * problem within its tolerance of the bound, in which case the empty
+  * vector makes the node a leaf of the enumeration.
   *
   * The order of the returned vector is significant: the caller may decide
   * to explore the children in that order, so a RelaxationSolver should
@@ -311,6 +316,33 @@ class RelaxationSolver : public virtual ChangeSolver
 
  [[nodiscard]] virtual bool has_true_var_solution( void ) {
   return( true );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the possible sources of a true solution [see get_true_solution_source()]
+
+ enum true_solution_source {
+  eNoTrueSolution = 0 ,  ///< no true solution is available
+  eRelaxationSolution ,  ///< the solution of the relaxation is a true one
+  eRoundedSolution ,     ///< a rounding of the solution of the relaxation
+  eHeuristicSolution ,   ///< a heuristic run along with the relaxation
+  eNumTrueSolutionSources  ///< the number of the sources above
+  };
+
+/*--------------------------------------------------------------------------*/
+ /// tells where the current true solution comes from
+ /** Called after compute(), this method returns the source of the true
+  * solution that has_true_var_solution() says available, as a value of
+  * true_solution_source: eNoTrueSolution if there is none, otherwise
+  * whether it is the solution of the relaxation itself, a rounding of it
+  * or the outcome of a heuristic (say, a feasibility pump or a local
+  * search). A caller that keeps an incumbent can then tell what has
+  * produced it. The default implementation returns eRelaxationSolution
+  * if has_true_var_solution() returns true and eNoTrueSolution otherwise,
+  * which is OK for relaxations that have no rounding nor heuristic. */
+
+ [[nodiscard]] virtual int get_true_solution_source( void ) {
+  return( has_true_var_solution() ? eRelaxationSolution : eNoTrueSolution );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -423,16 +455,23 @@ class RelaxationSolver : public virtual ChangeSolver
  *
  * The bound so obtained can be passed on: once shifted, \f$ D( \nu ) \f$
  * and the value kept in the certificate are valid under the new data, and
- * the next change shifts them again from there. The protocol is the
+ * the next change shifts them again from there, as long as each change
+ * shifts them (see below). The protocol is the
  * following. The driver asks, right after the compute() of a node, for the
  * certificate of the bound the RelaxationSolver has given there [see
  * get_bound_certificate()], and keeps it with the node. Once the data have
  * changed it calls prepare_bound_shift(), once and before any compute(),
  * and then, for each node it wants to bound again, it moves the
  * RelaxationSolver to the node and calls shifted_bound() with the bound of
- * the node and its certificate. A RelaxationSolver that can do none of
- * this keeps the defaults, which say so, and the driver then solves the
- * nodes again.
+ * the node and its certificate. A certificate refers to the data under
+ * which it has been given or last shifted, and the next shifted_bound()
+ * adds to it only the changes since the last compute(): the driver keeps it
+ * only while it refers to the data of the last solve, i.e., it drops the
+ * certificate of a node that it solves again without asking for a new one,
+ * and those that it does not shift at a change (say, because it does not
+ * call prepare_bound_shift() then, or because that returns false). A
+ * RelaxationSolver that can do none of this keeps the defaults, which say
+ * so, and the driver then solves the nodes again.
  *  @{ */
 
 /*--------------------------------------------------------------------------*/

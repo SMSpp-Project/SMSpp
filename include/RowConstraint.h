@@ -827,10 +827,26 @@ class RowConstraintMod : public ConstraintMod {
 /*---------------------- CONSTRUCTOR & DESTRUCTOR --------------------------*/
 
  /// constructor: calls that of ConstraintMod, with the changes() of the type
+ /** regn says which way the feasible region may move, both by default; the
+  * setters of the sides, which know the old values, say it [see
+  * regn_of()]. */
 
  explicit RowConstraintMod( RowConstraint * cnst , int mod = eChgLHS ,
-			    bool cB = true )
-  : ConstraintMod( cnst , mod , cB ) { set_changes( changes_of( mod ) ); }
+			    bool cB = true ,
+			    ModConcern regn = eRegnShrink | eRegnGrow )
+     : ConstraintMod( cnst , mod , cB ) {
+  set_changes( ( changes_of( mod ) & ~( eRegnShrink | eRegnGrow ) ) | regn );
+  }
+
+ /// which way the region moves when the sides go from [ l , u ] to [ m , v ]
+
+ static constexpr ModConcern regn_of( RowConstraint::RHSValue l ,
+				      RowConstraint::RHSValue u ,
+				      RowConstraint::RHSValue m ,
+				      RowConstraint::RHSValue v ) {
+  return( ( ( m > l ) || ( v < u ) ? eRegnShrink : 0 ) |
+	   ( ( m < l ) || ( v > u ) ? eRegnGrow : 0 ) );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// what a RowConstraintMod of type \p mod changes [see changes()]

@@ -127,15 +127,24 @@ class Configuration
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically that :Configuration .cpp file. If
-  *   the name of the class contains any parentheses, then one must enclose
-  *   the name of the class in parentheses and instead add the line
+  *   the class is an instantiation of a template, then one must instead add
+  *   the line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyConfiguration< int > one
   * could pass "MyConfiguration<int>" or "MyConfiguration< int >" (even " M y
   * C o n f i g u r a t i o n < int > " would work).
+  *
+  * If there is no class with the given name, also in the plugins [see
+  * SMSpp_load_plugin()], std::invalid_argument is thrown, after a line on
+  * std::cerr that says which module has it, if a module of SMS++ does, and
+  * how to get it [see SMSpp_resolve_class()]; thus, e.g., a :Configuration
+  * of a module that the program is not linked to is constructed (and
+  * deserialized) also before any :Block or :Solver of that module.
   *
   * @param classname The name of the :Configuration class that must be
   *        constructed. */
@@ -143,17 +152,23 @@ class Configuration
  static Configuration * new_Configuration( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
 						std::string( classname ) ) );
-  ConfigurationFactory f;
-  {
-   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-   const auto it = Configuration::f_factory().find( classname_ );
-   if( it != Configuration::f_factory().end() )
-    f = it->second;
-   }
+  // not linked: the plugin that registers it, if any, else says which
+  // module has it [see SMSFactory.h]
+  const auto f = SMSpp_find_or_load( Configuration::f_factory() , classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
 				 " not present in Configuration factory" ) );
   return( f() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the names of the :Configuration in the factory, in alphabetical order
+ /** The names of the :Configuration classes that the factory holds now,
+  * i.e., of those linked into the program and of those of the plugins
+  * loaded so far [see SMSpp_load_plugin()]. */
+
+ static std::vector< std::string > get_factory_names( void ) {
+  return( SMSpp_factory_names( Configuration::f_factory() ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -407,7 +422,7 @@ class Configuration
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Configuration will be added to the factory. Actually, since
   * Configuration::private_name() is pure virtual, this ensures that it is not
@@ -556,6 +571,7 @@ class Configuration
   if( ( type != eProbFile ) && ( type != eConfigFile ) )
    throw( std::invalid_argument( "invalid SMS++ netCDF file type" ) );
 
+  NcLock lock;
   netCDF::NcFile f;
   if( ( ! replace ) && std::filesystem::exists( filename ) ) {
    try { f.open( filename , netCDF::NcFile::write ); }
@@ -727,7 +743,7 @@ class Configuration
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Configuration class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of
@@ -1069,11 +1085,14 @@ class SimpleConfiguration : public Configuration
   * std::string , Configuration * > >, the "meta"-configuration, accepts it:
   * its body is that of load(), the number of entries and then each key with
   * its Configuration, and each entry replaces the one of the same key (the
-  * Configuration of which is deleted) or is added, the others being kept
-  * (unlike load(), a count of 0 changes nothing and a count larger than the
-  * entries given is refused);
+  * Configuration of which is deleted) or is added, the others being kept;
   * hence, a "meta"-configuration that differs from another in some classes
-  * is written as the other one followed by those classes alone. */
+  * is written as the other one followed by those classes alone. Unlike in
+  * load(), which empties the map with a count of 0 and otherwise adds the
+  * entries to those already there, a count of 0 changes nothing, and a
+  * count larger than the entries given is refused at the end of the stream;
+  * inside another Configuration the count must be exact, since the token
+  * that follows the body would be read as a key. */
 
  void merge_overrides( std::istream & input ) override {
   Configuration::merge_overrides( input );

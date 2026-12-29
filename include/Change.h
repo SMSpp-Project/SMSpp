@@ -138,32 +138,47 @@ class Change {
   *     SMSpp_insert_in_factory_cpp_0( name_of_the_class );
   *
   *   to exactly *one* .cpp file, typically that :Change .cpp file. If the
-  *   name of the class contains any parentheses, then one must enclose the
-  *   name of the class in parentheses and instead add the line
+  *   class is an instantiation of a template, then one must instead add the
+  *   line
   *
-  *     SMSpp_insert_in_factory_cpp_0( ( name_of_the_class ) );
+  *     SMSpp_insert_in_factory_cpp_0_t( name_of_the_class );
+  *
+  *   whose name may also contain commas [see SMSFactory.h].
   *
   * Any whitespaces that the given \p classname may contain is ignored. So,
   * for example, to create an instance of the class MyChange< int > one could
   * pass "MyChange<int>" or "MyChange< int >" (even " M y C h a n g e < int >
   * would work).
   *
+  * If there is no class with the given name, also in the plugins [see
+  * SMSpp_load_plugin()], std::invalid_argument is thrown, after a line on
+  * std::cerr that says which module has it, if a module of SMS++ does, and
+  * how to get it [see SMSpp_resolve_class()]; thus, e.g., a :Change of a
+  * module that the program is not linked to is constructed (and
+  * deserialized) also before any :Block or :Solver of that module.
+  *
   * @param classname The name of the :Change class that must be constructed */
 
  static Change * new_Change( const std::string & classname ) {
   const std::string classname_( SMSpp_classname_normalise(
         std::string( classname ) ) );
-  ChangeFactory f;
-  {
-   std::shared_lock< std::shared_mutex > lock( SMSpp_factory_mutex() );
-   const auto it = Change::f_factory().find( classname_ );
-   if( it != Change::f_factory().end() )
-    f = it->second;
-   }
+  // not linked: the plugin that registers it, if any, else says which
+  // module has it [see SMSFactory.h]
+  const auto f = SMSpp_find_or_load( Change::f_factory() , classname_ );
   if( ! f )
    throw( std::invalid_argument( classname +
                                  " not present in Change factory" ) );
   return( f() );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the names of the :Change in the factory, in alphabetical order
+ /** The names of the :Change classes that the factory holds now, i.e., of
+  * those linked into the program and of those of the plugins loaded so far
+  * [see SMSpp_load_plugin()]. */
+
+ static std::vector< std::string > get_factory_names( void ) {
+  return( SMSpp_factory_names( Change::f_factory() ) );
   }
 
  /*--------------------------------------------------------------------------*/
@@ -239,6 +254,7 @@ class Change {
   try {
    // if filename does not contain "[idx]" at the end
    if( filename.back() != ']' ) {
+    NcLock lock;
     netCDF::NcFile f( filename , netCDF::NcFile::read );
     return( deserialize( f ) );
     }
@@ -250,6 +266,7 @@ class Change {
 
    std::string fn( filename ); 
    fn.erase( pos );
+   NcLock lock;
    netCDF::NcFile f( fn , netCDF::NcFile::read );
 
    return( deserialize( f , idx ) );
@@ -325,7 +342,7 @@ class Change {
   *
   * The method works by dispatching the private virtual method private_name().
   * The latter is automatically implemented by the 
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h], hence this
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h], hence this
   * comes at no cost since these have to be called somewhere to ensure that
   * any :Change will be added to the factory. Actually, since 
   * Change::private_name() is pure virtual, this ensures that it is not
@@ -362,6 +379,7 @@ class Change {
   * is not expected that derived classes will have a need to re-define it.  */
 
  virtual void serialize( const std::string & filename ) const {
+  NcLock lock;
   netCDF::NcFile f( filename, netCDF::NcFile::replace );
   serialize_f( f );
   }
@@ -493,7 +511,7 @@ class Change {
   * available to derived classes that need to perform some class-specific
   * static initialization besides these of any :Change class, i.e., the
   * management of the factory. This method is invoked by the
-  * SMSpp_insert_in_factory_cpp_* macros [see SMSTypedefs.h] during the
+  * SMSpp_insert_in_factory_cpp_* macros [see SMSFactory.h] during the
   * standard initialization procedures. If a derived class needs to perform
   * any static initialization it just have to do this into its version of
   * this method; if not it just has nothing to do, as the (empty) method of

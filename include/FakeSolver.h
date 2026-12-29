@@ -24,6 +24,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <optional>
+
 #include "Solver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -105,24 +107,45 @@ class FakeSolver : public Solver {
   * once it has done with the Modification whatever she wants to.
   *
   * Because this is done externally, methods are provided to expose the
-  * internal atomic flag that is supposed to protect the list. */
+  * internal atomic flag that is supposed to protect the list: the scoped
+  * lock of scoped_lock_Modification_list() is the one to use, since it is
+  * given back however its scope is left, also by an exception. */
 
  Lst_sp_Mod & get_Modification_list() { return( v_mod ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// ensure that the list of Modification is locked, only return when it is
+ /// a scoped lock of the list of Modification
+ /** Returns a FlagLock holding the active lock of the list of Modification,
+  * which is given back when the FlagLock is destroyed or its unlock() is
+  * called, also if an exception leaves its scope:
+  *
+  *     auto lck = fs.scoped_lock_Modification_list();
+  *     for( auto & mod : fs.get_Modification_list() ) ...
+  *     fs.get_Modification_list().clear(); */
 
- void lock_Modification_list() {
-  // try to acquire lock, spin on failure
-  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
- }
+ [[nodiscard]] FlagLock scoped_lock_Modification_list( void ) {
+  return( FlagLock( f_mod_lock ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// ensure that the list of Modification is locked, only return when it is
+ /** Takes the FlagLock of the list of Modification and keeps it until
+  * unlock_Modification_list() is called.
+  *
+  * \deprecated scoped_lock_Modification_list() is to be used instead: the
+  * lock taken here has to be given back by unlock_Modification_list() on
+  * every way out, an exception included, while that one is given back by
+  * itself. */
+
+ void lock_Modification_list() { f_mod_list_lock.emplace( f_mod_lock ); }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// release the lock on the list of Modification
+ /** Gives back the FlagLock taken by lock_Modification_list(), if any.
+  *
+  * \deprecated scoped_lock_Modification_list() is to be used instead. */
 
- void unlock_Modification_list() {
-  f_mod_lock.clear( std::memory_order_release );  // release lock
- }
+ void unlock_Modification_list() { f_mod_list_lock.reset(); }
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
@@ -135,6 +158,13 @@ class FakeSolver : public Solver {
 /*--------------------------------------------------------------------------*/
 
  SMSpp_insert_in_factory_h;
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- PRIVATE FIELDS ------------------------------*/
+/*--------------------------------------------------------------------------*/
+
+ /// the FlagLock taken by lock_Modification_list(), if any
+ std::optional< FlagLock > f_mod_list_lock;
 
 /*--------------------------------------------------------------------------*/
 

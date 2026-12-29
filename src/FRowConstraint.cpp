@@ -93,6 +93,8 @@ void FRowConstraint::set_rhs( c_RHSValue rhs_value , ModParam issueMod )
  if( f_rhs == rhs_value )  // actually doing nothing
   return;                  // cowardly (and silently) return
 
+ const auto regn = RowConstraintMod::regn_of( f_lhs , f_rhs , f_lhs ,
+					      rhs_value );
  f_rhs = rhs_value;        // change the value
 
  if( ( ! get_Block() ) ||
@@ -100,9 +102,9 @@ void FRowConstraint::set_rhs( c_RHSValue rhs_value , ModParam issueMod )
   return;
 
  get_Block()->add_Modification( std::make_shared< RowConstraintMod >(
-                             this , RowConstraintMod::eChgRHS ,
-                             Observer::par2concern( issueMod ) ) ,
-                            Observer::par2chnl( issueMod ) );
+				  this , RowConstraintMod::eChgRHS ,
+				  Observer::par2concern( issueMod ) , regn ) ,
+				Observer::par2chnl( issueMod ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -115,6 +117,8 @@ void FRowConstraint::set_lhs( c_RHSValue lhs_value , ModParam issueMod )
  if( f_lhs == lhs_value )  // actually doing nothing
   return;                  // cowardly (and silently) return
 
+ const auto regn = RowConstraintMod::regn_of( f_lhs , f_rhs , lhs_value ,
+					      f_rhs );
  f_lhs = lhs_value;        // change the value
 
  if( ( ! get_Block() ) ||
@@ -122,9 +126,9 @@ void FRowConstraint::set_lhs( c_RHSValue lhs_value , ModParam issueMod )
   return;
 
  get_Block()->add_Modification( std::make_shared< RowConstraintMod >(
-                             this , RowConstraintMod::eChgLHS ,
-                             Observer::par2concern( issueMod ) ) ,
-                            Observer::par2chnl( issueMod ) );
+				  this , RowConstraintMod::eChgLHS ,
+				  Observer::par2concern( issueMod ) , regn ) ,
+				Observer::par2chnl( issueMod ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -137,6 +141,8 @@ void FRowConstraint::set_both( c_RHSValue both_value , ModParam issueMod )
  if( ( f_rhs == both_value ) && ( f_lhs == both_value ) )  // doing nothing
   return;                                 // cowardly (and silently) return
 
+ const auto regn =
+   RowConstraintMod::regn_of( f_lhs , f_rhs , both_value , both_value );
  f_lhs = both_value;
  f_rhs = both_value;
 
@@ -145,9 +151,9 @@ void FRowConstraint::set_both( c_RHSValue both_value , ModParam issueMod )
   return;
 
  get_Block()->add_Modification( std::make_shared< RowConstraintMod >(
-                             this , RowConstraintMod::eChgBTS ,
-                             Observer::par2concern( issueMod ) ) ,
-                            Observer::par2chnl( issueMod ) );
+				  this , RowConstraintMod::eChgBTS ,
+				  Observer::par2concern( issueMod ) , regn ) ,
+				Observer::par2chnl( issueMod ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -272,14 +278,15 @@ void FRowConstraint::add_Modification( sp_Mod mod , c_ChnlName chnl )
 
   // FunctionMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   /* The Function shifted upwards makes the RHS harder to satisfy and the LHS
-     easier, downwards the opposite, NaN both; a relaxed Constraint is not
-     in the feasible region, which does not change. */
+     easier, downwards the opposite, NaN both; the direction is that of the
+     ends of the interval of the change [see FunctionMod::shift_lower()],
+     which say the same as shift() when no interval is set. A relaxed
+     Constraint is not in the feasible region, which does not change. */
   {
    const auto tmod = memo_pointer_cast< FunctionMod >( mod );
    if( tmod ) {
-    const auto shift = tmod->shift();
-    const bool up = std::isnan( shift ) || ( shift > 0 );
-    const bool down = std::isnan( shift ) || ( shift < 0 );
+    const bool up = tmod->shift_upper() > 0;
+    const bool down = tmod->shift_lower() < 0;
     const bool lhs = get_lhs() > -RHSINF;
     const bool rhs = get_rhs() < RHSINF;
     Modification::ModConcern c = Modification::eModCnsCoef;

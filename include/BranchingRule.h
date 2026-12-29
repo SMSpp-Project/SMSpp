@@ -10,7 +10,9 @@
  * in which the children are explored, the estimates of the best value under
  * each of them (BranchEstimator), the pseudocosts that give them
  * (PseudoCosts), and the pseudocosts read from a file for the candidates
- * that have none yet (LearnedPseudoCosts). They know nothing of the
+ * that have none yet (LearnedPseudoCosts); and the rule that puts them
+ * together (BranchingRule), with the strategy and the parameters that a
+ * RelaxationSolver exposes. They know nothing of the
  * enumerative Solver that uses the RelaxationSolver, nor of the relaxation:
  * each RelaxationSolver describes its own candidates, decides which
  * component to use (say, by a parameter of its own), and gives
@@ -48,6 +50,8 @@
 #include <string>
 
 #include <unordered_map>
+
+#include <utility>
 
 #include <vector>
 
@@ -372,6 +376,178 @@ class LearnedPseudoCosts
  LearnedBranching f_up;     ///< the model of the pseudocosts "up"
 
  };  // end( class( LearnedPseudoCosts ) )
+
+/*--------------------------------------------------------------------------*/
+/*--------------------------- CLASS BranchingRule --------------------------*/
+/*--------------------------------------------------------------------------*/
+/// the choice of the variable to branch upon and the estimates of the
+/// children, out of the components above
+/** A RelaxationSolver that branches upon fractional variables owns one
+ * BranchingRule, gives it its parameters [see set_strategy() and the other
+ * setters] and, at each branching, the candidates of the node as
+ * BranchCandidate, the id of each being the index of its variable, the same
+ * at all the nodes (it names the variable for the pseudocosts); the position
+ * of a candidate in the vector given is what the Evaluator of strong
+ * branching is called with. The BranchingRule chooses the candidate by its
+ * strategy [see strategy], gives the estimates of the children [see
+ * estimates()] and learns the pseudocosts out of the bounds of the children
+ * that strong branching computes and of those that the RelaxationSolver
+ * observes [see observe()]. The RelaxationSolver keeps what depends on the
+ * relaxation: which variables are candidates and in which order, how a child
+ * is evaluated and the Change that generate the children. */
+
+class BranchingRule
+{
+ public:
+
+ /// the strategies by which the candidate is chosen [see choose()]
+ enum strategy {
+  eMostFractional = 0 ,  ///< the first candidate, i.e., the most fractional
+  eStrongBranching = 1 , ///< the best of the first ones by strong branching
+  eLearned = 2 ,         ///< the best of the first ones by a learned model
+  eOnline = 3            ///< a model learned online, not handled here
+  };
+
+ /// the bounds of the "down" and of the "up" child of the candidate of the
+ /// given position
+ /** On the side of the relaxation (the lower one for a minimization
+  * problem), +/- infinity for a child found empty, NaN for a child that is
+  * not evaluated (say, for lack of time), which counts as no improvement
+  * and as no observation of the pseudocosts; the RelaxationSolver is
+  * expected to be back at the node afterwards. */
+
+ using Evaluator = std::function< std::array< double , 2 >( std::size_t ) >;
+
+ /// the fraction of the variables that are fixed at the node, computed only
+ /// when a feature needs it
+ using Fixed = std::function< double( void ) >;
+
+ /// the strategy [see strategy], eMostFractional by default
+ void set_strategy( int s ) { f_strategy = s; }
+
+ /// the number of the candidates of eStrongBranching and eLearned, which
+ /// must be positive when they are used [10]
+ void set_strong_cands( int k ) { f_strong_cands = k; }
+
+ /// whether estimates() gives the estimates of the pseudocosts (nonzero),
+ /// which are then learned, or none (0) [0]
+ void set_estimate( int e ) { f_estimate = e; }
+
+ /// the file to which eStrongBranching appends its data, none if empty
+ /// [see StrongBranching::write_log()]
+ void set_strong_log( std::string file ) { f_strong_log = std::move( file ); }
+
+ /// the file of the model of eLearned [see LearnedBranching], read at its
+ /// first use
+ void set_branch_model( std::string file ) {
+  f_branch_model = std::move( file );
+  f_model = LearnedBranching();
+  }
+
+ /// the file of the priors of the pseudocosts [see LearnedPseudoCosts], read
+ /// at its first use; with none, a variable never branched upon takes the
+ /// mean of the pseudocosts of the others
+ void set_estimate_model( std::string file ) {
+  f_estimate_model = std::move( file );
+  f_pc_model = LearnedPseudoCosts();
+  }
+
+ [[nodiscard]] int get_strategy( void ) const { return( f_strategy ); }
+ [[nodiscard]] int get_strong_cands( void ) const { return( f_strong_cands ); }
+ [[nodiscard]] int get_estimate( void ) const { return( f_estimate ); }
+
+ [[nodiscard]] const std::string & get_strong_log( void ) const {
+  return( f_strong_log );
+  }
+
+ [[nodiscard]] const std::string & get_branch_model( void ) const {
+  return( f_branch_model );
+  }
+
+ [[nodiscard]] const std::string & get_estimate_model( void ) const {
+  return( f_estimate_model );
+  }
+
+ /// forget the pseudocosts and the count of the branchings (say, for a new
+ /// problem), keeping the parameters and the models read
+ void reset( void ) {
+  f_pc = PseudoCosts();
+  f_calls = 0;
+  }
+
+ /// count a new branching, the number of which strStrongLog writes
+ void count_call( void ) { ++f_calls; }
+
+ /// the number of the branchings counted so far [see count_call()]
+ [[nodiscard]] unsigned long calls( void ) const { return( f_calls ); }
+
+ /// the position in \p cands of the candidate to branch upon
+ /** By the strategy: eMostFractional returns 0, the others shorten \p cands
+  * to its first get_strong_cands() elements and return the one that strong
+  * branching [see strong()], with \p children, or the model of eLearned
+  * scores best, the data of strong branching being then written to the file
+  * of set_strong_log(), if any. \p node is the bound of the node and
+  * \p maximize the sense of the problem; \p log, if not nullptr, gets one
+  * line per candidate of strong branching. Throws std::invalid_argument for
+  * eOnline or an unknown strategy, for a non positive number of candidates
+  * with a strategy that needs them, and for eLearned with no model. */
+
+ std::size_t choose( std::vector< BranchCandidate > & cands , double node ,
+		     bool maximize , const Fixed & fixed ,
+		     const Evaluator & children , std::ostream * log = nullptr );
+
+ /// strong branching on all the candidates, with the product score
+ /** As StrongBranching::evaluate(), a child not evaluated by \p children
+  * (NaN) counting as no improvement; with set_estimate() nonzero, the
+  * bounds of the children evaluated are observations of the pseudocosts
+  * [see observe()]. */
+
+ std::vector< StrongBranching::Eval > strong(
+				  const std::vector< BranchCandidate > & cands ,
+				  double node , bool maximize ,
+				  const Evaluator & children ,
+				  std::ostream * log = nullptr );
+
+ /// append the data of strong branching to the file of set_strong_log(),
+ /// if any [see StrongBranching::write_log()]
+ void write_log( const std::vector< BranchCandidate > & cands ,
+		 const std::vector< StrongBranching::Eval > & evals ,
+		 std::size_t chosen , double node , const Fixed & fixed ) const;
+
+ /// the estimates of the "down" and of the "up" child of the candidate
+ /// whose id is \p id, by the pseudocosts of all the candidates \p cands
+ /** As PseudoCosts::estimates(), with the priors of the file of
+  * set_estimate_model(), if any; throws std::logic_error if no candidate
+  * has that id. */
+
+ std::vector< double > estimates(
+				  const std::vector< BranchCandidate > & cands ,
+				  std::size_t id , double node , bool maximize ,
+				  const Fixed & fixed );
+
+ /// record that the bound went from \p father to \p child when the variable
+ /// \p id moved by \p moved in the direction \p dir [see PseudoCosts]
+ void observe( std::size_t id , int dir , double moved , double father ,
+	       double child , bool maximize ) {
+  f_pc.record( id , dir , moved , maximize ? father - child
+		                           : child - father );
+  }
+
+ private:
+
+ int f_strategy = eMostFractional;  ///< the strategy
+ int f_strong_cands = 10;           ///< the candidates of strong branching
+ int f_estimate = 0;                ///< whether the estimates are given
+ std::string f_strong_log;          ///< the file of the strong branching data
+ std::string f_branch_model;        ///< the file of the model of eLearned
+ std::string f_estimate_model;      ///< the file of the priors
+ unsigned long f_calls = 0;         ///< the branchings counted so far
+
+ LearnedBranching f_model;          ///< the model of eLearned
+ PseudoCosts f_pc;                  ///< the pseudocosts, by id
+ LearnedPseudoCosts f_pc_model;     ///< the priors of the pseudocosts
+
+ };  // end( class( BranchingRule ) )
 
 /** @} end( group( BranchingRule_CLASSES ) ) */
 

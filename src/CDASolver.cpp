@@ -35,17 +35,20 @@ using namespace SMSpp_di_unipi_it;
 Solution * CDASolver::get_Solution( Configuration * solc )
 {
  // the primal information, exactly as the base implementation does
- if( has_var_solution() ) {
-  f_Block->lock( f_id );
+ const bool has_sol = has_var_solution();
+ if( ( ! has_sol ) && ( ! has_var_direction() ) )
+  return( nullptr );
+
+ // the Block is given back also if writing the solution throws
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  throw( std::runtime_error( "CDASolver::get_Solution: unable to lock the "
+			     "Block" ) );
+
+ if( has_sol )
   get_var_solution( solc );
-  }
  else
-  if( has_var_direction() ) {
-   f_Block->lock( f_id );
-   get_var_direction( solc );
-   }
-  else
-   return( nullptr );
+  get_var_direction( solc );
 
  /* The dual information, which the base implementation leaves to whatever
   * happens to be in the Constraint, i.e., typically zero: this is what a
@@ -58,7 +61,7 @@ Solution * CDASolver::get_Solution( Configuration * solc )
    get_dual_direction( solc );
 
  auto sol = f_Block->get_Solution( solc , false );
- f_Block->unlock( f_id );
+ lck.unlock();
 
  return( sol );
 

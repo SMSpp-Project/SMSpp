@@ -36,20 +36,20 @@ using namespace SMSpp_di_unipi_it;
 /*--------------------------------------------------------------------------*/
 
 int QuadFunction::compute( bool changedvars ) {
- DQuadFunction::compute( changedvars );
- f_value = DQuadFunction::f_value;
- if( changedvars ) {
-  // Compute the off-diagonal
-  for( int k = 0 ; k < mat_nd.outerSize() ; ++k ) {
-   for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
-    auto variable_value1 = std::get< 0 >( v_triples[ it.row() ] )->get_value();
-    auto variable_value2 = std::get< 0 >( v_triples[ it.col() ] )->get_value();
-    f_value += variable_value1 * variable_value2 * it.value();
+ if( ! ( changedvars || f_dirty ) )  // the value of the last compute()
+  return( kOK );                     // is still the right one
+
+ // the diagonal part, which also clears f_dirty, then the off-diagonal one
+ DQuadFunction::compute( true );
+ for( int k = 0 ; k < mat_nd.outerSize() ; ++k )
+  for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
+   auto variable_value1 = std::get< 0 >( v_triples[ it.row() ] )->get_value();
+   auto variable_value2 = std::get< 0 >( v_triples[ it.col() ] )->get_value();
+   f_value += variable_value1 * variable_value2 * it.value();
    }
-  }
- }
+
  return( kOK );
-}
+ }
 
 /*--------------------------------------------------------------------------*/
 
@@ -183,49 +183,15 @@ void QuadFunction::get_linearization_coefficients( SparseVector & g ,
 
 bool QuadFunction::is_convex( void ) {
  identify_convexity();
- switch( my_convexity ) {
- case Convex :
-  return( true );
-  break;
- case Concave :
-  return( false );
-  break;
- case NotConvex :
-  return( false );
-  break;
- case Unknown :
-  throw( std::logic_error(
-   "At this stage we should know what function this is" ) );
-  break;
- default :
-  throw( std::logic_error( "We can not be in this state" ) );
-  break;
+ return( ( my_convexity == Convex ) || ( my_convexity == Affine ) );
  }
-}
 
 /*--------------------------------------------------------------------------*/
 
 bool QuadFunction::is_concave( void ) {
  identify_convexity();
- switch( my_convexity ) {
- case Convex :
-  return( false );
-  break;
- case Concave :
-  return( true );
-  break;
- case NotConvex :
-  return( false );
-  break;
- case Unknown :
-  throw( std::logic_error(
-   "At this stage we should know what function this is" ) );
-  break;
- default :
-  throw( std::logic_error( "We can not be in this state" ) );
-  break;
+ return( ( my_convexity == Concave ) || ( my_convexity == Affine ) );
  }
-}
 
 /*--------------------------------------------------------------------------*/
 
@@ -300,6 +266,8 @@ void QuadFunction::add_variables( v_coeff_triple && vars ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = f_quad_changed = true;  // value and convexity anew
+
  // It is probably best to manage adding of variable all at this level and
  // not rely too much on parent functionalities
  if( vars.empty() && v_nd_var.empty() ) // actually nothing to add
@@ -362,7 +330,6 @@ void QuadFunction::add_variables( v_coeff_triple && vars ,
    std::move( vptr ) , k , 0 , Observer::par2concern( issueMod ) ) ,
   Observer::par2chnl( issueMod ) );
 
- my_convexity = Unknown;
 } // end( QuadFunction::add_variables )
 
 /*--------------------------------------------------------------------------*/
@@ -371,6 +338,8 @@ void QuadFunction::add_nd_term( ColVariable * var1 , ColVariable * var2 ,
                                 Coefficient quad_coeff , ModParam issueMod ) {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
+
+ f_dirty = f_quad_changed = true;  // value and convexity anew
 
  // We will check if both variables exists in which case the coefficient gets
  // added. (Maybe we want a numeric zero check...)
@@ -411,7 +380,6 @@ void QuadFunction::add_nd_term( ColVariable * var1 , ColVariable * var2 ,
     Observer::par2concern( issueMod ) ) ,
    Observer::par2chnl( issueMod ) );
 
-  my_convexity = Unknown;
  }
 }
 
@@ -423,6 +391,8 @@ void QuadFunction::modify_term( Index i , Index j ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = f_quad_changed = true;  // value and convexity anew
+
  if( ( std::min( i , j ) < 0 ) ||
   ( std::max( i , j ) >= DQuadFunction::get_num_active_var() ) ) {
   throw( std::invalid_argument( "QuadFunction::modify_term: invalid "
@@ -433,13 +403,16 @@ void QuadFunction::modify_term( Index i , Index j ,
   throw( std::invalid_argument( "QuadFunction::modify_term: i == j == " +
                                 std::to_string( i ) +
                                 " is not a non-diagonal term" ) );
+ // a Variable added by the methods of DQuadFunction has no row yet
+ if( std::max( i , j ) >= Index( mat_nd.rows() ) )
+  mat_nd.conservativeResize( DQuadFunction::get_num_active_var() ,
+                             DQuadFunction::get_num_active_var() );
+
  // Observe that this insertion is highly inefficient if done one coeff at a
  // time
  auto & coeff = mat_nd.coeffRef( std::max( i , j ) , std::min( i , j ) );
  const Coefficient old_coeff = coeff;
  coeff = quad_nd_coeff;
-
- my_convexity = Unknown;
 
  if( ( ! f_Observer ) ||
      ( ! f_Observer->issue_mod( issueMod , eModFValues ) ) )
@@ -466,12 +439,52 @@ void QuadFunction::modify_term( Index i , Index j ,
 
 /*--------------------------------------------------------------------------*/
 
+void QuadFunction::issue_nd_removal( const std::vector< bool > & gone ,
+                                     ModParam issueMod )
+{
+ if( ( ! f_Observer ) ||
+     ( ! f_Observer->issue_mod( issueMod , eModFValues ) ) )
+  return;
+
+ for( int k = 0 ; k < mat_nd.outerSize() ; ++k )
+  for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
+   // only the lower triangle is stored, hence col() < row() always
+   const Index c = it.col();
+   const Index r = it.row();
+   if( ( ! gone[ r ] ) && ( ! gone[ c ] ) )
+    continue;
+
+   Coefficient od_term = - it.value();
+   // the Subset is said to be ordered, hence it is increasing
+   Subset var_idxs = { c , r };
+   Vec_p_Var vars = { std::get< 0 >( v_triples[ c ] ) ,
+                      std::get< 0 >( v_triples[ r ] ) };
+
+   f_Observer->add_Modification(
+    std::make_shared< QuadFunctionModSbst >(
+     this , C05FunctionMod::AllLinearizationChanged ,
+     std::move( od_term ) , false , std::move( vars ) ,
+     std::move( var_idxs ) , true , Subset( {} ) , 0 ,
+     Observer::par2concern( issueMod ) ) ,
+    Observer::par2chnl( issueMod ) );
+   }
+ }  // end( QuadFunction::issue_nd_removal )
+
+/*--------------------------------------------------------------------------*/
+
 void QuadFunction::remove_variable( Index i , ModParam issueMod ) {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = f_quad_changed = true;  // value and convexity anew
+
  if( DQuadFunction::get_num_active_var() <= i )
   throw( std::logic_error( "less than i Variable are active" ) );
+
+ { std::vector< bool > gone( DQuadFunction::get_num_active_var() , false );
+   gone[ i ] = true;
+   issue_nd_removal( gone , issueMod );
+   }
 
  Qmat mat_nd_tmp( DQuadFunction::get_num_active_var() - 1 ,
                   DQuadFunction::get_num_active_var() - 1 );
@@ -505,8 +518,6 @@ void QuadFunction::remove_variable( Index i , ModParam issueMod ) {
  // Copy the beast around:
  mat_nd = mat_nd_tmp;
 
- my_convexity = Unknown;
-
  // Now gun down the diagonal term
  DQuadFunction::remove_variable( i , issueMod );
 } // end( QuadFunction::remove_variable( index ) )
@@ -517,11 +528,17 @@ void QuadFunction::remove_variables( Range range , ModParam issueMod ) {
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = f_quad_changed = true;  // value and convexity anew
+
  range.second = std::min( range.second , Index( v_triples.size() ) );
  if( range.second <= range.first )
   return;
 
- my_convexity = Unknown;
+ { std::vector< bool > gone( v_triples.size() , false );
+   std::fill( gone.begin() + range.first , gone.begin() + range.second ,
+	      true );
+   issue_nd_removal( gone , issueMod );
+   }
 
  if( ( range.first == 0 ) && ( range.second >= v_triples.size() ) ) {
   // removing *all* the Variable: the non-diagonal terms all go
@@ -552,8 +569,11 @@ void QuadFunction::remove_variables( Subset && nms , bool ordered ,
  if( ! Observer::not_dry_run( issueMod ) )  // a dry run changes nothing
   return;
 
+ f_dirty = f_quad_changed = true;  // value and convexity anew
+
  if( nms.empty() ) {   // removing *all* the Variable
-  my_convexity = Unknown;
+  issue_nd_removal( std::vector< bool >( v_triples.size() , true ) ,
+                    issueMod );
   mat_nd.setZero();
   mat_nd.data().squeeze();
   DQuadFunction::remove_variables( std::move( nms ) , true , issueMod );
@@ -567,7 +587,6 @@ void QuadFunction::remove_variables( Subset && nms , bool ordered ,
   throw( std::invalid_argument(
 	  "QuadFunction::remove_variables: wrong Variable index in nms" ) );
 
- my_convexity = Unknown;
 
  /* Where each Variable ends up: Inf< Index >() for one that is removed, and
   * its index less the number of removed ones that precede it for one that
@@ -586,6 +605,12 @@ void QuadFunction::remove_variables( Subset && nms , bool ordered ,
      where[ i ] = i - rmvd;
    }
 
+ { std::vector< bool > gone( where.size() );
+   for( Index i = 0 ; i < where.size() ; ++i )
+    gone[ i ] = ( where[ i ] == Inf< Index >() );
+   issue_nd_removal( gone , issueMod );
+   }
+
  compact_nd( [ & where ]( Index i ) { return( where[ i ] ); } ,
              v_triples.size() - nms.size() );
 
@@ -597,43 +622,34 @@ void QuadFunction::remove_variables( Subset && nms , bool ordered ,
 /*--------------------------------------------------------------------------*/
 
 void QuadFunction::identify_convexity( void ) {
- /**
-    *
-    *  We need to perform the costly computation and figure out what kind of
-    *  function this is
-    *
-   */
- if( my_convexity == Unknown ) {
-  int sze = DQuadFunction::get_num_active_var();
-  Eigen::MatrixXd Q( sze , sze );
-  Q.setZero();
-  for( int k = 0 ; k < mat_nd.outerSize() ; ++k ) {
-   for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
-    Q( it.row() , it.col() ) = it.value();
-    Q( it.col() , it.row() ) = it.value();
+ // the factorization is costly: it is done only if the quadratic part may
+ // have changed since the last one, whoever changed it (QuadFunction or
+ // DQuadFunction, which sets f_quad_changed in all its methods as well)
+ if( ! f_quad_changed )
+  return;
+
+ int sze = DQuadFunction::get_num_active_var();
+ Eigen::MatrixXd Q( sze , sze );
+ Q.setZero();
+ for( int k = 0 ; k < mat_nd.outerSize() ; ++k )
+  for( Qmat::InnerIterator it( mat_nd , k ) ; it ; ++it ) {
+   Q( it.row() , it.col() ) = it.value();
+   Q( it.col() , it.row() ) = it.value();
    }
-  }
-  for( int i = 0 ; i < sze ; ++i ) {
-   Q( i , i ) = DQuadFunction::get_quadratic_coefficient( i ) * 2.0;
-  }
-  const auto ldlt = Q.ldlt();
-  if( ( ldlt.info() != Eigen::NumericalIssue ) && ldlt.isPositive() ) {
-   my_convexity = Convex;
-  }
-  else if( ( ldlt.info() != Eigen::NumericalIssue ) && ldlt.isNegative() ) {
-   my_convexity = Concave;
-  }
-  else if( ( ldlt.info() == Eigen::NumericalIssue ) ||
-           ( ( ! ldlt.isPositive() ) && ( ! ldlt.isNegative() ) ) ) {
-   my_convexity = NotConvex;
-  }
-  else {
-   throw( std::logic_error(
-    "Symmetric matrices can not be something other than PSD, NSD or "
-    "indefinite ... yet ..." ) );
-  }
+ for( int i = 0 ; i < sze ; ++i )
+  Q( i , i ) = DQuadFunction::get_quadratic_coefficient( i ) * 2.0;
+
+ const auto ldlt = Q.ldlt();
+ if( ldlt.info() == Eigen::NumericalIssue )
+  my_convexity = NotConvex;
+ else
+  if( ldlt.isPositive() )   // Q == 0 is both PSD and NSD
+   my_convexity = ldlt.isNegative() ? Affine : Convex;
+  else
+   my_convexity = ldlt.isNegative() ? Concave : NotConvex;
+
+ f_quad_changed = false;
  }
-}
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- End File QuadFunction.cpp ------------------------*/

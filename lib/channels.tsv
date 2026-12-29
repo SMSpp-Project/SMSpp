@@ -1,0 +1,58 @@
+###############################################################################
+#                                channels.tsv                                 #
+#                                                                             #
+# The channels by which SMS++ is had, and what gets a module of SMS++ in      #
+# each: what SMSpp_resolve_class() says when a program asks for a class of a  #
+# module that is not there [see SMSFactory.h], by the channel of the core     #
+# (SMSpp_CHANNEL at build time or in the environment, or else the one that    #
+# the core finds out). The core reads the copy in SMS++/lib, which            #
+# packaging/gen_class_map.py writes and checks, and which the core installs   #
+# with the map of the classes. A record is a line, which goes on in the next  #
+# one when it ends with "\" (the blanks at the start of that one dropped,     #
+# and one in place of the "\"), with the fields separated by "|":             #
+#                                                                             #
+#   channel  the name of the channel; - for a core of no channel, @other for  #
+#            a channel that has no record (the package of {channel}),         #
+#            @none for a module that has no package, where the action of its  #
+#            channel names {acronym}, and @url, whose what is {url}           #
+#   what     what the core is, which has or has not the module                #
+#   action   what gets the module there, where {module}, {target},            #
+#            {acronym} (of the packages of the module), {tree} (the build     #
+#            tree, quoted), {config} (--config and the type of the build of   #
+#            the core), {installer} (INSTALL.sh, or INSTALL.ps1 on Windows),  #
+#            {channel} and {url} are replaced                                 #
+#                                                                             #
+# A new channel is a new record, with no change of the code.                  #
+###############################################################################
+
+# channel | what | action
+
+static  | this program | \
+    link it to SMS++::{target}, of a build with -DBUILD_{module}=ON
+tree    | this build of SMS++ | \
+    build it by cmake -DBUILD_{module}=ON {tree} && \
+    cmake --build {tree}{config} --target {target}
+install | this installation of SMS++ | \
+    build it by cmake -DBUILD_{module}=ON {tree} && \
+    cmake --build {tree}{config} --target {target} && \
+    cmake --install {tree}{config}
+make    | this build of SMS++ | \
+    get it by git -C {tree} submodule update --init --recursive {module} \
+    and include its lib/makefile-c in the makefile of the program
+conda   | the package of conda | build it from {url} with -DBUILD_{module}=ON
+apt     | this installation of SMS++ | \
+    install it by sudo apt install libsmspp-{acronym}
+aur     | this installation of SMS++ | \
+    install the package libsmspp-{acronym} of the AUR
+vcpkg   | this installation of SMS++ | \
+    add the feature smspp[{acronym}] to vcpkg.json
+spack   | this installation of SMS++ | \
+    install it by spack install smspp+{acronym}
+-       | this SMS++ | \
+    build it from {url} with -DBUILD_{module}=ON, or by {installer}
+@other  | the package of {channel} | \
+    build it from {url} with -DBUILD_{module}=ON
+@none   | | \
+    no package of {channel} has it; build it from {url} with \
+    -DBUILD_{module}=ON
+@url    | https://gitlab.com/smspp/smspp-project |

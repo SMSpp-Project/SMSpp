@@ -78,4 +78,9 @@ include("${@modName@_CMAKE_DIR}/CheckModule.cmake")
 include("${@modName@_CMAKE_DIR}/FastFlow.cmake")
 include("${@modName@_CMAKE_DIR}/SMSppModule.cmake")
 
+# the map of the classes of this installation, in <libdir>/smspp, which
+# smspp_copy_runtime() copies with the DLLs of a program
+get_filename_component(SMSpp_CLASS_MAP
+        "${@modName@_CMAKE_DIR}/../../smspp/smspp-classes.tsv" ABSOLUTE)
+
 # --------------------------------------------------------------------------- #

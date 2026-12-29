@@ -686,6 +686,58 @@ static void test_variables( void )
  }
 
 /*--------------------------------------------------------------------------*/
+/* compute( false ) after compute( true ) keeps the value, and after each of
+ * the methods that modify the DQuadFunction gives the new one, although
+ * the Variable have not changed. */
+
+static void test_compute_after_change( void )
+{
+ auto x = point( { 1 , 2 , 3 , 4 , 5 } );
+
+ // f = sum_i ( x_i + x_i^2 ) over x0, x1, x2, + 1 = 2 + 6 + 12 + 1 = 21
+ DQ f( triples( x , { 1 , 1 , 1 } , { 1 , 1 , 1 } ) , 1 );
+ auto value = [ & f ]() {
+  assert( f.compute( false ) == DQ::kOK );
+  return( f.get_value() );
+  };
+
+ assert( f.compute( true ) == DQ::kOK );
+ assert( f.get_value() == 21 );
+ assert( value() == 21 );
+ assert( f.get_lower_estimate() == 21 );
+
+ f.modify_term( 0 , 0 , 2 );                 // x0: still 0 + 2 = 2
+ assert( value() == 21 );
+ f.modify_term( 0 , 1 , 2 );                 // x0: 1 + 2 = 3
+ assert( value() == 22 );
+ f.modify_linear_coefficient( 1 , 0 );       // x1: 4 instead of 6
+ assert( value() == 20 );
+ const Coeffs q( { 0 , 0 } ) , l( { 1 , 1 } );
+ f.modify_terms( q.begin() , l.begin() , Subset( { 0 , 2 } ) , true );
+ assert( value() == 1 + 4 + 3 + 1 );         // x0: 1, x2: 3
+ f.modify_linear_coefficients( { 0 } , Subset( { 2 } ) , true );
+ assert( value() == 1 + 4 + 0 + 1 );
+ f.modify_terms( q.begin() , l.begin() , Range( 1 , 2 ) );
+ assert( value() == 1 + 2 + 0 + 1 );         // x1: 2
+ f.modify_linear_coefficients( { 3 } , Range( 0 , 1 ) );
+ assert( value() == 3 + 2 + 0 + 1 );         // x0: 3
+ f.set_constant_term( 0 );
+ assert( value() == 5 );
+ f.add_variable( & x[ 3 ] , 1 , 0 );         // + 4
+ assert( value() == 9 );
+ f.add_variables( { { & x[ 4 ] , 1 , 0 } } );   // + 5
+ assert( value() == 14 );
+ f.remove_variable( 4 );
+ assert( value() == 9 );
+ f.remove_variables( Range( 3 , 4 ) );
+ assert( value() == 5 );
+ f.remove_variables( Subset( { 0 } ) , true );  // - 3
+ assert( value() == 2 );
+ f.clear();
+ assert( value() == 0 );
+ }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------------- MAIN -----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -695,6 +747,7 @@ int main( void )
  test_value();
  test_coefficients();
  test_variables();
+ test_compute_after_change();
 
  std::cout << "DQuadFunction_test: OK" << std::endl;
  return( 0 );

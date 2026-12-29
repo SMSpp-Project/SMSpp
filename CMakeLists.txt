@@ -132,7 +132,11 @@ smspp_install_rpath()
 
 # ----- Library ------------------------------------------------------------- #
 # With the BUILD_SHARED_LIBS variable we can specify if the library will
-# be STATIC or SHARED, so no reason to do it now.
+# be STATIC or SHARED, so no reason to do it now. A DLL exports all its
+# symbols, as in the umbrella, and as a shared library does elsewhere (where
+# the variable is ignored), also when the core is built alone.
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON CACHE BOOL
+        "Force export of all symbols of a DLL")
 add_library(${modName})
 target_compile_features(${modName} PUBLIC cxx_std_20)
 
@@ -170,6 +174,7 @@ target_sources(${modName} PRIVATE
         src/ColRowSolution.cpp
         src/ColVariable.cpp
         src/ColVariableSolution.cpp
+        src/ConeConstraint.cpp
         src/Configuration.cpp
         src/Constraint.cpp
         src/DataMapping.cpp
@@ -194,6 +199,16 @@ target_sources(${modName} PRIVATE
         src/Solver.cpp
         src/ThinComputeInterface.cpp
         src/Variable.cpp)
+
+# Whether others may write in a directory of the tables of the plugins is
+# told by the permissions of POSIX, or by the access lists of Windows, read
+# by the library of the system that holds them [see SMSFactoryDir.h].
+if (WIN32)
+    target_sources(${modName} PRIVATE src/SMSFactoryDir-windows.cpp)
+    target_link_libraries(${modName} PRIVATE advapi32)
+else ()
+    target_sources(${modName} PRIVATE src/SMSFactoryDir-posix.cpp)
+endif ()
 
 # When using target_include_directories(), PUBLIC means that any targets
 # that link to this target also need that include directory.
@@ -228,16 +243,108 @@ target_link_libraries(${modName} PUBLIC
 
 # The loader of the plugins opens the shared libraries by the library of the
 # system that does it, and looks for their tables in the directory of the
-# plugins of the build tree and, where the library of SMS++ is installed, in
-# its directory and in the one of the libraries next to that of the
-# programs, where a DLL goes [see SMSFactory.h and SMSppModule.cmake].
+# plugins of the build tree, only when the library of SMS++ that runs (or
+# the program that a static one is in) is in the build tree or in the
+# prefix of the installation that holds the tree (as INSTALL.sh has it),
+# whose real paths are taken here, and in the directory of that library and
+# in the one of the libraries next to that of the programs, where a DLL goes
+# [see SMSFactory.h and SMSppModule.cmake].
 target_link_libraries(${modName} PRIVATE ${CMAKE_DL_LIBS})
 file(RELATIVE_PATH _smspp_bin_to_lib ${CMAKE_INSTALL_FULL_BINDIR}
         ${CMAKE_INSTALL_FULL_LIBDIR})
+file(REAL_PATH "${CMAKE_BINARY_DIR}" _smspp_tree)
+cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${SMSpp_PLUGIN_DIR}" NORMALIZE _in)
+if (_in)
+    file(RELATIVE_PATH _rel "${CMAKE_BINARY_DIR}" "${SMSpp_PLUGIN_DIR}")
+    cmake_path(APPEND _smspp_tree "${_rel}" OUTPUT_VARIABLE _smspp_plugins)
+else ()
+    set(_smspp_plugins "${SMSpp_PLUGIN_DIR}")
+endif ()
 set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-        "SMSpp_PLUGIN_BUILD_DIR=\"${SMSpp_PLUGIN_DIR}\""
+        "SMSpp_PLUGIN_BUILD_DIR=\"${_smspp_plugins}\""
+        "SMSpp_PLUGIN_BUILD_TREE=\"${_smspp_tree}\""
         "SMSpp_PLUGIN_FROM_BIN=\"${_smspp_bin_to_lib}\"")
+file(REAL_PATH "${CMAKE_INSTALL_PREFIX}" _smspp_root)
+cmake_path(IS_PREFIX _smspp_root "${_smspp_tree}" NORMALIZE _in)
+if (_in)
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "SMSpp_PLUGIN_INSTALL_ROOT=\"${_smspp_root}\"")
+endif ()
 unset(_smspp_bin_to_lib)
+unset(_smspp_tree)
+unset(_smspp_plugins)
+unset(_smspp_root)
+unset(_rel)
+unset(_in)
+
+# The map of the classes of the modules, and what gets a module in each
+# channel, which SMSpp_resolve_class() reads where the tables are, in the
+# directory of the plugins of the build tree and next to the installed
+# library, whether the tree is one of the umbrella, and the channel whose
+# package the core is, by which it says how to get a module [see
+# SMSFactory.h].
+configure_file(lib/smspp-classes.tsv
+        "${SMSpp_PLUGIN_DIR}/smspp/smspp-classes.tsv" COPYONLY)
+configure_file(lib/channels.tsv
+        "${SMSpp_PLUGIN_DIR}/smspp/channels.tsv" COPYONLY)
+
+# A tree of the umbrella, which builds a module by its option: the core is
+# the subdirectory SMS++ of the project SMS++_project, i.e., the umbrella,
+# and not of another project that takes it (e.g., by FetchContent or
+# add_subdirectory), to which the line of the tree would say to build the
+# module by an option that it does not have.
+get_filename_component(_smspp_parent "${PROJECT_SOURCE_DIR}/.." ABSOLUTE)
+if (NOT PROJECT_IS_TOP_LEVEL AND DEFINED SMS++_project_SOURCE_DIR AND
+        "${SMS++_project_SOURCE_DIR}" STREQUAL "${_smspp_parent}")
+    set(SMSpp_UMBRELLA_TREE ON)
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS SMSpp_UMBRELLA_TREE)
+else ()
+    set(SMSpp_UMBRELLA_TREE OFF)
+endif ()
+unset(_smspp_parent)
+
+# The pins of the umbrella, i.e., the URL of each module and the commit that
+# the umbrella pins, next to the map: written out of the gitlinks when the
+# umbrella is a checkout of git, copied from the file that
+# packaging/tarball.sh puts in a tarball, which has no .git, and missing
+# when the core is built out of the umbrella [see cmake/SMSppPins.cmake].
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SMSppPins.cmake)
+get_filename_component(_smspp_umbrella "${PROJECT_SOURCE_DIR}/.." ABSOLUTE)
+set(_smspp_pins "${SMSpp_PLUGIN_DIR}/smspp/smspp-pins.tsv")
+if (EXISTS "${_smspp_umbrella}/.gitmodules")
+    file(STRINGS "${_smspp_umbrella}/.gitmodules" _paths
+            REGEX "^[ \t]*path[ \t]*=[ \t]*SMS\\+\\+[ \t]*$")
+    find_program(GIT_EXECUTABLE git)
+endif ()
+if (_paths AND GIT_EXECUTABLE)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${_smspp_umbrella}"
+            rev-parse --show-prefix OUTPUT_VARIABLE _prefix
+            OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _git ERROR_QUIET)
+endif ()
+if (_paths AND GIT_EXECUTABLE AND _git STREQUAL "0" AND _prefix STREQUAL "")
+    smspp_write_pins("${_smspp_umbrella}" "${_smspp_pins}")
+elseif (EXISTS "${_smspp_umbrella}/smspp-pins.tsv")
+    configure_file("${_smspp_umbrella}/smspp-pins.tsv" "${_smspp_pins}"
+            COPYONLY)
+else ()
+    file(REMOVE "${_smspp_pins}")
+endif ()
+unset(_paths)
+unset(_prefix)
+unset(_git)
+
+# the type of the build of the core, which the line gives to cmake --build
+# and --install, so that a generator of several configurations builds the
+# module as the core
+set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "SMSpp_BUILD_CONFIG=\"$<CONFIG>\"")
+set(SMSpp_CHANNEL "" CACHE STRING
+        "The channel whose package this is (e.g., apt), empty if none")
+if (SMSpp_CHANNEL)
+    set_property(SOURCE src/SMSFactory.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS "SMSpp_CHANNEL=\"${SMSpp_CHANNEL}\"")
+endif ()
 
 if (GETOPT_LIBRARY)
     target_link_libraries(${modName} PUBLIC ${GETOPT_LIBRARY})
@@ -306,6 +413,17 @@ install(TARGETS ${modName} smspp_plugin_names
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} # .dll
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # .so .dylib
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}) # .lib
+
+# Install the map of the classes, the channels and the pins, in the
+# subdirectory smspp of the one of the tables of the plugins, with the tables
+# of the umbrella that the installers of the modules read, whose names are
+# too generic for LIBDIR
+install(FILES lib/smspp-classes.tsv lib/channels.tsv lib/deps.tsv
+        lib/packages.tsv lib/toolchains.tsv
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/smspp)
+if (EXISTS "${_smspp_pins}")
+    install(FILES "${_smspp_pins}" DESTINATION ${CMAKE_INSTALL_LIBDIR}/smspp)
+endif ()
 
 # Install the module, whose interface is compiled again by each importer
 if (SMSpp_BUILD_MODULE)
