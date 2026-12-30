@@ -154,9 +154,12 @@ SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & path )
  const uid_t me = geteuid();
  if( ( st.st_uid != me ) && ( st.st_uid != 0 ) ) {
   const auto owner = user_name( st.st_uid );
+  const auto mine = user_name( me );
   return( path.string() + " belongs to " +
 	  ( owner.empty() ? "the uid " + std::to_string( st.st_uid ) :
-	                    owner ) );
+	                    owner ) + " (closed by: sudo chown " +
+	  ( mine.empty() ? std::to_string( me ) : mine ) + " '" +
+	  path.string() + "')" );
   }
  if( ! ( st.st_mode & S_IWGRP ) )
   return( "" );

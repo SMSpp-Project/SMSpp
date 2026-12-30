@@ -13,7 +13,9 @@
 # itself, and reads it after the command again; and that it refuses it once   #
 # others may rename it through its parent, reads it again after the command   #
 # that closes the parent, and, under POSIX, reads it in a parent that anyone  #
-# may write in but that has the sticky bit [see SMSFactoryDir.h].             #
+# may write in but that has the sticky bit, and refuses it, with the command  #
+# that closes it, where a group that is not trusted may write in it, or else  #
+# reads it [see SMSFactoryDir.h].                                             #
 # --------------------------------------------------------------------------- #
 
 set(_class SMSppPluginDirPermsProbe)
@@ -159,6 +161,29 @@ if (NOT CMAKE_HOST_WIN32)
     _run(chmod 1777 "${_work}")
     _probe(found)
     _run(chmod 0755 "${_work}")
+endif ()
+
+# under POSIX, a directory that the group of the user may write in is read
+# if the group is trusted (e.g., the private one of the user), else it is
+# refused with the command that closes it, after which it is read again
+if (NOT CMAKE_HOST_WIN32)
+    _run(chmod 0775 "${_dir}")
+    execute_process(COMMAND "${PROBE}" ${_class} OUTPUT_VARIABLE _out
+            ERROR_VARIABLE _err OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_STRIP_TRAILING_WHITESPACE)
+    if (_out STREQUAL "refused")
+        if (NOT _err MATCHES "group .* may write in .*closed by: (.*)\\)$")
+            _fail("the error tells no command that closes ${_dir}: ${_err}")
+        endif ()
+        file(WRITE "${_work}/close.sh" "${CMAKE_MATCH_1}\n")
+        _run(sh "${_work}/close.sh")
+        _probe(found)
+    elseif (NOT _out STREQUAL "found")
+        _fail("${PROBE} gives \"${_out}\" with ${_dir} open to the group:"
+              "\n${_err}")
+    endif ()
+    message(STATUS "open to the group: ${_out}")
+    _run(chmod 0755 "${_dir}")
 endif ()
 
 file(REMOVE_RECURSE "${_work}")

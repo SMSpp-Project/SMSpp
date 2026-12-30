@@ -2282,6 +2282,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SMSpp_dir_replaced_through()` of `SMSFactoryDir.h` asked for the
   directory and for every one above it (`PluginDirPerms_test`)
 
+- under POSIX a directory of the tables, or the map of the classes, was
+  read where its owner, or that of a directory above its real path, is
+  another user than the one that runs and root, or where a group that is
+  not trusted may write in it, so that the owner or the members of the
+  group could put there a table that names a library of theirs; the loader
+  now refuses it by `SMSpp_path_owner_untrusted()`, as the resolver does
+  for its trees, the error telling the command that closes it (`chmod g-w`,
+  or `chown` to the user, which root runs), and `PluginDirPerms_test`
+  checks a directory open to the group of the user
+
 ## [0.10.0] - 2026-11-16
 
 ### Added

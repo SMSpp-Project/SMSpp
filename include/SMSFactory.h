@@ -290,7 +290,10 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * its access list tells [see SMSpp_dir_open_to_others() in
  * SMSFactoryDir.h], nor any directory of the tables that they may replace,
  * by renaming it or a directory above it and putting another at its path
- * [see SMSpp_dir_replaced_through() in SMSFactoryDir.h]; a directory that
+ * [see SMSpp_dir_replaced_through() in SMSFactoryDir.h], nor, under POSIX,
+ * one whose real path up to the root has an owner other than the user and
+ * root, or a group that may write in it and is not trusted [see
+ * SMSpp_path_owner_untrusted() in SMSFactoryDir.h]; a directory that
  * INSTALL.ps1 makes is closed to them, and one that it finds open is
  * closed when it runs again.
  *
@@ -299,8 +302,9 @@ inline std::string && SMSpp_classname_normalise( std::string && str ) {
  * throws std::runtime_error if the plugin cannot be loaded, e.g., because
  * an external library it needs is not found, and if the name is only in
  * tables that are not read since others may write in their directory (or
- * in one above it, for that of the build tree), the error telling the
- * directory and the command that closes it, or only in tables of another
+ * in one above it, for that of the build tree) or since its owner or group
+ * is not trusted, the error telling the directory and the command that
+ * closes it, or only in tables of another
  * core, the error telling the table and its core. */
 
 bool SMSpp_load_plugin( const std::string & classname );

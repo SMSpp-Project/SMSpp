@@ -104,8 +104,9 @@ constexpr char ascii_upper( char c ) {
 struct Plugins {
  bool read = false;
  std::map< std::string , fs::path > table;  ///< class -> plugin
- /// class -> the directory open to others by which its table is not read
- std::map< std::string , fs::path > refused;
+ /// class -> why its table is not read: the directory open to others, or
+ /// the owner or the group not trusted, with the command that closes it
+ std::map< std::string , std::string > refused;
  /// class -> the table of another core that has it, and its core
  std::map< std::string , std::pair< fs::path , std::string > > stale;
  std::map< fs::path , boost::dll::shared_library > loaded;
@@ -171,6 +172,24 @@ fs::path replaced_through( const fs::path & dir )
   if( auto r = SMSpp_dir_replaced_through( d ); ! r.empty() )
    return( r );
  return( fs::path() );
+ }
+
+/*--------------------------------------------------------------------------*/
+/// why the owner or the group of the path, or of a directory above its
+/// real path, is not trusted [see SMSpp_path_owner_untrusted()], or an
+/// empty string if they all are
+
+std::string owner_untrusted_up( const fs::path & path ) {
+ std::error_code ec;
+ const auto real = fs::canonical( path , ec );
+ if( ec )
+  return( "" );
+ for( auto d = real ; ; d = d.parent_path() ) {
+  if( const auto why = SMSpp_path_owner_untrusted( d ) ; ! why.empty() )
+   return( why );
+  if( d.parent_path() == d )
+   return( "" );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -312,10 +331,11 @@ std::string other_core( const std::string & line ) {
 /*--------------------------------------------------------------------------*/
 /// reads the tables: a class is taken from the first directory that has it;
 /// a table where others may write, or in a directory that they may replace
-/// (or one above it), could name a library of anyone, and the classes it
-/// names are only kept with the directory open to others, to tell why they
-/// are not there, and so are those of a table of another core, with its
-/// core [see other_core()]
+/// (or one above it), or whose real path up to the root has an owner or a
+/// group that is not trusted [see SMSpp_path_owner_untrusted()], could name
+/// a library of anyone, and the classes it names are only kept with why
+/// they are not there, and so are those of a table of another core, with
+/// its core [see other_core()]
 
 void read_tables( Plugins & p ) {
  for( auto & [ d , open ] : plugin_dirs() ) {
@@ -323,6 +343,9 @@ void read_tables( Plugins & p ) {
    open = d;
   if( open.empty() )
    open = replaced_through( d );
+  const auto why = open.empty() ? owner_untrusted_up( d ) :
+   "others may write in " + open.string() + " (closed by: " +
+   SMSpp_dir_closing_command( open ) + ")";
   std::error_code ec;
   for( fs::directory_iterator it( d , ec ) , end ;
        ( ! ec ) && ( it != end ) ; it.increment( ec ) ) {
@@ -346,8 +369,8 @@ void read_tables( Plugins & p ) {
      file.pop_back();
     if( file.empty() )
      continue;
-    if( ! open.empty() )
-     p.refused.emplace( name , open );
+    if( ! why.empty() )
+     p.refused.emplace( name , why );
     else if( ! other.empty() )
      p.stale.emplace( name , std::make_pair( it->path() , other ) );
     else
@@ -423,10 +446,8 @@ bool SMSpp_di_unipi_it::SMSpp_load_plugin( const std::string & classname )
  if( it == p.table.end() ) {
   if( const auto r = p.refused.find( classname ) ; r != p.refused.end() )
    throw( std::runtime_error( "SMSpp_load_plugin: " + classname +
-			      " is only in tables that are not read, since"
-			      " others may write in " +
-			      r->second.string() + " (closed by: " +
-			      SMSpp_dir_closing_command( r->second ) + ")" ) );
+			      " is only in tables that are not read, since " +
+			      r->second ) );
   if( const auto o = p.stale.find( classname ) ; o != p.stale.end() )
    throw( std::runtime_error( "SMSpp_load_plugin: " + classname +
 			      " is only in tables of another build of the"
@@ -610,14 +631,17 @@ void read_ways( ClassMap & m , const fs::path & file ) {
 /*--------------------------------------------------------------------------*/
 /// reads the map in the subdirectory smspp of the first directory of the
 /// tables that has it, but those that others may write in or replace (or
-/// one above them), without the records whose fields are not safe(), and
-/// the ways of the channels of channels.tsv next to it
+/// one above them), or whose owner or group, or that of one above them, is
+/// not trusted [see SMSpp_path_owner_untrusted()], without the records
+/// whose fields are not safe(), and the ways of the channels of
+/// channels.tsv next to it
 
 void read_map( ClassMap & m ) {
  for( const auto & [ d , open ] : plugin_dirs() ) {
   if( ( ! open.empty() ) || SMSpp_dir_open_to_others( d ) ||
       SMSpp_dir_open_to_others( d / "smspp" ) ||
-      ( ! replaced_through( d / "smspp" ).empty() ) )
+      ( ! replaced_through( d / "smspp" ).empty() ) ||
+      ( ! owner_untrusted_up( d / "smspp" ).empty() ) )
    continue;
   std::ifstream f( d / "smspp" / "smspp-classes.tsv" );
   if( ! f )
@@ -1224,23 +1248,6 @@ fs::path git_config_of( const fs::path & dir ) {
   line.pop_back();
  const fs::path g( line );
  return( ( g.is_absolute() ? g : dir / g ) / "config" );
- }
-
-/// why the owner or the group of the path, or of a directory above its
-/// real path, is not trusted [see SMSpp_path_owner_untrusted()], or an
-/// empty string if they all are
-
-std::string owner_untrusted_up( const fs::path & path ) {
- std::error_code ec;
- const auto real = fs::canonical( path , ec );
- if( ec )
-  return( "" );
- for( auto d = real ; ; d = d.parent_path() ) {
-  if( const auto why = SMSpp_path_owner_untrusted( d ) ; ! why.empty() )
-   return( why );
-  if( d.parent_path() == d )
-   return( "" );
-  }
  }
 
 /// why the resolver may not build in the tree of pl the modules mods, or an

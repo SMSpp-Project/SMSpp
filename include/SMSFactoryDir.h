@@ -96,8 +96,12 @@ SMSpp_dir_replaced_through( const std::filesystem::path & dir );
  * heuristic: the PATH of sudo, of systemd and of cron are not read, and
  * the right to write that an access list gives, which the permissions do
  * not show (those of macOS and of NFSv4), is not seen. path is read
- * through its symbolic links. On Windows it returns an empty string, as
- * SMSpp_dir_open_to_others() checks the owner there. */
+ * through its symbolic links. The reason ends with the command that
+ * closes path, chown to the user (which root runs) or chmod g-w. On Windows
+ * it returns an empty string, as SMSpp_dir_open_to_others() checks the
+ * owner there. The loader of the plugins asks it for the directories of
+ * the tables and of the map from their real paths up to the root, and the
+ * resolver for its trees and their sources. */
 
 std::string
 SMSpp_path_owner_untrusted( const std::filesystem::path & path );
