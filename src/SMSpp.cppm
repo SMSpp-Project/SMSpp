@@ -246,6 +246,7 @@ export namespace SMSpp_di_unipi_it {
 
  // MasterProblemBlock.h
  using SMSpp_di_unipi_it::MasterProblemBlock;
+ using SMSpp_di_unipi_it::MasterProblemBlockSolution;
  using SMSpp_di_unipi_it::MasterProblemLowerBoundMod;
  using SMSpp_di_unipi_it::MasterProblemMod;
  using SMSpp_di_unipi_it::MasterProblemModelValueSolver;
