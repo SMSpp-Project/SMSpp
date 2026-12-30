@@ -947,7 +947,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_master_bound()` (set `dblMaxTime` or `dblIntFeasTol`, call
   `set_log()` or `get_lb()` of the `Solver`); `keep_easy_duals()`,
   `restore_easy_primal()` and `restore_easy_dual()` (use a
-  `MasterProblemBlockSolution`); `load_problem()`, which did nothing
+  `MasterProblemBlockSolution`); `load_problem()`, which did nothing; the
+  private `get_master_objective_value()`, which nothing used any more
 
 - `MasterProblemBlock::solve_master()` no longer prints its multipliers on
   `std::cerr` when the environment variable `BS_PRINT_MULTIPLIERS` is set:
@@ -957,6 +958,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the module `SMSpp` exports `MasterProblemBlockSolution` as well, which
   `MasterProblemBlock.h` declares
+
+- a clone of a `MasterProblemBlockSolution` reads the easy components with
+  the `Configuration` of their inner `Block` that the original uses, where
+  before it read them with none: with a copy of the inner `Block` in the
+  master and a `Configuration` of the latter asking for more than the
+  `what` of `MasterProblemBlock::get_Solution()` (e.g., the dual solution
+  with `kEasyPrimal` only), the clone did not bring that part from the copy
+  into the inner `Block`, and saved stale values;
+  `MasterProblemBlockSolution_unit_test` checks it
+
 - the members of a `C05SumFunction` with a `dblMaxTime` have their own back
   when its `compute()` ends, where before they were left with what remained
   of the time of the sum, which stopped them also after the limit of the sum
