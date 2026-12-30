@@ -99,12 +99,17 @@ SMSpp_dir_replaced_through( const std::filesystem::path & dir );
  * through its symbolic links. The reason ends with the command that
  * closes path, chown to the user (which root runs) or chmod g-w. On Windows
  * it returns an empty string, as SMSpp_dir_open_to_others() checks the
- * owner there. The loader of the plugins asks it for the directories of
- * the tables and of the map from their real paths up to the root, and the
- * resolver for its trees and their sources. */
+ * owner there. With above true, path is a directory above the one that
+ * matters, and its group is not asked if it has the sticky bit (as /tmp
+ * has), with which the members may add an entry but not rename one of
+ * another, the one below belonging to the user or to root. The loader of
+ * the plugins asks it for the directories of the tables and of the map
+ * from their real paths up to the root, and the resolver for its trees
+ * and their sources. */
 
 std::string
-SMSpp_path_owner_untrusted( const std::filesystem::path & path );
+SMSpp_path_owner_untrusted( const std::filesystem::path & path ,
+			    bool above = false );
 
 /*--------------------------------------------------------------------------*/
 /// the command that makes the directory dir closed to others

@@ -177,7 +177,8 @@ fs::path replaced_through( const fs::path & dir )
 /*--------------------------------------------------------------------------*/
 /// why the owner or the group of the path, or of a directory above its
 /// real path, is not trusted [see SMSpp_path_owner_untrusted()], or an
-/// empty string if they all are
+/// empty string if they all are; the group of a directory above with the
+/// sticky bit is not asked
 
 std::string owner_untrusted_up( const fs::path & path ) {
  std::error_code ec;
@@ -185,7 +186,8 @@ std::string owner_untrusted_up( const fs::path & path ) {
  if( ec )
   return( "" );
  for( auto d = real ; ; d = d.parent_path() ) {
-  if( const auto why = SMSpp_path_owner_untrusted( d ) ; ! why.empty() )
+  if( const auto why = SMSpp_path_owner_untrusted( d , d != real ) ;
+      ! why.empty() )
    return( why );
   if( d.parent_path() == d )
    return( "" );

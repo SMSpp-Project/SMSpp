@@ -275,7 +275,7 @@ SMSpp_di_unipi_it::SMSpp_dir_closing_command( const fs::path & dir )
 /*--------------------------------------------------------------------------*/
 
 std::string
-SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & )
+SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & , bool )
 {
  return( "" );
  }

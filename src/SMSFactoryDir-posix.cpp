@@ -146,7 +146,8 @@ SMSpp_di_unipi_it::SMSpp_dir_replaced_through( const fs::path & dir )
 /*--------------------------------------------------------------------------*/
 
 std::string
-SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & path )
+SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & path ,
+					       bool above )
 {
  struct stat st;
  if( stat( path.c_str() , & st ) != 0 )
@@ -161,7 +162,8 @@ SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & path )
 	  ( mine.empty() ? std::to_string( me ) : mine ) + " '" +
 	  path.string() + "')" );
   }
- if( ! ( st.st_mode & S_IWGRP ) )
+ if( ( ! ( st.st_mode & S_IWGRP ) ) ||
+     ( above && S_ISDIR( st.st_mode ) && ( st.st_mode & S_ISVTX ) ) )
   return( "" );
  // the private group of the user, with the name and the uid of the user
  const auto name = user_name( me );

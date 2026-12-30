@@ -2295,7 +2295,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now refuses it by `SMSpp_path_owner_untrusted()`, as the resolver does
   for its trees, the error telling the command that closes it (`chmod g-w`,
   or `chown` to the user, which root runs), and `PluginDirPerms_test`
-  checks a directory open to the group of the user
+  checks a directory open to the group of the user; the group of a
+  directory above that has the sticky bit (as `/tmp`), whose members may
+  not rename an entry of another, is not asked, here as for the resolver
 
 ## [0.10.0] - 2026-11-16
 
