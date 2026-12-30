@@ -1818,8 +1818,9 @@ class MasterProblemBlock : public Block {
   * cost of a move against the magnitude of the constants of the cuts, and
   * tol == 0 changes nothing. Only the dual MP in the displacement form
   * [see set_v2_form()] uses tol, the primal one ignores it; the dual MP
-  * under #kTrustRegion has Var_z fixed to 0, hence no place for the
-  * residual: there tol is always 0. */
+  * under #kTrustRegion, and under #kNone, which is the former with an
+  * infinite t [see has_trust_region()], has Var_z fixed to 0, hence no
+  * place for the residual: there tol is always 0. */
 
  void set_xref_tol( double tol ) noexcept {
   f_xref_tol =
