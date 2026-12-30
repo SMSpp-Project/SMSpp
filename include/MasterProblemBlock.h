@@ -1175,8 +1175,11 @@ class MasterProblemBlock : public Block {
  /// returns the optimal multiplier theta at slot \p slot of B^k
  /** Returns the current value of the dual multiplier theta^k stored at
   * persistent slot \p slot of HardCmps[k]; the lookup goes through the slot
-  * -> local-row mapping. Meaningful only after the MP is solved and only in
-  * the dual MP form; returns 0 if the slot is empty. */
+  * -> local-row mapping. Meaningful only after the MP is solved, in both
+  * forms: in the dual MP it is the value of the variable theta, in the
+  * primal one the dual value of the row of the cut, hence only after the
+  * Solver has written its dual solution [see
+  * CDASolver::get_dual_solution()]; returns 0 if the slot is empty. */
 
  [[nodiscard]] double get_theta( int k , int slot ) const;
 
@@ -1672,8 +1675,8 @@ class MasterProblemBlock : public Block {
  /** Materialises the std::list<ColVariable> f_theta of HardCmps[k] into
   * a std::vector<double> of length get_bundle_size(k), with entry i
   * containing the optimal theta^k_i (the call is O(n)). Meaningful only
-  * after the MP is solved and only in the dual MP form; returns an empty
-  * vector otherwise. */
+  * after the MP is solved, in both forms, as get_theta() is; returns an
+  * empty vector if \p k is out of range. */
 
  [[nodiscard]] std::vector< double > get_thetas( int k ) const;
 
