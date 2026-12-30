@@ -1551,6 +1551,10 @@ class AbstractBlock : public Block
 /*--------------------------------------------------------------------------*/
 
  /// Loads the block from a MPS file
+ /** Loads the block from a MPS file in free format. The comment lines,
+  * which start with '*', are skipped wherever a line starts, before the
+  * sections and among the lines of each of them (since SMS++ 0.9.0; before,
+  * only those before NAME were, while Gurobi 14 writes one in BOUNDS). */
  void read_mps( std::istream & file );
 
 /*--------------------------------------------------------------------------*/

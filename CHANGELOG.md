@@ -962,6 +962,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the time of the sum, which stopped them also after the limit of the sum
   had been removed; during the call the smaller of the two holds
 
+- `AbstractBlock::read_mps()` skips the comment lines, which start with
+  `*`, wherever a line starts, before every section and among the lines of
+  each of them, while it skipped only those before `NAME` and threw
+  ("Invalid syntax in MPS file") on any other, as on the one that Gurobi 14
+  writes in `BOUNDS`
+
 - with two `BundleSolver` on the same `Block`, whose master problems share
   the inner `Block` of the easy components and only the last of which is
   its father, the first one threw out of `add_easy_coupling()` ("the Block
