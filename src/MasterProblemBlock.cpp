@@ -1337,10 +1337,8 @@ void MasterProblemBlock::CreateDualMP( stabilization_type Stbl )
  //  - f_theta (dynamic) is the list of theta^k_i multipliers of the cuts;
  //  - the per-PFB normalization row sum_i theta^k_i + gamma^k = 1 is
  //    later augmented with the master-side lambda via set_lambda(), so
- //    that it becomes sum_i theta^k_i + gamma^k + lambda = 1, which is
- //    just the paper's normalization sum_i theta^k_i + gamma^k = lambda
- //    re-grouped (the constant 1 on the right-hand side stays, lambda
- //    appears on the LHS with sign +1);
+ //    that it becomes sum_i theta^k_i + gamma^k - lambda = 0, i.e., the
+ //    paper's normalization sum_i theta^k_i + gamma^k = lambda;
  //  - the per-PFB Objective contributes sum_i theta^k_i * b^k_i +
  //    gamma^k * LB^k (the latter is 0 unless f_polyf carries an explicit
  //    lower bound), which is precisely the per-component piece of the
@@ -1406,7 +1404,7 @@ void MasterProblemBlock::generate_dual_abstract_variables( void )
  //     v_x^k: lambda = sum_i theta^k_i + gamma^k for every k in H.
  //
  // Hence the same lambda enters the simplex (= normalization) row of *every*
- // hard component PFB sub-Block with coefficient +1
+ // hard component PFB sub-Block with coefficient -1 and right-hand side 0
  // (cf. PolyhedralFunctionBlock::set_lambda, called below with a single
  // shared pointer), so each per-PFB row reads
  //

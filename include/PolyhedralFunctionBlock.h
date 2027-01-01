@@ -726,8 +726,8 @@ class PolyhedralFunctionBlock : public AbstractBlock
  void generate_objective( Configuration *objc = nullptr ) override;
 
 /*--------------------------------------------------------------------------*/
- /// inject the external coupling multiplier into the normalization
- /// constraint of the dual representation
+ /// makes a Variable of the father the total mass of the multipliers in the
+ /// normalization constraint of the dual representation
  /** In the standard dual representation of a PolyhedralFunctionBlock, the
   * normalization constraint has the form
   * \f[
@@ -741,26 +741,34 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * "inf-convolution" structure (typically: the father AbstractBlock packs
   * several PolyhedralFunctionBlock and has the coupling constraint
   * \f$\sum z_k = z\f$ over the z-variables, see set_conjugate_constraint),
-  * and the father itself imposes a *global* lower (upper for concave)
-  * bound on the sum of the v_k contributed by all the nested PFBs, the
-  * dual of that global-LB constraint is a single shared variable
-  * \f$\lambda\f$, owned by the father, that appears with coefficient
-  * \f$+1\f$ in the simplex (= normalization) constraint of *every*
-  * nested PolyhedralFunctionBlock. This is the LP-correct statement of
-  * dual feasibility at the v_k column: both \f$\gamma\f$ (per-PFB LB)
-  * and \f$\lambda\f$ (global LB) contribute a coefficient \f$+1\f$ to
-  * v_k's column in the primal, so both appear on the LHS with
-  * coefficient \f$+1\f$ in the dual:
+  * the total mass of the multipliers of each component may have to be a
+  * variable \f$\lambda\f$ of the father, the same for all the components,
+  * rather than 1. This method puts \f$\lambda\f$ in the normalization
+  * constraint, which becomes
   * \f[
-  *   \sum_{i \in B_D} \theta_i + \gamma + \lambda = 1 .
+  *   \sum_{i \in B_D} \theta_i + \gamma = \lambda
   * \f]
-  * Note that the variable passed to this method is not owned by the
-  * PolyhedralFunctionBlock: it is expected to belong to the father block
-  * (or another external block coupling several PolyhedralFunctionBlock).
-  * Its objective coefficient (= the global LB) lives in the father's
-  * own objective (not inside this PolyhedralFunctionBlock); when the
-  * global LB is unset, the father simply fixes \f$\lambda\f$ to 0, and
-  * the constraint reduces to \f$\sum \theta + \gamma = 1\f$.
+  * (with the scaling of the representation, if any: the local scale of row i
+  * multiplies \f$\theta_i\f$, and \f$\lambda\f$ is divided by the global
+  * one). \f$\lambda\f$ is written in the left-hand side with coefficient
+  * -1 / global_scale, both sides of the constraint being 0; with
+  * \f$\lambda\f$ fixed to 1 the constraint is the one above.
+  *
+  * Note that \f$\lambda\f$ is *not* the multiplier of a global bound that
+  * the father imposes on the sum of the v_k of all the components. If there
+  * is one, with multiplier \f$r \geq 0\f$, dual feasibility at the v_k
+  * column reads
+  * \f[
+  *   \sum_{i \in B_D} \theta_i + \gamma + r = 1 ,
+  * \f]
+  * i.e., \f$\lambda = 1 - r\f$: the father has to have both variables and
+  * the constraint \f$\lambda + r = 1\f$ that links them. The value of the
+  * bound is the coefficient of r in the Objective of the father, and if the
+  * bound is not there r is fixed to 0.
+  *
+  * The variable passed to this method is not owned by the
+  * PolyhedralFunctionBlock: it is expected to belong to the father Block
+  * (or to another external Block coupling several PolyhedralFunctionBlock).
   *
   * IMPORTANT NOTES:
   *
@@ -768,10 +776,8 @@ class PolyhedralFunctionBlock : public AbstractBlock
   *   has built the normalization constraint (i.e. with the "dual
   *   representation" active);
   *
-  * - calling this method more than once with the *same* lambda is a no-op
-  *   (lambda is added only if not already present); each PolyhedralFunction-
-  *   Block can however have multiple distinct lambda's registered, one
-  *   per global-LB-style coupling it participates in.
+  * - calling this method more than once with the *same* lambda is a no-op;
+  *   a PolyhedralFunctionBlock has only one such variable.
   *
   * This is the size variable of this Block [see set_size_variable()], and
   * the method is set_size_variable( lambda , eNoMod ) with the checks it
@@ -1665,9 +1671,8 @@ class PolyhedralFunctionBlock : public AbstractBlock
                          ///< the static "normalization" constraint of the
                          /// dual representation, enforcing that the sum of
                          /// all the diagonal multipliers theta_i together
-                         /// with gamma equals 1 (or, equivalently, the
-                         /// external multiplier lambda passed to
-                         /// set_lambda()).
+                         /// with gamma equals 1, or the size variable
+                         /// lambda passed to set_lambda() if any
 
  std::list< FRowConstraint > * f_coupling = nullptr;
                          ///< pointer (non-owning) to the list of external
