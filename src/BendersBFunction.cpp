@@ -25,7 +25,9 @@
 #include "BendersBFunction.h"
 #include "BlockSolverConfig.h"
 #include "ConeConstraint.h"
+#include "FRealObjective.h"
 #include "FRowConstraint.h"
+#include "LinearFunction.h"
 #include "Objective.h"
 #include "Observer.h"
 #include "OneVarConstraint.h"
@@ -36,6 +38,7 @@
 
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <queue>
 
 /*--------------------------------------------------------------------------*/
@@ -3953,7 +3956,9 @@ void BendersBFunction::store_linearization( Index name , ModParam issueMod ) {
    ( f_diagonal_linearization_required &&
      is_linearization_constant_computed_from_bound() ) ?
    compute_linearization_constant_from_bound() :
-   inner_weight() * compute_linearization_constant() , name );
+   inner_weight() *
+   compute_linearization_constant( f_diagonal_linearization_required ) ,
+   name );
  if( const auto w = inner_weight() ; ( ! v_x.empty() ) && ( w != 0 ) ) {
   std::vector< FunctionValue > g( v_x.size() );
   coefficients_from_duals( g.data() , Range( 0 , v_x.size() ) );
@@ -4693,7 +4698,8 @@ BendersBFunction::compute_linearization_constant_from_bound() {
 
 /*--------------------------------------------------------------------------*/
 
-Function::FunctionValue BendersBFunction::compute_linearization_constant() {
+Function::FunctionValue BendersBFunction::compute_linearization_constant(
+                                                          bool diagonal ) {
 
  Function::FunctionValue alpha = 0;
 
@@ -4820,6 +4826,64 @@ Function::FunctionValue BendersBFunction::compute_linearization_constant() {
      group.for_each_as< ConeConstraint >( refuse_cone ); } );
  }
 
+ // the bounds implied by the type of a ColVariable, or its fixed value, have
+ // no dual value stored anywhere: their part of the reduced cost is d, that
+ // left by the rows and the OneVarConstraint [see reduced_cost()], and the
+ // bound at which the column sits (the lower one if d > 0 in a minimization
+ // or d < 0 in a maximization) adds d times it to the constant, a bound that
+ // is 0 adding nothing; a vertical linearization has the multipliers of a
+ // direction, whose d has no part of the Objective, hence the empty one
+ const auto blck = v_Block.front();
+ std::unique_ptr< FRealObjective > no_obj;
+ if( ! diagonal )
+  no_obj = std::make_unique< FRealObjective >( nullptr ,
+					       new LinearFunction() );
+ const auto min = ( blck->get_objective_sense() != Objective::eMax );
+
+ auto type_bound = [ & alpha , & no_obj , blck , min ]( ColVariable & x ) {
+  double bnd_l , bnd_u;
+  if( x.is_fixed() )
+   bnd_l = bnd_u = x.get_value();
+  else {
+   bnd_l = x.get_lb();
+   bnd_u = x.get_ub();
+   }
+  // only a finite nonzero bound adds anything, an infinite one being the
+  // side that d cannot point to at a dual feasible solution
+  const auto nz = []( double b ) { return( std::isfinite( b ) && ( b != 0 ) );
+                                   };
+  if( ! ( nz( bnd_l ) || nz( bnd_u ) ) )
+   return;
+
+  double d;
+  try {
+   d = reduced_cost( x , no_obj.get() , true , blck );
+   }
+  catch( std::logic_error & e ) {
+   throw( std::logic_error( "BendersBFunction::compute_linearization_"
+			    "constant: the reduced cost of a Variable with a "
+			    "nonzero bound of its type is needed, but " +
+			    std::string( e.what() ) ) );
+   }
+  if( d == 0 )
+   return;
+
+  const double bnd = ( ( d > 0 ) == min ) ? bnd_l : bnd_u;
+  if( nz( bnd ) )
+   alpha += d * bnd;
+  };
+
+ Q.push( blck );
+ while( ! Q.empty() ) {
+  auto block = Q.front();
+  Q.pop();
+  for( auto * sub_block : block->get_nested_Blocks() )
+   Q.push( sub_block );
+
+  block->for_each_variable_group( [ & type_bound ]( const BaseGroup & g ) {
+    g.for_each_as< ColVariable >( type_bound ); } );
+  }
+
  return( alpha );
 }
 
@@ -4896,7 +4960,7 @@ Function::FunctionValue BendersBFunction::get_linearization_constant(
     return( f_p1_alpha );
    vertical_duals( solver , true );
    require_inner_duals( true , "get_linearization_constant" );
-   return( inner_weight() * compute_linearization_constant() );
+   return( inner_weight() * compute_linearization_constant( false ) );
   }
  }
  else {
@@ -4904,7 +4968,8 @@ Function::FunctionValue BendersBFunction::get_linearization_constant(
   if( constant == Inf< FunctionValue >() ) {
    // the linearization constant must be recomputed
    write_dual_solution_from_global_pool( name );
-   constant = inner_weight() * compute_linearization_constant();
+   constant = inner_weight() * compute_linearization_constant(
+                          ! global_pool.is_linearization_vertical( name ) );
    global_pool.set_linearization_constant( constant , name );
   }
   return( constant );

@@ -1095,6 +1095,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The constant of a linearization of `BendersBFunction` computed from the
+  dual values (that of a feasibility cut always, that of an optimality
+  cut with bit 0 of `intLinComp` at 0, and the one computed again out of
+  a `Solution` of the global pool) adds the part of the bounds implied by
+  the type of each `ColVariable` of the sub-`Block`, or by its being
+  fixed: each `ColVariable` with a finite nonzero bound of this kind adds
+  d times b, d being the reduced cost that its rows and its
+  `OneVarConstraint` leave (`reduced_cost()` with `bounds` true, without
+  the `Objective` for a feasibility cut) and b the bound at which d puts
+  it. Before, these terms were missing, since no dual value
+  is stored for such bounds, and the cut was invalid when the `Solver` of
+  the sub-`Block` could not write that reduced cost in a
+  `OneVarConstraint`, as a `:MILPSolver` with
+  `intThrowReducedCostException` 0 (the default) cannot for a column at a
+  bound of its type; `compute_linearization_constant()` takes whether the
+  linearization is diagonal. `BendersBFunction_linearization_test` of the
+  tests checks it on a sub-`Block` with unitary `ColVariable`.
+
 - On macOS, `FindGUROBI` warns when the library of Gurobi has an install
   name that is neither under `@rpath/` nor its own path, as a Gurobi moved
   by hand from `/Library` has (its library keeps the old path, and

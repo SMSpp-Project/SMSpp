@@ -798,8 +798,10 @@ class BendersBFunction : public C05Function , public Block {
   *
   *   If the first bit is 0, the linearization constant is computed based on
   *   the dual values of all RowConstraint of the inner Block (and its
-  *   sub-Block, recursively) instead, and does not use any bound provided by
-  *   the Solver of the inner Block.
+  *   sub-Block, recursively) instead, together with the reduced costs of the
+  *   bounds implied by the type of its ColVariable [see
+  *   compute_linearization_constant()], and does not use any bound provided
+  *   by the Solver of the inner Block.
   *
   *   If the second bit is set to 1, it indicates that the Solution of the
   *   inner Block stored in the global pool contains enough information to
@@ -3748,12 +3750,29 @@ void print( std::ostream & output ) override {
 
  /// compute the linearization constant
  /** Compute the linearization constant considering the dual solution
-  * currently stored in the sub-Block.
+  * currently stored in the sub-Block: each RowConstraint with nonzero dual
+  * value adds minus that value times its active side (the one handled by
+  * this BendersBFunction, if any), and each ColVariable of the sub-Block
+  * with a nonzero bound implied by its type [see ColVariable::var_type],
+  * or fixed to a nonzero value, adds \f$ d \cdot b \f$, where
+  * \f$ d \f$ is the part of its reduced cost left by the RowConstraint
+  * and its OneVarConstraint [see reduced_cost() with bounds true], for
+  * which no dual value is stored anywhere, and \f$ b \f$ is the bound at
+  * which \f$ d \f$ puts it (the lower one if \f$ d > 0 \f$ in a
+  * minimization or \f$ d < 0 \f$ in a maximization, the fixed value if
+  * it is fixed). Thus the constant is right also when the Solver of the
+  * sub-Block cannot write a reduced cost in a OneVarConstraint, as a
+  * :MILPSolver with intThrowReducedCostException 0 does for a column at a
+  * bound of its type. If \p diagonal is false the dual solution is a
+  * direction, whose \f$ d \f$ has no part of the Objective. The
+  * reduced_cost() of such a ColVariable throws std::logic_error if the
+  * sub-Block is not of the kind it handles (e.g., a QuadFunction), which
+  * this method then throws too.
   *
   * @return the computed linearization constant.
   */
 
- FunctionValue compute_linearization_constant();
+ FunctionValue compute_linearization_constant( bool diagonal = true );
 
 /*--------------------------------------------------------------------------*/
 
