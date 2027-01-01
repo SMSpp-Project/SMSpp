@@ -655,6 +655,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- only who changes the registered `Solver`s takes their lock alone, so that
+  threads changing sub-`Block`s queue only to pass them a `Modification`
+
 - `MasterProblemBlock::get_aggregated_alpha()` of the dual form with the
   proximal stabilization sums the errors of the rows, as with the other ones,
   rather than reading the total out of the value that the `Solver` gives to
