@@ -2297,7 +2297,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `chown` to the user, which root runs), and `PluginDirPerms_test`
   checks a directory open to the group of the user; the group of a
   directory above that has the sticky bit (as `/tmp`), whose members may
-  not rename an entry of another, is not asked, here as for the resolver
+  not rename an entry of another, is not asked, here as for the resolver,
+  and a group whose members may already become the superuser is trusted
+  (the group 0 and those named `admin`, as the one of macOS that may write
+  in the prefix of Homebrew, `wheel` and `sudo`)
 
 ## [0.10.0] - 2026-11-16
 

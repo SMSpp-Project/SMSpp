@@ -92,7 +92,10 @@ SMSpp_dir_replaced_through( const std::filesystem::path & dir );
  * makes them) nor a group that may write in a directory of the PATH of
  * root (by ENV_SUPATH of /etc/login.defs, else by /etc/paths, else
  * /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin and /bin),
- * whose members may already put there a program that root runs. This is a
+ * whose members may already put there a program that root runs, nor one
+ * whose members may already become the superuser (the group 0, and those
+ * named admin, as the one of macOS that owns the prefix of Homebrew, wheel
+ * and sudo). This is a
  * heuristic: the PATH of sudo, of systemd and of cron are not read, and
  * the right to write that an access list gives, which the permissions do
  * not show (those of macOS and of NFSv4), is not seen. path is read

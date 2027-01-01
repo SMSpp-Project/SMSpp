@@ -172,6 +172,10 @@ SMSpp_di_unipi_it::SMSpp_path_owner_untrusted( const fs::path & path ,
   return( "" );
  if( root_path_groups().count( st.st_gid ) )
   return( "" );
+ // a group whose members may already become the superuser
+ if( ( st.st_gid == 0 ) || ( group == "admin" ) || ( group == "wheel" ) ||
+     ( group == "sudo" ) )
+  return( "" );
  return( "the group " + ( group.empty() ? std::to_string( st.st_gid ) :
 			                  group ) + " may write in " +
 	 path.string() + " (closed by: chmod g-w '" + path.string() + "')" );
