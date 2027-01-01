@@ -27,7 +27,13 @@
  *   master again, which have to save what the Solution they come from saves,
  *   also of the copy of the inner Block;
  *
- * - with the components written one at a time.
+ * - with the components written one at a time;
+ *
+ * - with the primal solution of the easy components divided by the mass
+ *   lambda of the master [see MasterProblemBlockSolution::kEasyUnit].
+ *
+ * The values of the model of the easy components at a point other than
+ * that of the master are checked too.
  *
  * The values are chosen by the test, no Solver being needed; given as
  * argument the name of one, the solutions are those it finds.
@@ -100,32 +106,59 @@ class PlainBlock : public AbstractBlock
  };
 
 /*--------------------------------------------------------------------------*/
-/// two Variable x in [ 0 , 2 ] with x_1 + x_2 <= 3, and max { ( c + y ) x }
+/// two Variable x in [ 0 , 2 ] with x_1 + x_2 <= 3, and max { ( c + y ) x };
+/// if sized, the inner Block owns a size Variable tau and has the rows
+/// 0 <= x_j <= 2 tau and x_1 + x_2 <= 3 tau
 
 struct Easy {
  AbstractBlock * inner;
  std::vector< ColVariable > * x;
  std::unique_ptr< LagBFunction > lbf;
 
- Easy( std::vector< ColVariable > & y , double c , bool copied ) {
+ Easy( std::vector< ColVariable > & y , double c , bool copied ,
+       bool sized = false ) {
+  using LF = LinearFunction;
   inner = copied ? new PlainBlock() : new AbstractBlock();
   x = new std::vector< ColVariable >( 2 );
   inner->add_static_variable( *x , "x" );
-  auto box = new std::vector< BoxConstraint >( 2 );
-  inner->add_static_constraint( *box , "box" );
-  for( int j : { 0 , 1 } ) {
-   ( *box )[ j ].set_variable( & ( *x )[ j ] , eNoMod );
-   ( *box )[ j ].set_lhs( 0 , eNoMod );
-   ( *box )[ j ].set_rhs( 2 , eNoMod );
+  ColVariable * tau = nullptr;
+  if( sized ) {
+   tau = new ColVariable();
+   inner->add_static_variable( *tau , "tau" );
+   inner->set_owned_size_variable( tau );
+   auto box = new std::vector< FRowConstraint >( 2 );
+   inner->add_static_constraint( *box , "box" );
+   for( int j : { 0 , 1 } ) {
+    ( *box )[ j ].set_function( new LF( LF::v_coeff_pair{
+                          { & ( *x )[ j ] , 1 } , { tau , -2 } } ) , eNoMod );
+    ( *box )[ j ].set_lhs( - Inf< double >() , eNoMod );
+    ( *box )[ j ].set_rhs( 0 , eNoMod );
+    }
+   auto pos = new std::vector< BoxConstraint >( 2 );
+   inner->add_static_constraint( *pos , "pos" );
+   for( int j : { 0 , 1 } ) {
+    ( *pos )[ j ].set_variable( & ( *x )[ j ] , eNoMod );
+    ( *pos )[ j ].set_lhs( 0 , eNoMod );
+    ( *pos )[ j ].set_rhs( Inf< double >() , eNoMod );
+    }
+   }
+  else {
+   auto box = new std::vector< BoxConstraint >( 2 );
+   inner->add_static_constraint( *box , "box" );
+   for( int j : { 0 , 1 } ) {
+    ( *box )[ j ].set_variable( & ( *x )[ j ] , eNoMod );
+    ( *box )[ j ].set_lhs( 0 , eNoMod );
+    ( *box )[ j ].set_rhs( 2 , eNoMod );
+    }
    }
   auto row = new FRowConstraint();
   inner->add_static_constraint( *row , "row" );
-  using LF = LinearFunction;
-  row->set_function( new LF( LF::v_coeff_pair{ { & ( *x )[ 0 ] , 1 } ,
-                                               { & ( *x )[ 1 ] , 1 } } ) ,
-                     eNoMod );
+  LF::v_coeff_pair sum{ { & ( *x )[ 0 ] , 1 } , { & ( *x )[ 1 ] , 1 } };
+  if( tau )
+   sum.emplace_back( tau , -3 );
+  row->set_function( new LF( std::move( sum ) ) , eNoMod );
   row->set_lhs( - Inf< double >() , eNoMod );
-  row->set_rhs( 3 , eNoMod );
+  row->set_rhs( tau ? 0 : 3 , eNoMod );
   auto obj = new FRealObjective( inner , new LF(
      LF::v_coeff_pair{ { & ( *x )[ 0 ] , c } , { & ( *x )[ 1 ] , 1 } } ) );
   obj->set_sense( Objective::eMax , eNoMod );
@@ -150,12 +183,13 @@ struct Master {
  MPB m;
  CDASolver * slv = nullptr;
 
- explicit Master( bool copied , bool primal = false ) : y( 2 ) {
+ explicit Master( bool copied , bool primal = false , bool sized = false )
+  : y( 2 ) {
   if( primal )
    m.configure( true , 6 , 2 , 2 , {} );
   else {
-   easy.emplace_back( y , -1.5 , copied );
-   easy.emplace_back( y , 0.5 , copied );
+   easy.emplace_back( y , -1.5 , copied , sized );
+   easy.emplace_back( y , 0.5 , copied , sized );
    m.use_easy_mirrors( copied );
    // the dual form has the sense of the inner Block, not of the components
    m.configure( false , 6 , 2 , 2 , { easy[ 0 ].lbf.get() ,
@@ -481,6 +515,87 @@ static void test_one( bool copied )
 
 /*--------------------------------------------------------------------------*/
 
+/// the value of the model of an easy component at a point other than d* is
+/// that of the solution of the master there: d*[ 0 ] moved by delta moves
+/// it by delta x_0 / lambda, with the sign of the units of the master
+static void test_model_moved( bool copied )
+{
+ Master M( copied );
+ // reading the solution brings that of the copy into the inner Block
+ std::unique_ptr< Solution > sol( M.m.get_Solution( nullptr , false ) );
+ const double lambda = M.m.get_lambda();
+ auto d = M.m.get_d_vector();
+ Vec v0 , v1;
+ M.m.get_model_values( v0 , d );
+ const double delta = 0.5;
+ d[ 0 ] += delta;
+ M.m.get_model_values( v1 , d );
+ for( int h : { 0 , 1 } ) {
+  const int k = 2 * h + 1;
+  assert( same( { v0[ k ] } , { M.m.get_FiBLambda( k ) } ) );
+  assert( same( { std::abs( v1[ k ] - v0[ k ] ) } ,
+                { delta * M.inner( h , false )[ 0 ] / lambda } ) );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
+/// with kEasyUnit the primal solution of the easy components is divided by
+/// lambda, which is not 1, and the copy of the inner Block, if any, gets
+/// the values of the master back; the dual solution is not divided
+static void test_unit( bool copied , bool sized )
+{
+ IntCfg both( 2 );  // of an AbstractBlock: a ColRowSolution
+ for( bool file : { false , true } )
+  for( Cfg cfg : { Cfg( nullptr ) , Cfg( & both ) } ) {
+   Master M( copied , false , sized );
+   const double lambda = M.m.get_lambda();
+   assert( ( lambda > 0 ) && ( lambda != 1 ) );
+   PairCfg pc;
+   pc.f_value = { MPBS::kAll | MPBS::kEasyUnit , cfg };
+   std::unique_ptr< Solution > sol( M.m.get_Solution( & pc , false ) );
+   pc.f_value.second = nullptr;  // the Configuration is of the caller
+
+   // reading changes nothing: the inner Block hold lambda u^k
+   const auto res = M.all();
+   Vec in[ 2 ][ 2 ];
+   for( int h : { 0 , 1 } )
+    for( int d : { 0 , 1 } )
+     in[ h ][ d ] = M.inner( h , d );
+
+   if( file ) {
+    const std::string fn = "MasterProblemBlockSolution_unit.nc4";
+    sol->serialize( fn );
+    sol.reset( Solution::deserialize( fn ) );
+    std::remove( fn.c_str() );
+    assert( static_cast< MPBS * >( sol.get() )->get_what() &
+            MPBS::kEasyUnit );
+    }
+
+   M.scramble_all();
+   sol->write( & M.m );
+   for( int h : { 0 , 1 } ) {
+    assert( same( M.inner( h , false ) , in[ h ][ 0 ] , 1 / lambda ) );
+    assert( same( M.inner( h , true ) , in[ h ][ 1 ] ) );
+    }
+
+   // the master reads lambda u^k from the copy; without it, its Variable
+   // are those of the inner Block, which hold u^k until write_sized()
+   const auto mpbs = static_cast< MPBS * >( sol.get() );
+   if( ! copied ) {
+    assert( ! same( M.all() , res ) );
+    mpbs->write_sized( & M.m );
+    for( int h : { 0 , 1 } )
+     assert( same( M.inner( h , false ) , in[ h ][ 0 ] ) );
+    }
+   assert( same( M.all() , res ) );
+   mpbs->write_sized( & M.m );  // nothing changes
+   assert( same( M.all() , res ) );
+   }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 /// what is wrong is refused, what only is odd is not
 static void test_wrong( void )
 {
@@ -569,6 +684,12 @@ int main( int argc , char ** argv )
    std::cout << what << "one component: OK" << std::endl;
    test_read_again( copied );
    std::cout << what << "read by a clone and from netCDF: OK" << std::endl;
+   test_model_moved( copied );
+   std::cout << what << "easy model at another point: OK" << std::endl;
+   // lambda may differ from 1 with the copy, or with a size Variable
+   test_unit( copied , ! copied );
+   std::cout << what << "easy primal divided by lambda"
+             << ( copied ? "" : ", size Variable" ) << ": OK" << std::endl;
    }
   }
 

@@ -908,7 +908,21 @@ class MasterProblemBlock : public Block {
   * - bit 2 (& 4): the primal solution of the easy components;
   *
   * - bit 3 (& 8): their dual solution, with which come the reduced costs of
-  *   their ColVariable, as the dual values of the bounds.
+  *   their ColVariable, as the dual values of the bounds;
+  *
+  * - bit 4 (& 16): the primal solution of the easy components is saved
+  *   divided by the mass lambda of the dual MP [see get_lambda()], hence it
+  *   is the solution u^k of the k-th inner Block in its own units, and not
+  *   the lambda u^k that the Variable of an inner Block sized by lambda hold
+  *   [see use_easy_size_variables()]; it is written as such into the inner
+  *   Block, while the copy of the latter in the master, if any, gets lambda
+  *   u^k again, lambda being the one at the time of the reading. The dual
+  *   solution needs no such division, the multipliers of the rows sized by
+  *   lambda being those of the rows as they are. Nothing is divided if
+  *   lambda is not positive, the MP then saying nothing on u^k. An inner
+  *   Block that has been given lambda [see Block::set_size_variable()] is
+  *   in the master itself, whose Variable then hold u^k until the MP is
+  *   solved again, or MasterProblemBlockSolution::write_sized() is called.
   *
   * The easy components are Block of any kind, each with its own idea of what
   * a Configuration for its Solution is, while whoever drives the MP may only
@@ -1406,8 +1420,12 @@ class MasterProblemBlock : public Block {
   *   set_fictitious_LB()), - Inf if it has none of them; the vertical ones
   *   have no value, and whether the point satisfies them is not checked;
   *
-  * - for an easy one it is get_FiBLambda( k ), whatever \p d is, since its
-  *   value is in the solution of the MP only;
+  * - for an easy one it is the value at the point of the solution u^k of
+  *   its inner Block that the MP has found at d*, which is feasible, hence
+  *   below the component in the units of the master: it is the
+  *   linearization of the component at x_bar + d*, i.e., get_FiBLambda( k )
+  *   when \p d = d*, and only a lower estimate at another point, where the
+  *   solution of the MP says nothing more;
   *
   * - the total has the 0-th component too, and it is not below the global
   *   lower bound.
@@ -2902,6 +2920,18 @@ class MasterProblemBlock : public Block {
  [[nodiscard]] double easy_term_value( Index k , Index i ) const;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// the value at x_bar + d of the k-th component, easy, with its solution
+ /** \p k is the index among all the components, and \p d has the frame of
+  * get_d_vector(): the value is that of the solution u^k of the inner Block
+  * that the MP has found at d*, that of get_FiBLambda( k ), with x_bar + d
+  * in the Lagrangian term. As u^k is feasible, it is below the component at
+  * x_bar + d in the units of the master, the linearization of the component
+  * at x_bar + d*, and the value of the latter at d = d*. */
+
+ [[nodiscard]] double easy_value( int k , const std::vector< double > & d )
+  const;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// the Block that is in the master for the k-th easy component
  /** Its sized copy if it has one [see EasyMirror], else its inner Block. */
 
@@ -4222,7 +4252,8 @@ class MasterProblemBlockSolution : public Solution
   kDual = 2 ,        ///< dual solution of the master and hard components
   kEasyPrimal = 4 ,  ///< primal solution of the easy components
   kEasyDual = 8 ,    ///< dual solution of the easy components
-  kAll = 15          ///< everything
+  kAll = 15 ,        ///< everything
+  kEasyUnit = 16     ///< primal of the easy components divided by lambda
   };
 
 /*--------------------------------------------------------------------------*/
@@ -4270,11 +4301,28 @@ class MasterProblemBlockSolution : public Solution
  bool write( MasterProblemBlock * block , Index k );
 
 /*--------------------------------------------------------------------------*/
+ /// gives the MP back the lambda u^k that write() has replaced by u^k
+ /** Under kEasyUnit, write() puts u^k in the Variable of the inner Block of
+  * an easy component that is in the master itself, sized by lambda [see
+  * MasterProblemBlock::use_easy_size_variables()], which the master reads
+  * as lambda u^k: this writes there lambda u^k again, with the lambda of
+  * the reading, so that the results of the master are those of its
+  * solution. Nothing is done for the inner Block that the master has a
+  * copy of, nor without kEasyUnit. Meant for a Solver that hands u^k out
+  * while it still needs the master, e.g., to an event handler. */
+
+ void write_sized( MasterProblemBlock * block ) const;
+
+/*--------------------------------------------------------------------------*/
  /// serialize the Solution into a netCDF::NcGroup, with the format
  /** - the dimension "MPBS_NumberComponents", the number of components of the
   *   MasterProblemBlock;
   *
   * - the dimension "MPBS_NumberEasyOfAll", how many of them are easy;
+  *
+  * - the attribute "MPBS_EasyMass", of type netCDF::NcDouble, the lambda by
+  *   which the primal solution of the easy components has been divided,
+  *   only if it has [see kEasyUnit];
   *
   * - the dimension "MPBS_NumberHard" and the variable "MPBS_Hard", of type
   *   netCDF::NcInt and indexed over it, the indices of the hard components
@@ -4348,6 +4396,10 @@ class MasterProblemBlockSolution : public Solution
 /*--------------------------------------------------------------------------*/
 
  int f_what;                   ///< what is saved [see what_type]
+
+ double f_mass = 1;
+ ///< the lambda of the MP when the easy components were read, by which
+ ///< their primal solution has been divided under kEasyUnit, 1 otherwise
 
  const Configuration * f_cfg;  ///< which components, and how; owned
 

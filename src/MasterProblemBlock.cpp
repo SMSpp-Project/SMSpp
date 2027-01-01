@@ -3580,49 +3580,57 @@ int MasterProblemBlock::get_vertical_count( void ) const
 
 /*--------------------------------------------------------------------------*/
 
+double MasterProblemBlock::easy_value( int k ,
+                                       const std::vector< double > & d )
+ const
+{
+ const int easy_k = int( std::count( IsEasyCmp.cbegin() ,
+                                    IsEasyCmp.cbegin() + k , true ) );
+ if( easy_k >= int( EasyCmps.size() ) ||
+     easy_k >= int( EasyCmps_SB.size() ) )
+  return( Inf< double >() );
+
+ // each Objective with its weight as seen from the master
+ double value = weighted_objective_value( easy_block( easy_k ) );
+
+ auto * lbf = EasyCmps[ easy_k ];
+ for( Index i = 0 ; i < lbf->get_num_active_var() ; ++i ) {
+  const Index j = easy_local_to_global( Index( easy_k ) , i );
+  if( j >= f_x_bar.size() || j >= d.size() )
+   return( Inf< double >() );
+
+  if( ! lbf->get_Lagrangian_term( i ) )
+   return( Inf< double >() );
+
+  value += ( f_x_bar[ j ] + d[ j ] ) * easy_term_value( easy_k , i );
+  }
+
+ // For positive mass, the homogeneous inner solution gives lambda times
+ // the original easy value. Recover its unit-size value without changing
+ // the master solution.
+ const double lambda_value = get_lambda();
+ if( ! ( lambda_value > 0.0 ) )
+  throw( std::logic_error(
+       "MasterProblemBlock::easy_value: easy-component value "
+       "reconstruction requires positive lambda" ) );
+ value /= lambda_value;
+
+ // A concave maximisation is represented as the minimisation of -F: return
+ // the easy value in those same internal units.
+ return( IsConvex ? - value : value );
+
+ }  // end( MasterProblemBlock::easy_value )
+
+/*--------------------------------------------------------------------------*/
+
 double MasterProblemBlock::get_FiBLambda( int k ) const
 {
  // Easy components are represented exactly in the dual master. Therefore,
  // for a global easy-component index k, return its true value at the
  // tentative point x_bar + d*, rather than a translated model value.
  if( ( ! IsPrimal ) && k >= 0 && k < int( IsEasyCmp.size() ) &&
-     IsEasyCmp[ k ] ) {
-  const int easy_k = int( std::count( IsEasyCmp.cbegin() ,
-                                     IsEasyCmp.cbegin() + k , true ) );
-  if( easy_k >= int( EasyCmps.size() ) ||
-      easy_k >= int( EasyCmps_SB.size() ) )
-   return( Inf< double >() );
-
-  // each Objective with its weight as seen from the master
-  double value = weighted_objective_value( easy_block( easy_k ) );
-
-  const auto d = get_d_vector();
-  auto * lbf = EasyCmps[ easy_k ];
-  for( Index i = 0 ; i < lbf->get_num_active_var() ; ++i ) {
-   const Index j = easy_local_to_global( Index( easy_k ) , i );
-   if( j >= f_x_bar.size() || j >= d.size() )
-    return( Inf< double >() );
-
-   if( ! lbf->get_Lagrangian_term( i ) )
-    return( Inf< double >() );
-
-   value += ( f_x_bar[ j ] + d[ j ] ) * easy_term_value( easy_k , i );
-   }
-
-  // For positive mass, the homogeneous inner solution gives lambda times
-  // the original easy value. Recover its unit-size value without changing
-  // the master solution.
-  const double lambda_value = get_lambda();
-  if( ! ( lambda_value > 0.0 ) )
-   throw( std::logic_error(
-        "MasterProblemBlock::get_FiBLambda: easy-component value "
-        "reconstruction requires positive lambda" ) );
-  value /= lambda_value;
-
-  // A concave maximisation is represented as the minimisation of -F: return
-  // the easy value in those same internal units.
-  return( IsConvex ? - value : value );
-  }
+     IsEasyCmp[ k ] )
+  return( easy_value( k , get_d_vector() ) );
 
  // k is the index among all the components, that of the hard ones is the
  // position among them [see configure()]
@@ -3776,7 +3784,7 @@ void MasterProblemBlock::get_model_values( std::vector< double > & v ,
  double sum = 0.0;
  for( Index k = 0 , h = 0 ; k < NC ; ++k ) {
   if( ( ! IsEasyCmp.empty() ) && IsEasyCmp[ k ] ) {
-   v[ k ] = get_FiBLambda( int( k ) );
+   v[ k ] = easy_value( int( k ) , dd );
    sum += v[ k ];
    continue;
    }
@@ -8781,17 +8789,28 @@ void MasterProblemBlockSolution::read_easy( const MasterProblemBlock * mpb ,
     throw( std::invalid_argument( "MasterProblemBlockSolution::read: " +
                                   inner->classname() + " has no Solution" ) );
    }
-  return;
+  }
+ else {
+  if( ! sol )
+   switch( f_what & ( kEasyPrimal | kEasyDual ) ) {
+    case( kEasyPrimal ): sol = new ColVariableSolution(); break;
+    case( kEasyDual ):   sol = new RowConstraintSolution(); break;
+    default:             sol = new ColRowSolution();
+    }
+  sol->read( inner );
   }
 
- if( ! sol )
-  switch( f_what & ( kEasyPrimal | kEasyDual ) ) {
-   case( kEasyPrimal ): sol = new ColVariableSolution(); break;
-   case( kEasyDual ):   sol = new RowConstraintSolution(); break;
-   default:             sol = new ColRowSolution();
-   }
-
- sol->read( inner );
+ // under kEasyUnit the Variable of the inner Block, lambda u^k, are divided
+ // by lambda for the reading and then put back as they were: whatever the
+ // Solution, only its primal part changes, and the master does not
+ if( ( f_mass != 1 ) && ( cfg || ( f_what & kEasyPrimal ) ) ) {
+  ColVariableSolution sized;
+  sized.read( inner );
+  std::unique_ptr< ColVariableSolution > unit( sized.scale( 1 / f_mass ) );
+  unit->write( inner );
+  sol->read( inner );
+  sized.write( inner );
+  }
 
  }  // end( MasterProblemBlockSolution::read_easy )
 
@@ -8806,9 +8825,19 @@ void MasterProblemBlockSolution::write_easy( MasterProblemBlock * mpb ,
  const auto pos = mpb->component_position( Index( v_easy[ h ] ) );
  v_easy_sol[ h ]->write( mpb->EasyCmps_SB[ pos ] );
 
- // the results of the master are read from its copy, if there is one
- if( ( pos < mpb->EasyMirror.size() ) && mpb->EasyMirror[ pos ] )
-  mpb->EasyMirror[ pos ]->mirror_read();
+ // the results of the master are read from its copy, if there is one,
+ // which holds lambda u^k when u^k has been saved [see kEasyUnit]
+ if( ( pos < mpb->EasyMirror.size() ) && mpb->EasyMirror[ pos ] ) {
+  auto mirror = mpb->EasyMirror[ pos ];
+  mirror->mirror_read();
+  const auto cfg = h < v_easy_cfg.size() ? v_easy_cfg[ h ] : nullptr;
+  if( ( f_mass != 1 ) && ( cfg || ( f_what & kEasyPrimal ) ) ) {
+   ColVariableSolution unit;
+   unit.read( mirror );
+   std::unique_ptr< ColVariableSolution > sized( unit.scale( f_mass ) );
+   sized->write( mirror );
+   }
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -8823,6 +8852,12 @@ void MasterProblemBlockSolution::read( const Block * block )
  f_direction = mpb->is_direction();
  if( ! fits( mpb ) )
   choose( mpb );
+
+ // the mass by which the primal of the easy components is divided, if any
+ f_mass = 1;
+ if( ( f_what & kEasyUnit ) && ( ! mpb->is_primal() ) && ( ! v_easy.empty() ) )
+  if( const double lambda = mpb->get_lambda() ; lambda > 0 )
+   f_mass = lambda;
 
  for( bool dual : { false , true } ) {
   if( ! ( f_what & ( dual ? kDual : kPrimal ) ) )
@@ -8897,6 +8932,30 @@ bool MasterProblemBlockSolution::write( MasterProblemBlock * block , Index k )
 
 /*--------------------------------------------------------------------------*/
 
+void MasterProblemBlockSolution::write_sized( MasterProblemBlock * block )
+ const
+{
+ if( ( f_mass == 1 ) || ( ! fits( block ) ) )
+  return;
+
+ for( std::size_t h = 0 ; h < v_easy.size() ; ++h ) {
+  const auto cfg = h < v_easy_cfg.size() ? v_easy_cfg[ h ] : nullptr;
+  const auto pos = block->component_position( Index( v_easy[ h ] ) );
+  if( ( ! v_easy_sol[ h ] ) || ( ! ( cfg || ( f_what & kEasyPrimal ) ) ) ||
+      ( ( pos < block->EasyMirror.size() ) && block->EasyMirror[ pos ] ) )
+   continue;
+
+  auto inner = block->EasyCmps_SB[ pos ];
+  v_easy_sol[ h ]->write( inner );
+  ColVariableSolution unit;
+  unit.read( inner );
+  std::unique_ptr< ColVariableSolution > sized( unit.scale( f_mass ) );
+  sized->write( inner );
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
+
 const Solution * MasterProblemBlockSolution::get_easy_Solution( Index k )
  const
 {
@@ -8927,6 +8986,8 @@ void MasterProblemBlockSolution::serialize( netCDF::NcGroup & group ) const
   };
  names( "Hard" , v_hard );
  names( "Easy" , v_easy );
+ if( f_what & kEasyUnit )
+  group.putAtt( "MPBS_EasyMass" , netCDF::NcDouble() , f_mass );
 
  if( ! v_primal.empty() )
   ::serialize< double >( group , "MPBS_Primal" , netCDF::NcDouble() ,
@@ -8978,6 +9039,11 @@ void MasterProblemBlockSolution::deserialize( const netCDF::NcGroup & group )
   };
  names( "Hard" , v_hard );
  names( "Easy" , v_easy );
+ f_mass = 1;
+ if( auto att = group.getAtt( "MPBS_EasyMass" ) ; ! att.isNull() ) {
+  att.getValues( & f_mass );
+  f_what |= kEasyUnit;
+  }
 
  if( ::deserialize< double >( group , "MPBS_Primal" , "MPBS_PrimalStart" ,
                               v_primal ) )
@@ -9020,6 +9086,7 @@ MasterProblemBlockSolution * MasterProblemBlockSolution::clone( bool empty )
 
  sol->f_num = f_num;
  sol->f_num_easy = f_num_easy;
+ sol->f_mass = f_mass;
  sol->v_hard = v_hard;
  sol->v_easy = v_easy;
  // the Configuration of each easy component is the one in the copy of f_cfg

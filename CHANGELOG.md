@@ -1098,6 +1098,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock::get_model_values()` gives for an easy component the
+  value at the point it is given of the solution of the inner `Block` that
+  the master has found at d*, a lower estimate of the component in the
+  units of the master, where before it gave the value at d* whatever the
+  point; `tests_MasterProblemBlockSolution` checks it
+
+- `kEasyUnit` (16) of `MasterProblemBlockSolution`: the primal solution of
+  the easy components is saved divided by the mass lambda of the dual
+  master, i.e., it is the solution u^k of the inner `Block` in its own
+  units, and not the lambda u^k that the `Variable` of an inner `Block`
+  sized by lambda hold, and it is written as such into the inner `Block`,
+  the copy of it in the master getting lambda u^k again;
+  `write_sized()` gives back lambda u^k to the inner `Block` that is in the
+  master itself; `tests_MasterProblemBlockSolution` checks both with a
+  lambda other than 1
+
 - The constant of a linearization of `BendersBFunction` computed from the
   dual values (that of a feasibility cut always, that of an optimality
   cut with bit 0 of `intLinComp` at 0, and the one computed again out of
