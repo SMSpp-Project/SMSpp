@@ -31,6 +31,7 @@ module;
 #include "BendersBlock.h"
 #include "BoxSolver.h"
 #include "BranchingRule.h"
+#include "C05FunctionBlock.h"
 #include "C05SumFunction.h"
 #include "ChangeSolver.h"
 #include "ColRowSolution.h"
@@ -125,6 +126,9 @@ export namespace SMSpp_di_unipi_it {
  using SMSpp_di_unipi_it::C05FunctionModVarsAddd;
  using SMSpp_di_unipi_it::C05FunctionModVarsRngd;
  using SMSpp_di_unipi_it::C05FunctionModVarsSbst;
+
+ // C05FunctionBlock.h
+ using SMSpp_di_unipi_it::C05FunctionBlock;
 
  // C05SumFunction.h
  using SMSpp_di_unipi_it::C05SumFunction;

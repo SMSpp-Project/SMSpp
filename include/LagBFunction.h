@@ -40,7 +40,7 @@
 
 #include "Block.h"
 
-#include "C05Function.h"
+#include "C05FunctionBlock.h"
 
 #include "DQuadFunction.h"
 
@@ -192,22 +192,19 @@ namespace SMSpp_di_unipi_it
  * C05Function interface for the Lagrangian function l( y ).
  *
  *     SINCE LagBFunction RELIES ON THE Solver ATTACHED TO THE INNER Block TO
- *     COMPUTE ITSELF, THERE MUST BE SUCH A Solver BY THE TIME compute() IS
- *     FIRST CALLED. IF MORE THAN ONE Solver IS ATTACHED TO THE INNER Block,
- *     LagBFunction USES THE ONE SPECIFIED BY THE InnrSlvr PARAMETER (by
- *     default the first of them). REGISTERING OR UN-REGISTERING Solver FROM
- *     THE INNER Block OF THE LagBFunction MUST NEVER CAUSE InnrSlvr TO
- *     BECOME INVALID, OR TO CHANGE IF INFORMATION PRODUCED IN THE LAST
- *     compute() (FUNCTION VALUES, LINEARIZATIONS, ...) IS STILL TO BE
- *     RETRIEVED.
- *     IF InnrSlvr IS SET TO -1, THE LagBFunction HAS NO INNER Solver AT ALL
- *     (WHATEVER Solver ARE ATTACHED TO THE INNER Block) AND compute() THROWS
- *     std::logic_error; THIS IS MEANT FOR A LagBFunction THAT IS NEVER
- *     SUPPOSED TO BE COMPUTED, E.G., BECAUSE ITS INNER Block IS "EASY" AND
- *     IS DIRECTLY HANDLED BY WHOEVER USES THE LagBFunction.
+ *     COMPUTE ITSELF, IT MUST HAVE BEEN GIVEN ONE BY THE TIME compute() IS
+ *     FIRST CALLED, EITHER AS A BlockSolverConfig OR AS A Solver ALREADY
+ *     BUILT, WHICH IT REGISTERS TO THE INNER Block ITSELF
  *
- * It should, however, in principle be possible to change the Solver at every
- * call of compute(), provided this is done "right before the call".
+ * [see C05FunctionBlock, set_ComputeConfig() and intInnrSlvr]. A Solver
+ * that anybody else registers to the inner Block is never used; with
+ * neither a BlockSolverConfig nor a Solver compute() throws
+ * std::logic_error, which is meant for a LagBFunction that is never
+ * supposed to be computed, e.g., because its inner Block is "easy" and is
+ * directly handled by whoever uses the LagBFunction.
+ *
+ * It is possible to change the Solver between two calls of compute(), by
+ * giving another BlockSolverConfig or Solver, or another intInnrSlvr.
  *
  * The Observer of a LagBFunction will be, say, a FRealObjective or a
  * FRowConstraint belonging to some Block. In turn, a LagBFunction is the
@@ -399,7 +396,7 @@ namespace SMSpp_di_unipi_it
  * use to solve this kind of problem, and therefore there does not appear to
  * be any compelling reason to implement this kludge. */
 
-class LagBFunction : public C05Function , public Block
+class LagBFunction : public C05FunctionBlock
 {
 /*--------------------------------------------------------------------------*/
 /*----------------------- PUBLIC PART OF THE CLASS -------------------------*/
@@ -1014,15 +1011,18 @@ class LagBFunction : public C05Function , public Block
   *
   * The first group comprises:
   *
-  * - intInnrSlvr: the index of the inner Solver, i.e., its position in the
-  *                list of registered Solver in the inner Block; the default
-  *                is 0 (first position), and a negative value means that
-  *                the LagBFunction has no inner Solver, whatever Solver the
-  *                inner Block has, so that compute() throws [see compute()],
-  *                until a BlockSolverConfig that it apply()-es itself (that
-  *                of set_ComputeConfig() or that of
-  *                set_lazy_inner_BlockSolverConfig()) registers some, the
-  *                first of which then becomes the inner one;
+  * - intInnrSlvr: the index of the inner Solver among the Solver of the
+  *                BlockSolverConfig of the inner Block, i.e., its position
+  *                in BlockSolverConfig::get_Solvers() [see
+  *                C05FunctionBlock::set_inner_Solver_index()]; the default
+  *                is 0 (the first one), a negative value throws
+  *                std::invalid_argument, and so does a value that is not
+  *                smaller than the number of those Solver once they are
+  *                attached (before, when they are attached); since SMS++
+  *                0.9.0 the Solver that anybody else registers to the inner
+  *                Block do not count, and -1 ("no inner Solver") is no
+  *                longer accepted, a LagBFunction with no BlockSolverConfig
+  *                having no inner Solver;
   *
   * - intNoSol: if nonzero, it is taken to mean that the inner Block will not
   *             produce workable Solution objects and therefore that
@@ -1175,11 +1175,10 @@ class LagBFunction : public C05Function , public Block
   * multipliers, the value of the LagBFunction being W v + y b with v that
   * of the Solver, as compute() does with dblUpCutOff and dblLwCutOff. The
   * LagBFunction keeps nothing: the estimate is dropped if W is not
-  * positive [see inner_weight()], if there is no inner Solver, or if the
-  * BlockSolverConfig of set_lazy_inner_BlockSolverConfig() is still to be
-  * applied, which may change the inner Solver. A compute() that does not
-  * reach the one of the inner Solver takes the estimate back from it, so
-  * that it serves that compute() only. */
+  * positive [see inner_weight()], or if the inner Solver is not attached
+  * yet [see C05FunctionBlock::attach_inner_Solver()]. A compute() that does
+  * not reach the one of the inner Solver takes the estimate back from it,
+  * so that it serves that compute() only. */
 
  void set_value_estimate( double lo = - Inf< double >() ,
 			  double up = Inf< double >() ) override;
@@ -1550,23 +1549,28 @@ class LagBFunction : public C05Function , public Block
   *
   * These are used to configure the inner Block of the LagBFunction. Note that
   * exception will be thrown if any of the non-null pointers turns out not to
-  * be of the right type.
+  * be of the right type. The BlockConfig is apply()-ed at once; the
+  * BlockSolverConfig is given to set_inner_BlockSolverConfig(), hence its
+  * Solver are registered at the first compute() [see C05FunctionBlock],
+  * and resetting it means set_inner_BlockSolverConfig( nullptr ), i.e., no
+  * inner Solver (since SMS++ 0.9.0; before, the BlockSolverConfig was
+  * apply()-ed at once, in its own mode).
   *
   * The parameters meant for the inner Solver are not given to it at once:
   * they are kept, and compute() gives them to it. The LagBFunction keeps all
   * those that have been given, so that a new inner Solver (a different
-  * intInnrSlvr, a new BlockSolverConfig, the one of
-  * set_lazy_inner_BlockSolverConfig()) gets them all at its first compute(),
+  * intInnrSlvr, a new BlockSolverConfig or Solver, the same one attached
+  * again) gets them all at its first compute(),
   * with the ones that it does not know ignored, while the same inner Solver
   * only gets those that have changed since the last compute(). A parameter
   * given by index before there is an inner Solver to give its name is kept
   * by index and translated into its name as soon as there is one, and one
   * given by a name that neither the LagBFunction nor C05Function know while
-  * there is no inner Solver, or while that of a BlockSolverConfig given to
-  * set_lazy_inner_BlockSolverConfig() is still to come, is kept by name: if
+  * the inner Solver is not attached is kept by name: if
   * it does not know it, the inner Solver ignores it when scfg->relax() ==
   * true, while an exception is thrown when there is one, as it would be had
-  * it been there [see name_idx_pars()]; until compute() has given it,
+  * it been there, and the attach is undone [see name_idx_pars()]; until
+  * compute() has given it,
   * get_*_par() return the value given and not that of the inner Solver. A
   * "factory reset" (scfg == nullptr, or scfg->diff() == false) forgets what
   * was given before, so that a new inner Solver keeps the values that its
@@ -1576,65 +1580,41 @@ class LagBFunction : public C05Function , public Block
  void set_ComputeConfig( const ComputeConfig * scfg = nullptr ) override;
 
 /*--------------------------------------------------------------------------*/
- /// give a BlockSolverConfig for the inner Block, applied at first compute()
- /** Gives the LagBFunction a BlockSolverConfig for the inner Block that is
-  * not apply()-ed now, but only the first time compute() is called; thus,
-  * if the LagBFunction is never compute()-d (say, because its inner Block
-  * is handled by the caller in some other way) no Solver is ever registered
-  * to the inner Block. apply_lazy_inner_BlockSolverConfig() applies it
-  * before that. The LagBFunction takes ownership of bsc.
-  *
-  * When compute() applies it, bsc is apply()-ed in additive mode
-  * [see BlockSolverConfig::eAddMode], so that the Solver it names are
-  * registered in addition to those the inner Block may already have, and
-  * intInnrSlvr is set to the first Solver it has registered. bsc is then
-  * kept clear()-ed, and apply()-ing it removes exactly the Solver it has
-  * registered [see BlockSolverConfig::apply()]: this is done when the
-  * LagBFunction is destroyed, its inner Block changes, or this method is
-  * called again. In particular, calling it with nullptr un-does the current
-  * one, if it has been applied, and deletes it.
-  *
-  * Parameters of the inner Solver set by index (i.e., those with index >=
-  * intLastLagBFPar) before the BlockSolverConfig is applied are kept by
-  * index, and translated into their names by the inner Solver that it
-  * installs, even if the inner Block has a Solver already, which may give
-  * another name to the same index [see naming_Solver()]; those given by a
-  * name that the LagBFunction does not know are kept by name even if the
-  * inner Block has a Solver that does not know it either [see
-  * set_ComputeConfig()]. */
+ /// gives a BlockSolverConfig for the inner Block, taking it
+ /** \deprecated Since SMS++ 0.9.0: use
+  * C05FunctionBlock::set_inner_BlockSolverConfig(), which clones it. This
+  * gives \p bsc to it, sets intInnrSlvr to 0 and deletes \p bsc. */
 
+ [[deprecated( "use set_inner_BlockSolverConfig()" )]]
  void set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc );
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// applies the BlockSolverConfig that is waiting for the first compute()
- /** Applies the BlockSolverConfig of set_lazy_inner_BlockSolverConfig() as
-  * the first compute() does, or does nothing if none is waiting.
-  *
-  * Whoever owns the inner Block during compute(), and lends its identity to
-  * the LagBFunction for this, has to call it before locking the inner Block:
-  * set_id() gives the identity only to the Solver already registered, and
-  * one registered later may fail to lock the inner Block. */
+ /// registers the inner Solver, if not done already
+ /** \deprecated Since SMS++ 0.9.0: use
+  * C05FunctionBlock::attach_inner_Solver(). */
 
- void apply_lazy_inner_BlockSolverConfig( void );
+ [[deprecated( "use attach_inner_Solver()" )]]
+ void apply_lazy_inner_BlockSolverConfig( void ) {
+  (void) attach_inner_Solver();
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
- /// tells if a BlockSolverConfig is waiting for the first compute()
- /** Returns true if a BlockSolverConfig has been given with
-  * set_lazy_inner_BlockSolverConfig() and not applied since, i.e., if the
-  * Solver that it names are not registered to the inner Block yet. */
+ /// tells if the inner Solver has been given and is not attached yet
+ /** \deprecated Since SMS++ 0.9.0: use has_inner_Solver_source() and
+  * get_inner_Solver(). */
 
- bool lazy_inner_BlockSolverConfig_pending( void ) const {
-  return( f_lBSC && ( ! f_lBSC_on ) );
+ [[deprecated( "use has_inner_Solver_source() and get_inner_Solver()" )]]
+ [[nodiscard]] bool lazy_inner_BlockSolverConfig_pending( void ) const {
+  return( has_inner_Solver_source() && ( ! get_inner_Solver() ) &&
+	  ( ! is_inner_Solver_suspended() ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// set the ostream for the log of the inner Solver
  /** Sets the ostream upon which the inner Solver logs [see
-  * Solver::set_log()]: it is given now to the inner Solver, if there is
-  * one and no BlockSolverConfig of set_lazy_inner_BlockSolverConfig() is
-  * still to be applied, and then to any new inner Solver by the first
-  * compute() that uses it, as the one that such a BlockSolverConfig
-  * registers, before the parameters, so that a strLogFileName among them
+  * Solver::set_log()]: it is given now to the inner Solver, if it is
+  * attached, and then to any new inner Solver by the first compute() that
+  * uses it, before the parameters, so that a strLogFileName among them
   * prevails. Passing nullptr makes the inner Solver mum, the current one and
   * the new ones; until this is called, the log of the inner Solver is left
   * as it is. */
@@ -2504,12 +2484,12 @@ class LagBFunction : public C05Function , public Block
  * indices of these parameters are automatically translated (see *_par_is()
  * and the comments to set_ComputeConfig() for details) so that they can be
  * automatically set and queried as if they were "natural" parameters of
- * LagBFunction itself. While a BlockSolverConfig given to
- * set_lazy_inner_BlockSolverConfig() is still to be applied, the inner
- * Solver that it installs is not there to translate them, and any Solver
- * that the inner Block already has is not asked [see naming_Solver()]:
- * the names and the indices of the parameters of the inner Solver are then
- * unknown, those given by name or by index are kept as such, and
+ * LagBFunction itself. While the inner Solver is not attached [see
+ * C05FunctionBlock::attach_inner_Solver()] it is not there to translate
+ * them, and any Solver that the inner Block has is not asked [see
+ * naming_Solver()]: the names and the indices of the parameters of the
+ * inner Solver are then unknown, those given by name or by index are kept
+ * as such, and
  * get_*_par() read what has been given, or else the default of
  * C05Function.
  * @{ */
@@ -2696,8 +2676,7 @@ class LagBFunction : public C05Function , public Block
   switch( par ) {
    case( intLPMaxSz ):         return( LPMaxSz );
    case( intGPMaxSz ):         return( g_pool.size() );
-   case( intInnrSlvr ):
-    return( InnrSlvr == Inf< Index >() ? -1 : int( InnrSlvr ) );
+   case( intInnrSlvr ): return( int( get_inner_Solver_index() ) );
    case( intNoSol ):           return( NoSol ? 1 : 0 );
    case( intChkState ):        return( ChkState ? 1 : 0 );
    case( intPushCostToOwner ): return( PushCostToOwner ? 1 : 0 );
@@ -3713,13 +3692,12 @@ class LagBFunction : public C05Function , public Block
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// reset the BlockSolverConfig of the inner Block to the default one
- /** Un-registers and deletes the Solver that the BlockSolverConfig of the
-  * last set_ComputeConfig() has registered to the inner Block, and only
-  * them: those that are there for any other reason, the lazy
-  * BlockSolverConfig included [see set_lazy_inner_BlockSolverConfig()],
-  * are left where they are. */
+ /** That is, no BlockSolverConfig and no inner Solver [see
+  * C05FunctionBlock::set_inner_BlockSolverConfig()]. */
 
- void set_default_inner_BlockSolverConfig( void );
+ void set_default_inner_BlockSolverConfig( void ) {
+  set_inner_BlockSolverConfig( nullptr );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// reset the configuration of the inner Block to the default one
@@ -3864,42 +3842,22 @@ class LagBFunction : public C05Function , public Block
 
 /*--------------------------------------------------------------------------*/
 
- Solver * inner_Solver( void ) const {
-  // note: we used to save the pointer to the inner Solver in a field of the
-  //       class to avoid having to std::advance()-ing the list each time,
-  //       but this fails if the list of Solver of the inner Block is
-  //       changed between two calls, since LagBFunction has no way of
-  //       knowing this happened
-  if( v_Block.empty() )
-   return( nullptr );
-
-  auto & rs = v_Block.front()->get_registered_solvers();
-  if( rs.empty() )
-   return( nullptr );
-
-  if( InnrSlvr == Inf< Index >() )  // no inner Solver [see intInnrSlvr]
-   return( nullptr );
-
-  if( rs.size() > InnrSlvr ) {
-   auto rsit = rs.begin();
-   std::advance( rsit , InnrSlvr );
-   return( *rsit );
-   }
-  else
-   return( rs.back() );
-  }
+ Solver * inner_Solver( void ) const { return( get_inner_Solver() ); }
 
 /*--------------------------------------------------------------------------*/
  /// the inner Solver that gives their name to the parameters given by index
- /** The inner Solver, if any, save while a BlockSolverConfig given to
-  * set_lazy_inner_BlockSolverConfig() is still to be applied, since that
-  * may install a different one, which may give another name to the same
-  * index [see v_pnd_int]. */
+ /** The inner Solver, if attached: before the attach no Solver of the
+  * inner Block is asked, since the one attached may give another name to
+  * the same index [see v_pnd_int]. */
 
- Solver * naming_Solver( void ) const {
-  return( lazy_inner_BlockSolverConfig_pending() ? nullptr :
-	                                           inner_Solver() );
-  }
+ Solver * naming_Solver( void ) const { return( inner_Solver() ); }
+
+/*--------------------------------------------------------------------------*/
+ /// gives the new inner Solver the parameters given by index before it
+ /** The parameters that name_idx_pars() can not name make the attach throw,
+  * and hence be undone [see C05FunctionBlock::attach_inner_Solver()]. */
+
+ void inner_Solver_attached( Solver * is ) override;
 
 /*--------------------------------------------------------------------------*/
 
@@ -3910,8 +3868,6 @@ class LagBFunction : public C05Function , public Block
 /*--------------------------------------------------------------------------*/
 
  bool IsConvex;         ///< true if the LagBFunction is convex
-
- Index InnrSlvr;        ///< [index of the] Solver of the inner Block
 
  bool NoSol;            ///< true if no Solution are stored
 
@@ -4164,12 +4120,6 @@ class LagBFunction : public C05Function , public Block
  /// C05Function until set_par() changes it
  int LPMaxSz;
 
- BlockSolverConfig * f_BSC;  ///< a BlockSolverConfig for the inner Block
-
- BlockSolverConfig * f_lBSC; ///< the one applied at the first compute()
-
- bool f_lBSC_on;             ///< true if f_lBSC has been applied
-
  ComputeConfig * f_CC;       ///< the parameters of the inner Solver that
                              ///< have changed since the last compute()
 
@@ -4197,10 +4147,9 @@ class LagBFunction : public C05Function , public Block
 
  /// the parameters of the inner Solver given by index when there was none
  /** The name of a parameter of the inner Solver given by index (>=
-  * *LastLagBFPar) can only be had from the inner Solver: until there is one,
-  * or while that of a lazy BlockSolverConfig is still to come [see
-  * naming_Solver()], it is kept by index, and the first set_par() or
-  * compute() with one adds it by name [see name_idx_pars()]. */
+  * *LastLagBFPar) can only be had from the inner Solver: until it is
+  * attached [see naming_Solver()] it is kept by index, and the attach adds
+  * it by name [see inner_Solver_attached()]. */
  v_idx_par< int > v_pnd_int;
  v_idx_par< double > v_pnd_dbl;               ///< as v_pnd_int
  v_idx_par< std::string > v_pnd_str;          ///< as v_pnd_int
@@ -4210,9 +4159,9 @@ class LagBFunction : public C05Function , public Block
 
  /// the names given without an inner Solver by a ComputeConfig not relaxed
  /** A name that neither the LagBFunction nor C05Function know, given by a
-  * ComputeConfig with relax() == false when there is no inner Solver, or
-  * while a lazy BlockSolverConfig is still to be applied, is kept as all the
-  * others [see f_allCC], and also here with its type:
+  * ComputeConfig with relax() == false when the inner Solver is not
+  * attached, is kept as all the others [see f_allCC], and also here with
+  * its type:
   * name_idx_pars() throws if the inner Solver does not know it, as
   * set_ComputeConfig() does with an inner Solver. */
  std::vector< std::pair< std::string , par_kind > > v_pnd_chk;

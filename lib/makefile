@@ -59,6 +59,7 @@ SMS++OBJ = $(SMS++SDR)/obj/AbstractBlock.o \
 	$(SMS++SDR)/obj/FRealObjective.o \
 	$(SMS++SDR)/obj/FRowConstraint.o \
 	$(SMS++SDR)/obj/Function.o \
+	$(SMS++SDR)/obj/C05FunctionBlock.o \
 	$(SMS++SDR)/obj/LagBFunction.o \
 	$(SMS++SDR)/obj/LinearFunction.o \
 	$(SMS++SDR)/obj/MasterProblemBlock.o \
@@ -94,6 +95,7 @@ SMS++H = $(SMS++SDR)/include/AbstractBlock.h \
 	$(SMS++SDR)/include/BoxSolver.h \
 	$(SMS++SDR)/include/BranchingRule.h \
 	$(SMS++SDR)/include/C05Function.h \
+	$(SMS++SDR)/include/C05FunctionBlock.h \
 	$(SMS++SDR)/include/C05SumFunction.h \
 	$(SMS++SDR)/include/C15Function.h \
 	$(SMS++SDR)/include/CDASolver.h \
@@ -463,8 +465,17 @@ $(SMS++SDR)/obj/Function.o: $(SMS++SDR)/src/Function.cpp \
 	$(SMS++SDR)/include/ThinVarDepInterface.h
 	$(CC) -c $(SMS++SDR)/src/Function.cpp -o $@ $(SMS++INC) $(SW)
 
+$(SMS++SDR)/obj/C05FunctionBlock.o: $(SMS++SDR)/src/C05FunctionBlock.cpp \
+	$(intBlockINC) $(SMS++SDR)/include/C05FunctionBlock.h \
+	$(SMS++SDR)/include/BlockSolverConfig.h \
+	$(SMS++SDR)/include/C05Function.h $(SMS++SDR)/include/Function.h \
+	$(SMS++SDR)/include/ThinComputeInterface.h \
+	$(SMS++SDR)/include/ThinVarDepInterface.h
+	$(CC) -c $(SMS++SDR)/src/C05FunctionBlock.cpp -o $@ $(SMS++INC) $(SW)
+
 $(SMS++SDR)/obj/LagBFunction.o: $(SMS++SDR)/src/LagBFunction.cpp \
 	$(intBlockINC) $(SMS++SDR)/include/LagBFunction.h \
+	$(SMS++SDR)/include/C05FunctionBlock.h \
 	$(SMS++SDR)/include/BlockSolverConfig.h \
 	$(SMS++SDR)/include/C05Function.h $(SMS++SDR)/include/C15Function.h \
 	$(SMS++SDR)/include/ColVariable.h $(SMS++SDR)/include/Constraint.h \

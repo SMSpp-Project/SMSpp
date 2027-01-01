@@ -18,14 +18,16 @@
  * pool that a State holds, and over the Modification that put_State()
  * issues when it replaces a global pool that is full or empty.
  *
- * A LagBFunction with intInnrSlvr -1 is checked not to use the Solver the
- * inner Block has, and to take as inner Solver the first one that the
- * BlockSolverConfig of its ComputeConfig registers, read from
- * LagBFCfg-Box.txt.
+ * A LagBFunction with neither a BlockSolverConfig nor a Solver is checked
+ * not to use a Solver that someone else has registered to the inner Block,
+ * and to take as inner Solver, at the first compute(), the one that the
+ * BlockSolverConfig of its ComputeConfig gives, read from LagBFCfg-Box.txt;
+ * an out-of-range intInnrSlvr, the suspension of the inner Solver and the
+ * ticket of a BlockSolverConfig no longer current are checked too.
  *
- * A Solver registered by apply_lazy_inner_BlockSolverConfig() is checked to
- * be used by compute() while the inner Block is owned by an entity that has
- * lent its identity to the LagBFunction.
+ * A Solver registered by attach_inner_Solver() is checked to be used by
+ * compute() while the inner Block is owned by an entity that has lent its
+ * identity to the LagBFunction.
  *
  * An inner Solver stopped at a cutoff, with the minimizer but only a lower
  * bound below its value, is checked to give the linearization of the
@@ -80,13 +82,13 @@
  * are checked to reach a new inner Solver, those given by index without an
  * inner Solver to be kept, as those given by a name that only the inner
  * Solver knows (ignored if it does not know it with a relaxed ComputeConfig,
- * an error with one not relaxed), also when a lazy BlockSolverConfig is
- * still to be applied, and get_*_par() to read what is not passed yet.
- * One given by index while a lazy BlockSolverConfig is still to be applied
- * is checked to take its name from the inner Solver that this installs,
- * and not from the one that the inner Block has, which gives another name
- * to the same index, and the log of set_inner_log() to reach the inner
- * Solver that it installs and not the one that the inner Block has.
+ * an error with one not relaxed), also when the Solver of a
+ * BlockSolverConfig is still to be attached, and get_*_par() to read what
+ * is not passed yet. One given by index before the attach is checked to
+ * take its name from the inner Solver that this installs, and not from a
+ * Solver of someone else on the inner Block, which gives another name to
+ * the same index, and the log of set_inner_log() to reach the inner Solver
+ * and not the Solver of someone else.
  * The absolute accuracy is checked to reach the inner Solver divided by
  * the weight, and a NaN cutoff or accuracy given after a value to give it
  * back no cutoff and no accuracy.
@@ -287,7 +289,7 @@ struct Fixture {
   outer->add_static_variable( *y , "y" );
 
   lbf = new LagBFunction( inner );
-  inner->register_Solver( new BoxSolver() );
+  lbf->set_inner_Solver( new BoxSolver() );
 
   fake = new FakeSolver();
   outer->register_Solver( fake );
@@ -750,8 +752,7 @@ static void test_stopped_inner_Solver( void )
 {
  const double gap = 7;
  Fixture f;
- f.inner->unregister_Solvers( true );
- f.inner->register_Solver( new StoppedBoxSolver( gap ) );
+ f.lbf->set_inner_Solver( new StoppedBoxSolver( gap ) );
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  f.lbf->set_par( C05Function::intGPMaxSz , 1 );
 
@@ -945,36 +946,49 @@ static void test_default_LPMaxSz( void )
  }
 
 /*--------------------------------------------------------------------------*/
-/* A LagBFunction told that it has no inner Solver (intInnrSlvr -1) does not
- * use the BoxSolver the inner Block has, and compute() throws; the
- * BlockSolverConfig of a ComputeConfig then registers a second BoxSolver,
- * which becomes the inner Solver, and the value is that of the closed form.
- * The ComputeConfig is read from LagBFCfg-Box.txt. The parameters of the
- * inner Solver are then read through the LagBFunction, by index and by
- * name, and set_ComputeConfig( nullptr ) takes everything back to the
- * defaults. */
+/* A LagBFunction with neither a BlockSolverConfig nor a Solver does not use
+ * the BoxSolver that someone else has registered to the inner Block, and
+ * compute() throws; the BlockSolverConfig of a ComputeConfig, read from
+ * LagBFCfg-Box.txt, then gives a second BoxSolver, registered at the first
+ * compute(), which is the inner Solver, and the value is that of the closed
+ * form. The parameters of the inner Solver are then read through the
+ * LagBFunction, by index and by name. An intInnrSlvr that is negative, or
+ * not smaller than the number of the Solver of the BlockSolverConfig, is
+ * refused, at once if they are attached and at the attach otherwise, which
+ * leaves nothing registered; a suspended inner Solver is not registered and
+ * compute() throws until it is resumed; the ticket of a BlockSolverConfig
+ * no longer current removes nothing; and set_ComputeConfig( nullptr ) takes
+ * everything back to the defaults, with no inner Solver. */
 
-static void test_no_inner_Solver( void )
+static void test_inner_Solver_source( void )
 {
  Fixture f;
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  const std::vector< double > yv = { -1 , 0.25 };
  f.set_y( yv );
 
- f.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
- expect( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) == -1 ,
-	 "intInnrSlvr set to -1 reads " +
-	 std::to_string( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) ) );
+ // the BoxSolver of the fixture is dropped, and one of someone else is
+ // registered to the inner Block
+ f.lbf->set_inner_Solver( nullptr );
+ const auto foreign = new BoxSolver();
+ f.inner->register_Solver( foreign );
 
- bool thrown = false;
- try {
-  f.lbf->compute();
-  }
- catch( const std::logic_error & ) {
-  thrown = true;
-  }
- expect( thrown , "compute() with intInnrSlvr -1 does not throw, although "
-	 "the inner Block has a Solver" );
+ const auto throws = [ & ]( auto && what ) {
+  try {
+   what();
+   }
+  catch( const std::exception & ) {
+   return( true );
+   }
+  return( false );
+  };
+
+ expect( throws( [ & ]() { f.lbf->compute(); } ) ,
+	 "compute() with no BlockSolverConfig does not throw, although the "
+	 "inner Block has a Solver of someone else" );
+ expect( throws( [ & ]() { f.lbf->set_par( LagBFunction::intInnrSlvr ,
+					   -1 ); } ) ,
+	 "intInnrSlvr -1 is not refused" );
 
  auto c = Configuration::deserialize( "LagBFCfg-Box.txt" );
  auto cc = dynamic_cast< ComputeConfig * >( c );
@@ -986,12 +1000,17 @@ static void test_no_inner_Solver( void )
 
  f.lbf->set_ComputeConfig( cc );
  delete cc;
- expect( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) == 1 ,
-	 "after the ComputeConfig registers a second Solver, intInnrSlvr is " +
-	 std::to_string( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) ) +
-	 ", expected 1" );
+ expect( ( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) == 0 ) &&
+	   ( ! f.lbf->get_inner_Solver() ) &&
+	   ( f.inner->get_registered_solvers().size() == 1 ) ,
+	 "the BlockSolverConfig of the ComputeConfig registers its Solver "
+	 "before the first compute(), or intInnrSlvr is not 0" );
 
- const int status = f.lbf->compute();
+ int status = f.lbf->compute();
+ const auto is = f.lbf->get_inner_Solver();
+ expect( is && ( is != foreign ) &&
+	   ( f.inner->get_registered_solvers().size() == 2 ) ,
+	 "the inner Solver is not the one of the BlockSolverConfig" );
  expect( status == Solver::kOK , "compute() with the Solver of the "
 	 "ComputeConfig returns " + std::to_string( status ) );
  const double expected = closed_form( yv , { 0 , 1 } );
@@ -999,10 +1018,11 @@ static void test_no_inner_Solver( void )
 	 "with the Solver of the ComputeConfig l( y ) = " +
 	 std::to_string( f.lbf->get_value() ) + ", expected " +
 	 std::to_string( expected ) );
+ if( ! is )
+  return;
 
  // the parameters of the inner Solver are read through the LagBFunction
  // at the indices that int_par_is() gives them
- const auto is = f.inner->get_registered_solvers().back();
  const auto ip = f.lbf->int_par_is( is->get_num_int_par() - 1 );
  expect( f.lbf->get_dflt_int_par( ip ) ==
 	 is->get_dflt_int_par( is->get_num_int_par() - 1 ) ,
@@ -1039,18 +1059,64 @@ static void test_no_inner_Solver( void )
 	 LagBFunction::intInnrSlvr ,
 	 "int_par_str2idx( \"intInnrSlvr\" ) is not intInnrSlvr" );
 
+ // an index past the Solver of the BlockSolverConfig is refused at once
+ // while they are attached, and by the attach after a new one, which
+ // then leaves only the Solver of someone else
+ expect( throws( [ & ]() { f.lbf->set_par( LagBFunction::intInnrSlvr ,
+					   1 ); } ) ,
+	 "intInnrSlvr 1 with 1 Solver attached is not refused" );
+ const auto bsc = f.lbf->get_inner_BlockSolverConfig()->clone();
+ const auto t1 = f.lbf->set_inner_BlockSolverConfig( bsc );
+ f.lbf->set_par( LagBFunction::intInnrSlvr , 1 );
+ expect( throws( [ & ]() { f.lbf->compute(); } ) &&
+	   ( f.inner->get_registered_solvers().size() == 1 ) &&
+	   ( ! f.lbf->get_inner_Solver() ) ,
+	 "an attach with intInnrSlvr 1 and 1 Solver is not refused, or "
+	 "leaves something registered" );
+ f.lbf->set_par( LagBFunction::intInnrSlvr , 0 );
+ status = f.lbf->compute();
+ expect( ( status == Solver::kOK ) &&
+	   equal( f.lbf->get_value() , expected ) ,
+	 "compute() after a refused attach is wrong" );
+
+ // a suspended inner Solver is not registered, and then it is again
+ f.lbf->suspend_inner_Solver();
+ expect( ( ! f.lbf->get_inner_Solver() ) &&
+	   ( f.inner->get_registered_solvers().size() == 1 ) &&
+	   throws( [ & ]() { f.lbf->compute(); } ) ,
+	 "a suspended inner Solver is still registered, or compute() does "
+	 "not throw" );
+ f.lbf->resume_inner_Solver();
+ status = f.lbf->compute();
+ expect( ( f.inner->get_registered_solvers().size() == 2 ) &&
+	   ( status == Solver::kOK ) &&
+	   equal( f.lbf->get_value() , expected ) ,
+	 "compute() after the inner Solver is resumed is wrong" );
+
+ // the ticket of a BlockSolverConfig replaced since removes nothing
+ const auto t2 = f.lbf->set_inner_BlockSolverConfig( bsc );
+ delete bsc;
+ expect( ( ! f.lbf->reset_inner_BlockSolverConfig( t1 ) ) &&
+	   f.lbf->get_inner_BlockSolverConfig() ,
+	 "the ticket of a BlockSolverConfig replaced since removes it" );
+ expect( f.lbf->reset_inner_BlockSolverConfig( t2 ) &&
+	   ( ! f.lbf->get_inner_BlockSolverConfig() ) ,
+	 "the ticket of the current BlockSolverConfig does not remove it" );
+
  // set_ComputeConfig( nullptr ) takes the LagBFunction back to its
- // defaults, and the inner Block back to the BoxSolver of the fixture
+ // defaults, and the inner Block back to the Solver of someone else
  f.lbf->set_ComputeConfig( nullptr );
  expect( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) == 0 ,
 	 "set_ComputeConfig( nullptr ) leaves intInnrSlvr at " +
 	 std::to_string( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) ) );
- expect( f.inner->get_registered_solvers().size() == 1 ,
+ expect( ( f.inner->get_registered_solvers().size() == 1 ) &&
+	   ( ! f.lbf->has_inner_Solver_source() ) ,
 	 "set_ComputeConfig( nullptr ) leaves " +
 	 std::to_string( f.inner->get_registered_solvers().size() ) +
-	 " Solver on the inner Block, expected the 1 of the fixture" );
+	 " Solver on the inner Block, expected the 1 of someone else, or a "
+	 "BlockSolverConfig" );
 
- std::cout << "no inner Solver: done" << std::endl;
+ std::cout << "source of the inner Solver: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1073,9 +1139,9 @@ SMSpp_insert_in_factory_cpp_0( LockingBoxSolver );
 
 /*--------------------------------------------------------------------------*/
 /* compute() called by who owns the inner Block and has lent its identity to
- * the LagBFunction, with a lazy BlockSolverConfig whose Solver has to lock
- * the inner Block when it is registered: this is possible only before the
- * inner Block is owned, by apply_lazy_inner_BlockSolverConfig(). */
+ * the LagBFunction, with a BlockSolverConfig (LockingBoxBSCfg.txt) whose
+ * Solver has to lock the inner Block when it is registered: this is
+ * possible only before the inner Block is owned, by attach_inner_Solver(). */
 
 static void test_lazy_Solver_of_an_owned_Block( void )
 {
@@ -1084,16 +1150,22 @@ static void test_lazy_Solver_of_an_owned_Block( void )
  const std::vector< double > yv = { -1 , 0.25 };
  f.set_y( yv );
 
- auto bsc = new BlockSolverConfig;
- bsc->add_ComputeConfig( "LockingBoxSolver" );
- f.lbf->set_lazy_inner_BlockSolverConfig( bsc );
- expect( f.lbf->lazy_inner_BlockSolverConfig_pending() ,
-	 "a lazy BlockSolverConfig is not waiting for the first compute()" );
+ std::unique_ptr< Configuration > c(
+			 Configuration::deserialize( "LockingBoxBSCfg.txt" ) );
+ auto bsc = dynamic_cast< BlockSolverConfig * >( c.get() );
+ if( ! bsc ) {
+  expect( false , "LockingBoxBSCfg.txt is not a BlockSolverConfig" );
+  return;
+  }
+ f.lbf->set_inner_BlockSolverConfig( bsc );
+ expect( f.lbf->has_inner_Solver_source() && ( ! f.lbf->get_inner_Solver() ) ,
+	 "the Solver of a BlockSolverConfig is registered before the first "
+	 "compute()" );
 
- f.lbf->apply_lazy_inner_BlockSolverConfig();
- expect( ( ! f.lbf->lazy_inner_BlockSolverConfig_pending() ) &&
-	   ( f.lbf->get_int_par( LagBFunction::intInnrSlvr ) == 1 ) ,
-	 "the Solver of the lazy BlockSolverConfig is not the inner one" );
+ const auto is = f.lbf->attach_inner_Solver();
+ expect( dynamic_cast< LockingBoxSolver * >( is ) &&
+	   ( is == f.lbf->get_inner_Solver() ) ,
+	 "the Solver of the BlockSolverConfig is not the inner one" );
 
  BlockLock owned( f.inner , &f );
  f.lbf->set_id( &f );
@@ -2045,9 +2117,8 @@ class CutOffBoxSolver : public BoxSolver {
 static void test_cutoffs_with_constant_terms( void )
 {
  Fixture f;
- f.inner->unregister_Solvers( true );
  auto is = new CutOffBoxSolver;
- f.inner->register_Solver( is );
+ f.lbf->set_inner_Solver( is );
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  f.observe();
  const double w = 2.5;
@@ -2110,9 +2181,8 @@ class EstimateBoxSolver : public BoxSolver {
 static void test_value_estimate_forwarded( void )
 {
  Fixture f;
- f.inner->unregister_Solvers( true );
  auto is = new EstimateBoxSolver;
- f.inner->register_Solver( is );
+ f.lbf->set_inner_Solver( is );
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  f.observe();
  const double w = 2.5;
@@ -2127,6 +2197,7 @@ static void test_value_estimate_forwarded( void )
 
  const double lo = -5;
  const double up = 10;
+ f.lbf->attach_inner_Solver();  // before it, the estimate is dropped
  f.lbf->set_value_estimate( lo + 1 , up + 1 );
  f.lbf->set_value_estimate( lo , up );
  expect( equal( is->pending.first , ( lo - yb ) / w ) &&
@@ -2190,7 +2261,7 @@ static void test_pool_sizes_and_no_Solver_estimates( void )
  expect( f.lbf->get_int_par( C05Function::intGPMaxSz ) == 0 ,
 	 "intGPMaxSz 0 is not taken" );
 
- f.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+ f.lbf->set_inner_Solver( nullptr );
  expect( f.lbf->get_lower_estimate() == - Inf< double >() ,
 	 "without an inner Solver the lower estimate is not - INF" );
  expect( f.lbf->get_upper_estimate() == Inf< double >() ,
@@ -2765,7 +2836,7 @@ struct Nested {
   if( push >= 0 )
    lbf->set_par( LagBFunction::intPushCostToOwner , push );
   lbf->set_inner_block( inner );
-  inner->register_Solver( new BoxSolver() );
+  lbf->set_inner_Solver( new BoxSolver() );
 
   v_dual_pair dp;
   for( Index i = 0 ; i < c_A.size() ; ++i ) {
@@ -2882,10 +2953,9 @@ static void test_weight_change_purges( void )
  n.lbf->store_combination_of_linearizations( { { 0 , 0.5 } , { 1 , 0.5 } } ,
 					     2 , eNoMod );
 
- const auto box = n.inner->get_registered_solvers().front();
- n.inner->unregister_Solver( box );
+ n.lbf->suspend_inner_Solver();
  n.sub->set_objective_weight( 2 );
- n.inner->register_Solver( box );
+ n.lbf->resume_inner_Solver();
 
  expect( n.lbf->is_linearization_there( 0 ) &&
 	 n.lbf->is_linearization_there( 1 ) ,
@@ -2922,22 +2992,21 @@ class ParBoxSolver : public BoxSolver {
  };
 
 /* The parameters of the inner Solver given to the LagBFunction are kept:
- * a new inner Solver (here, a different intInnrSlvr) gets all those given
- * before, by name or by index, and not only those given after the change;
- * one given by index or by name before there is an inner Solver is kept and
- * reaches it, and so is one given by name before a lazy BlockSolverConfig
- * is applied, with an inner Solver that does not know it; and get_*_par()
- * reads what has been given and not yet passed to the inner Solver [see
+ * a new inner Solver (here, another one given to set_inner_Solver()) gets
+ * all those given before, by name or by index, and not only those given
+ * after the change; one given by index or by name before there is an inner
+ * Solver is kept and reaches it, and so is one given by name before the
+ * Solver of a BlockSolverConfig is attached, while a Solver of someone
+ * else that does not know it is on the inner Block; and get_*_par() reads
+ * what has been given and not yet passed to the inner Solver [see
  * LagBFunction::set_ComputeConfig()]. */
 
 static void test_parameters_new_Solver( void )
 {
  Fixture f;
- f.inner->unregister_Solvers( true );
  auto s0 = new ParBoxSolver;
  auto s1 = new ParBoxSolver;
- f.inner->register_Solver( s0 );
- f.inner->register_Solver( s1 );
+ f.lbf->set_inner_Solver( s0 );
  f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) , f.pair( 1 , 1 ) } ) );
  f.set_y( { -1 , 0.25 } );
 
@@ -2981,7 +3050,7 @@ static void test_parameters_new_Solver( void )
 
  // a new inner Solver gets them all, with the value given last
  f.lbf->set_par( ThinComputeInterface::intMaxIter , 88 );
- f.lbf->set_par( LagBFunction::intInnrSlvr , 1 );
+ f.lbf->set_inner_Solver( s1 );  // and s0 is deleted
  expect( f.lbf->get_int_par( ThinComputeInterface::intMaxIter ) == 88 ,
 	 "intMaxIter given and not passed to the new Solver reads " +
 	 std::to_string( f.lbf->get_int_par(
@@ -2989,12 +3058,12 @@ static void test_parameters_new_Solver( void )
  assert( f.lbf->compute() == Solver::kOK );
  check( s1 , 88 , "the new inner Solver" );
 
- // the same Solver unregistered and registered again, whose parameters may
- // have changed meanwhile, is a new one even at the same address (as one
+ // the same Solver suspended and resumed, whose parameters may have
+ // changed meanwhile, is a new one even at the same address (as one
  // deleted and another allocated there): it gets them all again
- f.inner->unregister_Solver( s1 );
+ f.lbf->suspend_inner_Solver();
  s1->set_par( Solver::intMaxIter , 5 );
- f.inner->register_Solver( s1 );
+ f.lbf->resume_inner_Solver();
  s1->ints.clear();
  assert( f.lbf->compute() == Solver::kOK );
  expect( s1->ints[ Solver::intMaxIter ] == 88 ,
@@ -3011,7 +3080,7 @@ static void test_parameters_new_Solver( void )
  Fixture h;
  h.lbf->set_dual_pairs( v_dual_pair( { h.pair( 0 , 0 ) , h.pair( 1 , 1 ) } ) );
  h.set_y( { -1 , 0.25 } );
- h.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+ h.lbf->set_inner_Solver( nullptr );
  h.lbf->set_par( ipd , 1 );
  h.lbf->set_par( dra , 2e-4 );
  expect( h.lbf->get_int_par( ipd ) == 1 , "intPDSol given by index without "
@@ -3030,7 +3099,7 @@ static void test_parameters_new_Solver( void )
  h.lbf->set_ComputeConfig( cc );
  delete cc;
  assert( h.lbf->compute() == Solver::kOK );
- const auto bs = h.inner->get_registered_solvers().back();
+ const auto bs = h.lbf->get_inner_Solver();
  expect( bs->get_int_par( BoxSolver::intPDSol ) == 1 ,
 	 "intPDSol given by index without an inner Solver is lost" );
 
@@ -3042,7 +3111,7 @@ static void test_parameters_new_Solver( void )
   g.lbf->set_dual_pairs( v_dual_pair( { g.pair( 0 , 0 ) ,
 					g.pair( 1 , 1 ) } ) );
   g.set_y( { -1 , 0.25 } );
-  g.lbf->set_par( LagBFunction::intInnrSlvr , -1 );
+  g.lbf->set_inner_Solver( nullptr );
   for( const char * file : { relaxed ? "LagBFCfg-PDSol.txt" :
 			                "LagBFCfg-Bad.txt" ,
 			     "LagBFCfg-Box.txt" } ) {
@@ -3067,30 +3136,31 @@ static void test_parameters_new_Solver( void )
 	  "an unknown name of a relaxed ComputeConfig makes compute() throw" :
 	  "an unknown name of a ComputeConfig not relaxed is ignored" );
   if( relaxed ) {
-   const auto gs = g.inner->get_registered_solvers().back();
+   const auto gs = g.lbf->get_inner_Solver();
    expect( gs->get_int_par( BoxSolver::intPDSol ) == 1 ,
 	   "intPDSol given by name without an inner Solver is lost" );
    }
   }
 
- // given by name while a lazy BlockSolverConfig is still to be applied,
- // with an inner Solver that knows none of them: the names of the relaxed
- // ComputeConfig are kept by the second one, whose unknown name makes the
- // first compute() throw once the lazy one has given the BoxSolver
+ // given by name while the Solver of a BlockSolverConfig is still to be
+ // attached, with a Solver of someone else that knows none of them: the
+ // names of the relaxed ComputeConfig are kept by the second one, whose
+ // unknown name makes the first compute() throw once the BoxSolver of the
+ // BlockSolverConfig is attached
  {
   Fixture k;
   k.lbf->set_dual_pairs( v_dual_pair( { k.pair( 0 , 0 ) ,
 					k.pair( 1 , 1 ) } ) );
   k.set_y( { -1 , 0.25 } );
-  k.inner->unregister_Solvers( true );
-  k.inner->register_Solver( new FakeSolver );
+  k.inner->register_Solver( new FakeSolver );  // not used by the LBF
   auto lb = dynamic_cast< BlockSolverConfig * >(
 			      Configuration::deserialize( "BoxBSCfg.txt" ) );
   if( ! lb ) {
    expect( false , "BoxBSCfg.txt is not a BlockSolverConfig" );
    return;
    }
-  k.lbf->set_lazy_inner_BlockSolverConfig( lb );
+  k.lbf->set_inner_BlockSolverConfig( lb );
+  delete lb;
   for( const char * file : { "LagBFCfg-PDSol.txt" , "LagBFCfg-Bad.txt" } ) {
    auto kc = dynamic_cast< ComputeConfig * >(
 				      Configuration::deserialize( file ) );
@@ -3106,8 +3176,8 @@ static void test_parameters_new_Solver( void )
     thrown = true;
     }
    delete kc;
-   expect( ! thrown , std::string( file ) + " refused while a lazy "
-	   "BlockSolverConfig is still to be applied" );
+   expect( ! thrown , std::string( file ) + " refused while the Solver "
+	   "of a BlockSolverConfig is still to be attached" );
    }
   bool thrown = false;
   try {
@@ -3117,12 +3187,13 @@ static void test_parameters_new_Solver( void )
    thrown = true;
    }
   expect( thrown , "an unknown name of a ComputeConfig not relaxed given "
-	  "before a lazy BlockSolverConfig is ignored" );
+	  "before the attach of a BlockSolverConfig is ignored" );
   const auto rc = k.lbf->compute();
   expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
-  const auto ks = k.inner->get_registered_solvers().back();
-  expect( ks->get_int_par( BoxSolver::intPDSol ) == 1 ,
-	  "intPDSol given by name before a lazy BlockSolverConfig is lost" );
+  const auto ks = k.lbf->get_inner_Solver();
+  expect( ks && ( ks->get_int_par( BoxSolver::intPDSol ) == 1 ) ,
+	  "intPDSol given by name before the attach of a BlockSolverConfig "
+	  "is lost" );
   }
 
  std::cout << "parameters of a new inner Solver: done" << std::endl;
@@ -3149,65 +3220,70 @@ struct LogOf : public Solver {
   }
  };
 
-/* A parameter of the inner Solver given by index while the BlockSolverConfig
- * of set_lazy_inner_BlockSolverConfig() is still to be applied, with the
- * inner Block that has a Solver which gives another name to the same index,
- * is translated by the BoxSolver that the lazy BlockSolverConfig installs;
- * the log given to set_inner_log() meanwhile does not reach the Solver that
- * the inner Block has, but the BoxSolver at the first compute(), and then
- * any new inner Solver. */
+/* A parameter of the inner Solver given by index while the Solver of the
+ * BlockSolverConfig given to set_inner_BlockSolverConfig() is still to be
+ * attached, with the inner Block that has a Solver of someone else which
+ * gives another name to the same index, is translated by the BoxSolver that
+ * the BlockSolverConfig installs; the log given to set_inner_log()
+ * meanwhile does not reach the Solver of someone else, but the BoxSolver at
+ * the first compute(), and then any new inner Solver. */
 
 static void test_lazy_index_and_log( void )
 {
  Fixture k;
  k.lbf->set_dual_pairs( v_dual_pair( { k.pair( 0 , 0 ) , k.pair( 1 , 1 ) } ) );
  k.set_y( { -1 , 0.25 } );
- k.inner->unregister_Solvers( true );
  auto old = new RenameBoxSolver;
- k.inner->register_Solver( old );
+ k.inner->register_Solver( old );  // not used by the LBF
  auto lb = dynamic_cast< BlockSolverConfig * >(
 			      Configuration::deserialize( "BoxBSCfg.txt" ) );
  if( ! lb ) {
   expect( false , "BoxBSCfg.txt is not a BlockSolverConfig" );
   return;
   }
- k.lbf->set_lazy_inner_BlockSolverConfig( lb );
+ k.lbf->set_inner_BlockSolverConfig( lb );
+ delete lb;
 
  const auto ipd = k.lbf->int_par_is( BoxSolver::intPDSol );
  k.lbf->set_par( ipd , 1 );
  expect( k.lbf->get_int_par( ipd ) == 1 , "intPDSol given by index before "
-	 "a lazy BlockSolverConfig reads " +
+	 "the attach reads " +
 	 std::to_string( k.lbf->get_int_par( ipd ) ) );
 
  std::ostringstream log;
  k.lbf->set_inner_log( & log );
- expect( LogOf::of( old ) == nullptr , "the log given before a lazy "
-	 "BlockSolverConfig reaches the Solver the inner Block has" );
+ expect( LogOf::of( old ) == nullptr , "the log given before the attach "
+	 "reaches the Solver of someone else" );
 
  auto rc = k.lbf->compute();
  expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
- const auto ks = k.inner->get_registered_solvers().back();
- expect( ks != old , "the lazy BlockSolverConfig installs no Solver" );
+ const auto ks = k.lbf->get_inner_Solver();
+ if( ( ! ks ) || ( ks == old ) ) {
+  expect( false , "the BlockSolverConfig installs no inner Solver" );
+  return;
+  }
  expect( ks->get_int_par( BoxSolver::intPDSol ) == 1 ,
-	 "intPDSol given by index before a lazy BlockSolverConfig is "
-	 "translated by the Solver the inner Block has" );
- expect( LogOf::of( ks ) == & log , "the log given before a lazy "
-	 "BlockSolverConfig does not reach the Solver that it installs" );
- expect( LogOf::of( old ) == nullptr , "the log given before a lazy "
-	 "BlockSolverConfig reaches the Solver the inner Block has" );
+	 "intPDSol given by index before the attach is translated by the "
+	 "Solver of someone else" );
+ expect( LogOf::of( ks ) == & log , "the log given before the attach does "
+	 "not reach the Solver of the BlockSolverConfig" );
+ expect( LogOf::of( old ) == nullptr , "the log given before the attach "
+	 "reaches the Solver of someone else" );
 
- // a new inner Solver gets it too, and nullptr makes both mum
- k.lbf->set_par( LagBFunction::intInnrSlvr , 0 );
+ // a new inner Solver gets it too, and nullptr makes it mum
+ const auto nw = new RenameBoxSolver;
+ k.lbf->set_inner_Solver( nw );
  rc = k.lbf->compute();
  expect( rc == Solver::kOK , "compute() returns " + std::to_string( rc ) );
- expect( LogOf::of( old ) == & log ,
+ expect( LogOf::of( nw ) == & log ,
 	 "the log does not reach a new inner Solver" );
  k.lbf->set_inner_log( nullptr );
- expect( LogOf::of( old ) == nullptr ,
+ expect( LogOf::of( nw ) == nullptr ,
 	 "a nullptr log does not reach the inner Solver" );
+ expect( LogOf::of( old ) == nullptr ,
+	 "the log reaches the Solver of someone else" );
 
- std::cout << "parameters and log before a lazy BlockSolverConfig: done"
-	   << std::endl;
+ std::cout << "parameters and log before the attach: done" << std::endl;
  }
 
 /*--------------------------------------------------------------------------*/
@@ -3244,9 +3320,8 @@ static void test_cutoffs_and_nan( void )
 {
  for( double w : { 2.5 } ) {
   Fixture f;
-  f.inner->unregister_Solvers( true );
   auto is = new AccBoxSolver;
-  f.inner->register_Solver( is );
+  f.lbf->set_inner_Solver( is );
   f.lbf->set_dual_pairs( v_dual_pair( { f.pair( 0 , 0 ) ,
 					f.pair( 1 , 1 ) } ) );
   f.observe();
@@ -3358,7 +3433,7 @@ struct Siblings {
   lbf = new LagBFunction();
   lbf->set_par( LagBFunction::intPushCostToOwner , 1 );
   lbf->set_inner_block( inner );
-  inner->register_Solver( new BoxSolver() );
+  lbf->set_inner_Solver( new BoxSolver() );
   hs = new HookSolver();
   sub[ 0 ]->register_Solver( hs );
 
@@ -3642,7 +3717,7 @@ int main( int argc , char ** argv )
  test_stopped_inner_Solver();
  test_detach_inner_block();
  test_same_inner_block();
- test_no_inner_Solver();
+ test_inner_Solver_source();
  test_lazy_Solver_of_an_owned_Block();
  test_default_LPMaxSz();
  test_columns_set_dual_pairs();

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `C05FunctionBlock`, the common base of the `C05Function` that are also a
+  `Block` with an inner `Block` solved by an inner `Solver`, which owns
+  that `Solver` and always registers it itself: it is given either a
+  `BlockSolverConfig`, of which it keeps a copy
+  (`set_inner_BlockSolverConfig()`), or a `Solver` already built
+  (`set_inner_Solver()`), both returning a ticket with which
+  `reset_inner_BlockSolverConfig()` takes back only what is still current;
+  the `Solver` is registered at the first `compute()` or by
+  `attach_inner_Solver()`, an attach that fails leaves nothing registered,
+  and the `Solver` can be detached, suspended and resumed (as when two
+  `Solver` share the inner `Block`); `LagBFunction` derives from it
+
 - `cmake/SMSppInstallName.cmake`, installed with the find modules, with
   `smspp_check_install_name()`: on macOS it reads the install name of a
   library with `otool -D` and, when it is neither under `@rpath/` nor the
@@ -756,6 +768,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `LagBFunction` uses as inner `Solver` only the one it registers itself
+  [see `C05FunctionBlock`], never a `Solver` that someone else has
+  registered to the inner `Block`: the `BlockSolverConfig` of its
+  `ComputeConfig` is registered at the first `compute()`, no longer by
+  `set_ComputeConfig()`, `intInnrSlvr` is the index among the `Solver` of
+  that `BlockSolverConfig`, negative values (-1 included) are refused and
+  one too large throws at the attach, `compute()` with neither a
+  `BlockSolverConfig` nor a `Solver` throws `std::logic_error`, and the
+  parameters of the inner `Solver` read through the `LagBFunction` are
+  those of the `Solver` once attached; a test or a tool that registered
+  the inner `Solver` by hand gives it to `set_inner_Solver()` instead
+
 - only who changes the registered `Solver`s takes their lock alone, so that
   threads changing sub-`Block`s queue only to pass them a `Modification`
 
@@ -1071,6 +1095,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exercise the core
 
 ### Deprecated
+
+- `LagBFunction::set_lazy_inner_BlockSolverConfig()`,
+  `apply_lazy_inner_BlockSolverConfig()` and
+  `lazy_inner_BlockSolverConfig_pending()`, in favor of
+  `set_inner_BlockSolverConfig()`, `attach_inner_Solver()` and
+  `has_inner_Solver_source()` with `get_inner_Solver()` of
+  `C05FunctionBlock`, which every `BlockSolverConfig` of a `LagBFunction`
+  now follows
 
 - `FakeSolver::lock_Modification_list()` and `unlock_Modification_list()`,
   in favor of `scoped_lock_Modification_list()`: the pair stays, and now

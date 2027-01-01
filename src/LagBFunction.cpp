@@ -54,6 +54,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <queue>
 #include <utility>
@@ -298,14 +299,13 @@ SMSpp_insert_in_factory_cpp_1( LagBFunction );
 /*--------------------------------------------------------------------------*/
 
 LagBFunction::LagBFunction( Block * innerblock , Observer * observer )
- : C05Function() , IsConvex( true ) , InnrSlvr( 0 ) , NoSol( false ) ,
+ : C05FunctionBlock() , IsConvex( true ) , NoSol( false ) ,
    ChkState( false ) , PushCostToOwner( true ) , f_cost_tol( 1e-12 ) ,
    f_active_dirty( true ) , f_lazy_eval( false ) , f_quad_mem( false ) ,
    f_max_glob( 0 ) ,
    LastSolution( 0 ) , VarSol( true ) , f_yb( -INF ) ,
    f_play_dumb( false ) , f_dirty_Lc( false ) , f_c_changed( false ) ,
-   f_Lc( -1 ) , LPMaxSz( 1 ) , f_BSC( nullptr ) , f_lBSC( nullptr ) ,
-   f_lBSC_on( false ) , f_CC( nullptr ) ,
+   f_Lc( -1 ) , LPMaxSz( 1 ) , f_CC( nullptr ) ,
    f_CC_changed( false ) , f_allCC( nullptr ) , f_BS( nullptr ) ,
    f_id( this )
 {
@@ -643,31 +643,10 @@ void LagBFunction::set_ComputeConfig( const ComputeConfig * scfg )
    if( BC )     // set the BlockConfig of the inner Block, if any
     BC->apply( inner_block );
 
-   if( BSC ) {  // set the BlockSolverConfig of the inner Block, if any
-    if( f_BSC ) {
-     // if a previous clear()-ed BSC is present, apply() it so as to "clean"
-     // the Block for the arrival of the new one
-     // BlockSolverConfig is in "set mode", since this would reset everything
-     f_BSC->apply( inner_block );
-     delete f_BSC;                     // delete the old one
-     }
-
-    // apply the new BlockSolverConfig through a private copy, which then
-    // remains, clear()-ed, as the cleanup object: having done the apply()
-    // itself, it records the registered Solver and its cleared apply()
-    // removes exactly them [see BlockSolverConfig::apply()]
-    const auto nslv = inner_block->get_registered_solvers().size();
-    f_BSC = BSC->clone();
-    f_BSC->apply( inner_block );
-    f_BSC->clear();
-    f_last_slv = nullptr;  // the inner Solver may be a new one
-
-    // a LagBFunction told that it has no inner Solver [see intInnrSlvr]
-    // uses the first of those that this BlockSolverConfig has added, if any
-    if( ( InnrSlvr == Inf< Index >() ) &&
-	( inner_block->get_registered_solvers().size() > nslv ) )
-     set_par( intInnrSlvr , int( nslv ) );
-    }
+   // the BlockSolverConfig of the inner Block, if any, registers its
+   // Solver at the first compute() [see C05FunctionBlock]
+   if( BSC )
+    set_inner_BlockSolverConfig( BSC );
    }
   else {  // scfg->f_extra_Configuration is nullptr
    if( ! scfg->diff() )  // if not in differential mode
@@ -683,7 +662,7 @@ void LagBFunction::set_ComputeConfig( const ComputeConfig * scfg )
  //
  // note that the inner Solver may be changing and some other parameters
  // actually are parameters of the inner Solver; thus, ensure that the
- // change in InnrSlvr is acted upon first
+ // change in intInnrSlvr is acted upon first
  if( scfg )
   for( const auto & pair : scfg->int_pars )
    if( pair.first == "intInnrSlvr" )
@@ -739,38 +718,11 @@ void LagBFunction::set_ComputeConfig( const ComputeConfig * scfg )
 
 void LagBFunction::set_lazy_inner_BlockSolverConfig( BlockSolverConfig * bsc )
 {
- if( f_lBSC ) {
-  // if it has been applied, the clear()-ed copy removes the Solver it has
-  // registered to the inner Block
-  if( f_lBSC_on && ( ! v_Block.empty() ) )
-   f_lBSC->apply( v_Block.front() );
-  delete f_lBSC;
-  }
-
- f_lBSC = bsc;
- f_lBSC_on = false;
- f_last_slv = nullptr;  // the inner Solver may be a new one
+ std::unique_ptr< BlockSolverConfig > owned( bsc );
+ set_inner_BlockSolverConfig( bsc );
+ set_inner_Solver_index( 0 );
 
  }  // end( LagBFunction::set_lazy_inner_BlockSolverConfig )
-
-/*--------------------------------------------------------------------------*/
-
-void LagBFunction::apply_lazy_inner_BlockSolverConfig( void )
-{
- if( ( ! lazy_inner_BlockSolverConfig_pending() ) || v_Block.empty() )
-  return;
-
- auto inner = v_Block.front();
- const auto nslv = inner->get_registered_solvers().size();
- f_lBSC->set_diff( BlockSolverConfig::eAddMode );
- f_lBSC->apply( inner );
- f_lBSC->clear();
- f_lBSC_on = true;
- f_last_slv = nullptr;  // the inner Solver may be a new one
- if( inner->get_registered_solvers().size() > nslv )
-  set_par( intInnrSlvr , int( nslv ) );
-
- }  // end( LagBFunction::apply_lazy_inner_BlockSolverConfig )
 
 /*--------------------------------------------------------------------------*/
 
@@ -820,15 +772,13 @@ void LagBFunction::set_par( idx_type par , int value )
     }
    g_pool.resize( value );
    break;
-  case( intInnrSlvr ): { // intInnrSlvr - - - - - - - - - - - - - - - - - -
-   // a negative value means no inner Solver at all [see intInnrSlvr]
-   const Index nis = ( value < 0 ) ? Inf< Index >() : Index( value );
-   if( nis != InnrSlvr ) {
-    InnrSlvr = nis;
-    f_last_slv = nullptr;  // the new one gets all the parameters
-    }
+  case( intInnrSlvr ):  // intInnrSlvr - - - - - - - - - - - - - - - - - -
+   // the new one, if any, gets all the parameters [see same_slv()]
+   if( value < 0 )
+    throw( std::invalid_argument( "LagBFunction::set_par: intInnrSlvr "
+				  "must be non-negative" ) );
+   set_inner_Solver_index( Index( value ) );
    break;
-   }
   case( intNoSol ):  // intNoSol - - - - - - - - - - - - - - - - - - - - - -
    if( ( value > 0 ) && ( NoSol == false ) ) {
     NoSol = true;
@@ -985,10 +935,8 @@ void LagBFunction::set_par( idx_type par , double value )
 
 void LagBFunction::set_value_estimate( double lo , double up )
 {
- // the inner Solver may yet change, or there is none, or the inner Block
- // counts for nothing: the estimate is dropped
- if( lazy_inner_BlockSolverConfig_pending() )
-  return;
+ // the inner Solver is not attached, or the inner Block counts for
+ // nothing: the estimate is dropped
  auto is = inner_Solver();
  const double w = inner_weight();
  if( ( ! is ) || ( ! ( w > 0 ) ) )
@@ -2767,12 +2715,10 @@ void LagBFunction::delete_linearizations( Subset && which , bool ordered ,
 
 int LagBFunction::compute( bool changedvars )
 {
- // if a BlockSolverConfig is waiting for the first compute(), apply it now
- // [see set_lazy_inner_BlockSolverConfig()]
- apply_lazy_inner_BlockSolverConfig();
-
- auto is = inner_Solver();
- if( ! is )  // there is no inner Solver [see intInnrSlvr]
+ // the inner Solver is registered at the first compute() [see
+ // C05FunctionBlock::attach_inner_Solver()]
+ auto is = attach_inner_Solver();
+ if( ! is )  // no BlockSolverConfig and no Solver has been given
   throw( std::logic_error( "LagBFunction::compute: no inner Solver" ) );
 
  // the estimate given to the inner Solver [see set_value_estimate()]
@@ -3661,7 +3607,11 @@ ComputeConfig * LagBFunction::get_ComputeConfig( bool all ,
   bc->get( v_Block.front() );
   }
  else {  // else (the extra Configuration has to be constructed) - - - - - - -
-  auto bsc = RBlockSolverConfig::get_right_BlockSolverConfig(
+  // the BlockSolverConfig given, which need not be attached yet, or else
+  // that of the Solver the inner Block has
+  auto bsc = get_inner_BlockSolverConfig() ?
+             get_inner_BlockSolverConfig()->clone() :
+             RBlockSolverConfig::get_right_BlockSolverConfig(
 						   v_Block.front() , ! all );
 
   auto bc = OCRBlockConfig::get_right_BlockConfig( v_Block.front() );
@@ -4181,20 +4131,15 @@ void LagBFunction::guts_of_destructor( bool deleteinner )
 
  clear();
 
- // remove the Solver registered by the BlockSolverConfig given with
- // set_lazy_inner_BlockSolverConfig(), if any, before those of f_BSC
- set_lazy_inner_BlockSolverConfig( nullptr );
-
  // cleanup and possibly delete the inner Block - - - - - - - - - - - - - - -
 
  if( ! v_Block.empty() ) {  // ... if any
   // the inner Block is orphan
   v_Block.front()->set_f_Block( nullptr );
 
-  // use the clear()-ed BlockSolverConfig to delete all the Solver that were
-  // registered by it (hence, be sure it is in diff() == true mode)
-  if( f_BSC )
-   f_BSC->apply( v_Block.front() );
+  // the inner Solver goes, what has been given to attach it stays [see
+  // C05FunctionBlock::detach_inner_Solver()]
+  detach_inner_Solver();
 
   // now finally the inner Block can be deleted
   if( deleteinner )
@@ -4202,8 +4147,6 @@ void LagBFunction::guts_of_destructor( bool deleteinner )
   }
 
  v_Block.clear();
- delete f_BSC;
- f_BSC = nullptr;
  delete f_CC;
  f_CC = nullptr;
  delete f_allCC;
@@ -6268,19 +6211,12 @@ void LagBFunction::set_default_inner_BlockConfig( void )
 
 /*--------------------------------------------------------------------------*/
 
-void LagBFunction::set_default_inner_BlockSolverConfig( void )
+void LagBFunction::inner_Solver_attached( Solver * is )
 {
- // f_BSC is the clear()-ed copy of the BlockSolverConfig of the last
- // set_ComputeConfig(), whose apply() un-registers and deletes exactly the
- // Solver that it had registered [see set_ComputeConfig()]
- if( f_BSC ) {
-  if( auto ib = get_inner_block() )
-   f_BSC->apply( ib );
-  delete f_BSC;
-  f_BSC = nullptr;
-  f_last_slv = nullptr;  // the inner Solver may be a new one
-  }
- }
+ if( has_idx_pars() )
+  name_idx_pars( is );
+
+ }  // end( LagBFunction::inner_Solver_attached )
 
 /*--------------------------------------------------------------------------*/
 
