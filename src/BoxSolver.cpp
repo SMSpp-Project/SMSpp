@@ -407,13 +407,19 @@ void BoxSolver::get_dual_solution( Configuration *solc )
   const auto f = []( OneVarConstraint & c ) { c.set_dual( 0 ); };
 
   if( f_altobj ) {  // do it for an alternative Objective - - - - - - - - - -
-   // first phase: zero-out all reduced costs
+   // first phase: zero-out all reduced costs, those in the OneVarConstraint
+   // and those in the ColVariable
 
    for( auto bk : f_desc )
     bk->for_each_constraint_group( [ & f ]( const BaseGroup & g ) {
       for_each_as_any_of< BoxConstraint , LB0Constraint , UB0Constraint ,
 			  LBConstraint , UBConstraint , NNConstraint ,
 			  NPConstraint , ZOConstraint >( g , f ); } );
+
+   const auto fv = []( ColVariable & var ) { var.set_reduced_cost( 0 ); };
+   for( auto bk : f_desc )
+    bk->for_each_variable_group( [ & fv ]( const BaseGroup & g ) {
+      g.for_each_as< ColVariable >( fv ); } );
 
    // second phase: look at only the ColVariable active in the alternative
    // Objective Function and do the actual reduced cost computation
@@ -877,16 +883,20 @@ void BoxSolver::get_var_data( ColVariable & var ,
                 // one to which BoxSolver is registered, which means it is
                 // not something that BoxSolver "sees"
 
-  // a OneVarConstraint, which bounds var only if it is not relaxed
+  // a OneVarConstraint, which bounds var only if it is not relaxed; the
+  // first one whose side is the tightest bound takes its dual value, also
+  // when the type of var implies the same bound
   if( auto ovr = memo_cast< OneVarConstraint * >( ai ) ) {
    const bool rlx = ovr->is_relaxed();
    auto lhs = ovr->get_lhs();
-   if( ( ! rlx ) && ( lhs > l ) ) {
+   if( ( ! rlx ) && ( lhs > -INF ) &&
+       ( ( lhs > l ) || ( ( lhs == l ) && ( ! cl ) ) ) ) {
     l = lhs;
     cl = ovr;
     }
    auto rhs = ovr->get_rhs();
-   if( ( ! rlx ) && ( rhs < u ) ) {
+   if( ( ! rlx ) && ( rhs < INF ) &&
+       ( ( rhs < u ) || ( ( rhs == u ) && ( ! cu ) ) ) ) {
     u = rhs;
     cu = ovr;
     }
@@ -944,16 +954,20 @@ void BoxSolver::get_var_data( ColVariable & var ,
 
   // Constraint
   if( auto ci = memo_cast< Constraint * >( ai ) ) {
-   // a OneVarConstraint, which bounds var only if it is not relaxed
+   // a OneVarConstraint, which bounds var only if it is not relaxed; the
+   // first one whose side is the tightest bound takes its dual value, also
+   // when the type of var implies the same bound
    if( auto ovr = memo_cast< OneVarConstraint * >( ci ) ) {
     const bool rlx = ovr->is_relaxed();
     auto lhs = ovr->get_lhs();
-    if( ( ! rlx ) && ( lhs > l ) ) {
+    if( ( ! rlx ) && ( lhs > -INF ) &&
+       ( ( lhs > l ) || ( ( lhs == l ) && ( ! cl ) ) ) ) {
      l = lhs;
      cl = ovr;
      }
     auto rhs = ovr->get_rhs();
-    if( ( ! rlx ) && ( rhs < u ) ) {
+    if( ( ! rlx ) && ( rhs < INF ) &&
+       ( ( rhs < u ) || ( ( rhs == u ) && ( ! cu ) ) ) ) {
      u = rhs;
      cu = ovr;
      }
@@ -1243,6 +1257,11 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
  // the problem is
  //
  //    min / max { b x : l <= x <= u }
+ //
+ // the reduced cost of var is 0 unless otherwise proven, as the dual values
+ // of the OneVarConstraint are [see get_var_data()]
+
+ var.set_reduced_cost( 0 );
 
  if( f_sense == 1 ) {               // maximization
   if( b > 0 ) {                     // with b > 0
@@ -1257,8 +1276,7 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
      f_max_val += b * u;            // add the contribution
     if( f_sol & 1 )
      var.set_value( u );            // primal solution
-    if( cu )
-     cu->set_dual( - b );             // dual solution
+    write_rc( var , b , cu );  // dual solution
     }
    // the opposite problem
    if( l == -INF )                  // if the lower bound is -INF
@@ -1279,8 +1297,7 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
      f_max_val += b * l;            // add the contribution
     if( f_sol & 1 )
      var.set_value( l );            // primal solution
-    if( cl )
-     cl->set_dual( - b );             // dual solution
+    write_rc( var , b , cl );  // dual solution
     }
    // the opposite problem
    if( u == INF )                   // if the upper bound is INF
@@ -1303,8 +1320,7 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
      f_min_val += b * l;            // add the contribution
     if( f_sol & 1 )
      var.set_value( l );            // primal solution
-    if( cl )
-     cl->set_dual( - b );             // dual solution
+    write_rc( var , b , cl );  // dual solution
     }
    // the opposite problem
    if( u == INF )                   // if the upper bound is INF
@@ -1325,8 +1341,7 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
      f_min_val += b * u;            // add the contribution
     if( f_sol & 1 )
      var.set_value( u );            // primal solution
-    if( cu )
-     cu->set_dual( - b );             // dual solution
+    write_rc( var , b , cu );  // dual solution
     }
    // the opposite problem
    if( l == -INF )                  // if the lower bound is -INF
@@ -1356,7 +1371,11 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
  //
  //    y ( +/- 1 ) + ( a x + b ) = 0
  //
- // with the only delicate choice, as usual, being the sign
+ // with the only delicate choice, as usual, being the sign; the reduced
+ // cost of var is 0 unless otherwise proven, as the dual values of the
+ // OneVarConstraint are [see get_var_data()]
+
+ var.set_reduced_cost( 0 );
 
  // the unique stationary point (max or min depending on the sign of a)
  // of a x^2 + b is at x = - b / ( 2 * a );
@@ -1381,14 +1400,12 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
    else {                           // on a continuous variable
     if( x > u ) {
      x = u;
-     if( cu )
-      cu->set_dual( - 2 * a * x - b );  // dual solution
+     write_rc( var , 2 * a * x + b , cu );  // dual solution
      }
     else
      if( x < l ) {
       x = l;
-      if( cl )
-       cl->set_dual( - 2 * a * x - b );  // dual solution
+      write_rc( var , 2 * a * x + b , cl );  // dual solution
       }
 
     vxmax = q( x );
@@ -1450,14 +1467,12 @@ void BoxSolver::sol_variable( ColVariable & var , VarValue l ,
   else {                           // on a continuous variable
    if( x > u ) {
     x = u;
-    if( cu )
-     cu->set_dual( - 2 * a * x - b );  // dual solution
+    write_rc( var , 2 * a * x + b , cu );  // dual solution
     }
    else
     if( x < l ) {
      x = l;
-     if( cl )
-      cl->set_dual( - 2 * a * x - b );  // dual solution
+     write_rc( var , 2 * a * x + b , cl );  // dual solution
      }
 
    vxmin = q( x );
@@ -1560,9 +1575,12 @@ void BoxSolver::process_variable( ColVariable & var )
   if( a == 0 )     // linear case
    if( b == 0 ) {  // linear and trivial: b == 0
     // any finite value is optimal, take it "close to 0"
-    // the dual solution is already set to 0, which is OK
+    // the dual solution is already set to 0, which is OK, and so is the
+    // reduced cost of var
     if( f_sol & 1 )
      var.set_value( std::min( u , std::max( l , VarValue( 0 ) ) ) );
+    else
+     var.set_reduced_cost( 0 );
     }
    else            //  linear but nontrivial: b != 0
     sol_variable( var , l , u , b , cl , cu );
@@ -1771,9 +1789,6 @@ void BoxSolver::process_var_dir_q( ColVariable & var , VarValue l ,
 
 void BoxSolver::process_variable_dual( ColVariable & var )
 {
- if( var.is_integer() )  // integer variables have no dual
-  return;
-
  if( ! is_mine( var ) )  // variables not belonging to f_Block are fixed
   return;
 
@@ -1786,9 +1801,17 @@ void BoxSolver::process_variable_dual( ColVariable & var )
  // get all the data about the ColVariable
  get_var_data( var , l , u , a , b , cl , cu );
 
- if( ( a == 0 ) && ( b == 0 ) )    // the easy-easy-case: constant obj
-  return;        // this ColVariable changes nothing; note that the dual
-                 // solution is already set to 0, which is OK
+ // the easy-easy-case of a constant objective, and the quadratic one of an
+ // integer variable, which has no dual: the dual values of the
+ // OneVarConstraint are already set to 0, and so is the reduced cost of
+ // var. a linear objective on a box with integer extremes has integer
+ // optimal solutions, hence the dual values of the continuous relaxation
+ // are exact also for an integer variable, as in compute()
+ if( ( ( a == 0 ) && ( b == 0 ) ) || ( ( a != 0 ) && var.is_integer() ) ) {
+  var.set_reduced_cost( 0 );
+  return;
+  }
+
  if( a == 0 )
   process_var_dual( var , l , u , b , cl , cu );
  else
@@ -1804,11 +1827,13 @@ void BoxSolver::process_var_dual( ColVariable & var ,
 				  OneVarConstraint * cu )
 {
  // a bound that is not tight at the optimum has dual value 0, and so have
- // both when the cost is 0: the tight one, if any, is written below
+ // both when the cost is 0, and so has the reduced cost of var: the tight
+ // one, if any, is written below
  if( cl )
   cl->set_dual( 0 );
  if( cu )
   cu->set_dual( 0 );
+ var.set_reduced_cost( 0 );
  if( b == 0 )
   return;
 
@@ -1817,15 +1842,13 @@ void BoxSolver::process_var_dual( ColVariable & var ,
    if( u == INF )                   // if the upper bound is +INF
     throw( std::invalid_argument(
 	       "BoxSolver::get_dual_solution: unexpected unboundedness" ) );
-   if( cu )
-    cu->set_dual( - b );              // dual solution
+   write_rc( var , b , cu );  // dual solution
    }
   else {                            // [maximization] with b < 0
    if( l == -INF )                  // if the lower bound is -INF
     throw( std::invalid_argument(
 	       "BoxSolver::get_dual_solution: unexpected unboundedness" ) );
-   if( cl )
-    cl->set_dual( - b );              // dual solution
+   write_rc( var , b , cl );  // dual solution
    }
   return;  // the linear maximization case has been dealt with
   }
@@ -1835,15 +1858,13 @@ void BoxSolver::process_var_dual( ColVariable & var ,
   if( l == -INF )                  // if the lower bound is -INF
    throw( std::invalid_argument(
 	       "BoxSolver::get_dual_solution: unexpected unboundedness" ) );
-  if( cl )
-   cl->set_dual( - b );              // dual solution
+  write_rc( var , b , cl );  // dual solution
   }
  else {                            // [minimization] with b < 0
   if( u == INF )                   // if the upper bound is INF
    throw( std::invalid_argument(
 	       "BoxSolver::get_dual_solution: unexpected unboundedness" ) );
-  if( cu )
-   cu->set_dual( - b );              // dual solution
+  write_rc( var , b , cu );  // dual solution
   }
  }  // end( BoxSolver::process_var_dual( b ) )
 
@@ -1860,27 +1881,27 @@ void BoxSolver::process_var_dual( ColVariable & var ,
  OFValue x = - b / ( 2 * a );
  
  // a bound that is not tight at the optimum has dual value 0: in the convex
- // cases below both are set so, and the tight one, if any, is written after
+ // cases below both are set so, and the tight one, if any, is written after,
+ // while in the other ones nothing is; the reduced cost of var is 0 in all
  auto zero_duals = [ & ]() {
   if( cl )
    cl->set_dual( 0 );
   if( cu )
    cu->set_dual( 0 );
   };
+ var.set_reduced_cost( 0 );
 
  if( f_sense == 1 ) {               // maximization
   if( a < 0 ) {                     // with a < 0
     zero_duals();
     if( x > u ) {
      x = u;
-     if( cu )
-      cu->set_dual( - 2 * a * x - b );  // dual solution
+     write_rc( var , 2 * a * x + b , cu );  // dual solution
      }
     else
      if( x < l ) {
       x = l;
-      if( cl )
-       cl->set_dual( - 2 * a * x - b );  // dual solution
+      write_rc( var , 2 * a * x + b , cl );  // dual solution
       }
    }
 
@@ -1893,20 +1914,34 @@ void BoxSolver::process_var_dual( ColVariable & var ,
   zero_duals();
   if( x > u ) {
    x = u;
-   if( cu )
-    cu->set_dual( - 2 * a * x - b );  // dual solution
+   write_rc( var , 2 * a * x + b , cu );  // dual solution
    }
   else
    if( x < l ) {
     x = l;
-    if( cl )
-     cl->set_dual( - 2 * a * x - b ); // dual solution
+    write_rc( var , 2 * a * x + b , cl );  // dual solution
     }
   }
 
  // else no dual solution since it's concave minimization
 
  }  // end( BoxSolver::process_var_dual( a , b ) )
+
+/*--------------------------------------------------------------------------*/
+
+void BoxSolver::write_rc( ColVariable & var , OFValue d ,
+			  OneVarConstraint * c )
+{
+ // the OneVarConstraint whose side is the active bound takes the reduced
+ // cost [see get_var_data()]; if there is none the bound is implied by the
+ // type of var, or it is the value at which var is fixed, and the reduced
+ // cost goes in var, if it has a place there [see
+ // ColVariable::set_reduced_cost()]
+ if( c )
+  c->set_dual( - d );
+ else
+  var.set_reduced_cost( d , f_sense == 0 );
+ }
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- End File BoxSolver.cpp ---------------------------*/

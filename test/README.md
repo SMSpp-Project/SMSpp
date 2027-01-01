@@ -46,6 +46,12 @@ Unit tests for the core SMS++ library. Each test is registered as a separate
   and as a maximization, where a bound of a type, an explicit bound and a
   row are active, a nested `Block` with weights, a `DQuadFunction` in the
   `Objective` and in a row, and the cases that are refused.
+- `ColVariableReducedCost_test` covers the reduced cost that a
+  `ColVariable` stores with its value: every type and sense, what cancels
+  it, the projection of `set_value()`, the fixed `ColVariable`,
+  `write_reduced_cost()` and `read_reduced_cost()` against
+  `reduced_cost()`, and the reduced costs of `BoxSolver` on binary and
+  natural `ColVariable` without `OneVarConstraint`.
 - `Constraint_unit_test` covers `FRowConstraint` with a `LinearFunction`,
   with the value of a row of every sense, the `RowConstraintMod` and
   `FRowConstraintMod` it issues and the registration in the `Variable` of its

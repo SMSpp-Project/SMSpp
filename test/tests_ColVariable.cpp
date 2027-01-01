@@ -19,6 +19,7 @@
 #include "ColVariable.h"
 #include "SMSTypedefs.h"
 
+#include <algorithm>
 #include <cmath>
 #include <deque>
 #include <list>
@@ -104,25 +105,32 @@ void runAllTests()
  assert( var.get_lb() == -1 );
  assert( var.get_ub() == 1 );
 
- // test IsFeasible
- var.set_value( 42.42 );
+ // test IsFeasible: a value outside the bounds of the type is projected
+ // on them, hence only the integrality can be violated
  var.set_type( ColVariable::kInteger );
+ var.set_value( 42.42 );
  assert( ! var.is_feasible() );
 
- var.set_value( 42.42 );
  var.set_type( ColVariable::kNonNegative );
+ var.set_value( 42.42 );
  assert( var.is_feasible() );
 
- var.set_value( -42.42 );
  var.set_type( ColVariable::kUnitary );
- assert( ! var.is_feasible() );
+ var.set_value( -42.42 );
+ assert( var.get_value() == -1 );
+ assert( var.is_feasible() );
 
  var.set_value( 0.42 );
- var.set_type( ColVariable::kUnitary );
  assert( var.is_feasible() );
 
- var.set_value( 42 );
+ // a change of the type projects the value on the new bounds
+ var.set_type( ColVariable::kContinuous );
+ var.set_value( 42.42 );
+ var.set_type( ColVariable::kPosUnitary );
+ assert( var.get_value() == 1 );
+
  var.set_type( ColVariable::kNatural );
+ var.set_value( 42 );
  assert( var.is_feasible() );
 }
 
@@ -173,12 +181,15 @@ static void test_every_type( void )
   /* And the set is exactly what the two bounds and the integrality say:
    * this is the one thing every caller assumes of a type, it is what the
    * tests above check of six of the sixteen with one value each, and it is
-   * what has to hold at the bounds themselves. */
+   * what has to hold at the bounds themselves. A value outside the bounds
+   * is projected on them [see ColVariable::set_value()], hence what is
+   * feasible is the projection, if it is integer when it has to be. */
 
   for( auto x : probe ) {
    var.set_value( x );
-   const bool in = ( x >= lb ) && ( x <= ub ) &&
-                   ( ( ! var.is_integer() ) || ( x == std::floor( x ) ) );
+   const VV p = std::min( ub , std::max( lb , x ) );
+   assert( var.get_value() == p );
+   const bool in = ( ! var.is_integer() ) || ( p == std::floor( p ) );
    assert( var.is_feasible() == in );
    }
   }
@@ -199,8 +210,8 @@ static void test_single_point_types( void )
   assert( var.get_ub() == 0 );
   var.set_value( 0 );
   assert( var.is_feasible() );
-  var.set_value( 1e-12 );
-  assert( ! var.is_feasible() );
+  var.set_value( 1e-12 );  // projected on the single point
+  assert( ( var.get_value() == 0 ) && var.is_feasible() );
   }
 
  // the binary one, which is the type most models are made of
@@ -209,11 +220,11 @@ static void test_single_point_types( void )
  assert( bin.get_lb() == 0 );
  assert( bin.get_ub() == 1 );
  assert( bin.is_integer() );
- for( auto v : { 0.0 , 1.0 } ) {
+ for( auto v : { 0.0 , 1.0 , -1.0 , 2.0 } ) {  // the last two projected
   bin.set_value( v );
   assert( bin.is_feasible() );
   }
- for( auto v : { -1.0 , 0.5 , 2.0 } ) {
+ for( auto v : { 0.5 , 1e-9 } ) {
   bin.set_value( v );
   assert( ! bin.is_feasible() );
   }
@@ -285,7 +296,7 @@ static void test_is_feasible_collections( void )
   d.resize( 3 );
   bin( d[ 0 ] , 1 , true );
   bin( d[ 1 ] , 0 , false );
-  bin( d[ 2 ] , 1 + 1e-6 , false );
+  bin( d[ 2 ] , 1e-6 , false );
   assert( ! ColVariable::is_feasible( d ) );
   assert( ColVariable::is_feasible( d , 1e-5 ) );
   d[ 2 ].set_value( 1 );
@@ -303,7 +314,7 @@ static void test_is_feasible_collections( void )
   assert( ColVariable::is_feasible( d ) );
   d[ 2 ].resize( 2 );  // d[ 0 ] and d[ 1 ] stay empty
   bin( d[ 2 ][ 0 ] , 1 , true );
-  bin( d[ 2 ][ 1 ] , 2 , false );
+  bin( d[ 2 ][ 1 ] , 0.5 , false );
   assert( ! ColVariable::is_feasible( d ) );
   d[ 2 ][ 1 ].set_value( 0 );
   assert( ColVariable::is_feasible( d ) );
@@ -315,7 +326,7 @@ static void test_is_feasible_collections( void )
   l.resize( 2 );
   assert( ColVariable::is_feasible( l ) );
   l.front().resize( 1 );
-  bin( l.front().front() , -1 , false );
+  bin( l.front().front() , 0.75 , false );
   assert( ! ColVariable::is_feasible( l ) );
   l.front().front().set_value( 1 );
   assert( ColVariable::is_feasible( l ) );

@@ -39,6 +39,7 @@
 
 #include <boost/multi_array.hpp>
 
+#include "SMSTypedefs.h"
 #include "Variable.h"
 
 /*--------------------------------------------------------------------------*/
@@ -96,13 +97,22 @@ namespace SMSpp_di_unipi_it {
  * upper and/or lower bounds on the value. In some cases, such as in Linear
  * (Convex) Programs, these bounds may be active at an optimal solution and
  * have non-zero dual variables (often called the "reduced cost" of the
- * variable). However, there is no place in the ColVariable to store this
- * information. Yet, the reduced cost can be reconstructed out of the rest
- * of the dual solution, which reduced_cost() does. Also, very many
- * variables in practical models only have these very special (bound)
- * constraints imposed on them, which means that it is possible to save a
- * significant amount of memory by not having to implement them through an
- * explicit :Constraint object. */
+ * variable). The ColVariable stores this information in the same field as
+ * its value, which is possible because a nonzero optimal reduced cost
+ * implies that the value is on the corresponding bound: see
+ * set_reduced_cost() and get_reduced_cost() for the encoding, which is
+ * invisible to whoever only uses set_value() and get_value(). The price is
+ * that the value of a ColVariable with (some) finite bounds implied by its
+ * type is always within them [see set_value()], and that only reduced
+ * costs satisfying the complementary slackness with the value can be
+ * stored. The reduced cost can also be reconstructed out of the rest of the
+ * dual solution, which reduced_cost() does, and write_reduced_cost() and
+ * read_reduced_cost() write and read it wherever it is, in a
+ * OneVarConstraint or in the ColVariable. Also, very many variables in
+ * practical models only have these very special (bound) constraints
+ * imposed on them, which means that it is possible to save a significant
+ * amount of memory by not having to implement them through an explicit
+ * :Constraint object. */
 
 class ColVariable : public Variable
 {
@@ -241,22 +251,95 @@ class ColVariable : public Variable
   * reported by a Modification, and other mechanisms must be put in place to
   * (avoid) deal(ing) with it; see the discussion in ThinComputeInterface.
   *
+  * The value is projected on the bounds implied by the type [see get_lb()
+  * and get_ub()], i.e., the value actually set is
+  * \f$ \min\{ u , \max\{ l , v \} \} \f$ for the given \f$ v \f$ (a NaN is
+  * kept as it is), since the field that holds the value also holds the
+  * reduced cost [see set_reduced_cost()], and a value outside the bounds
+  * would be read as a reduced cost. Hence, a value that violates the
+  * bounds by the rounding errors of a Solver is made exactly feasible, but
+  * also one that violates them by a mistake is, and is_feasible() cannot
+  * see it. Also, the reduced cost stored in the ColVariable, if any, is
+  * cancelled: a Solver writing both the primal and the dual solution writes
+  * the primal one first.
+  *
   * A fixed ColVariable [see is_fixed()] keeps the value it has been fixed
   * at: a new value equal to it up to a relative 1e-6 (as MILP solvers do)
-  * leaves it as it is, while a different one throws std::domain_error. To
-  * give a fixed ColVariable another value, one unfixes it, sets the value
-  * and fixes it again. */
+  * leaves it as it is (but cancels the reduced cost), while a different one
+  * throws std::domain_error. To give a fixed ColVariable another value, one
+  * unfixes it, sets the value and fixes it again. */
 
  virtual void set_value( VarValue new_value = 0 ) {
+  const VarValue x = get_value();
   if( is_fixed() ) {
-   if( std::abs( new_value - f_value ) >
-       1e-6 * std::max( VarValue( 1 ) , std::abs( f_value ) ) )
+   if( std::abs( new_value - x ) >
+       1e-6 * std::max( VarValue( 1 ) , std::abs( x ) ) )
     throw( std::domain_error( "ColVariable::set_value: " +
 			     std::to_string( new_value ) + " on a Variable "
-			     "fixed at " + std::to_string( f_value ) ) );
+			     "fixed at " + std::to_string( x ) ) );
+   f_value = x;
    return;
    }
-  f_value = new_value;
+  f_value = project( new_value );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// set the reduced cost of the ColVariable (typically done by a Solver)
+ /** Method to set the reduced cost \p d of the ColVariable w.r.t. the
+  * bounds \f$ l \leq x \leq u \f$ implied by its type [see get_lb() and
+  * get_ub()], with the convention of reduced_cost(): \p d is the derivative
+  * of the Lagrangian function w.r.t. x, so that at an optimal primal-dual
+  * pair of a minimization \p d > 0 means that x = l and \p d < 0 that
+  * x = u, the opposite for a maximization, and - \p d is the dual value
+  * that a OneVarConstraint holding those bounds would have. Since the
+  * ColVariable does not know the sense of the Objective, \p is_min tells
+  * it; let \f$ \sigma = 1 \f$ if \p is_min and \f$ \sigma = -1 \f$
+  * otherwise.
+  *
+  * The reduced cost is stored in the same field f_value as the value,
+  * which is possible because only optimal reduced costs are stored, i.e.,
+  * those that satisfy the complementary slackness with the value. With
+  * \f$ s = \sigma d \f$, the field is set to \f$ l - s \f$ if
+  * \f$ s > 0 \f$ and to \f$ u - s \f$ if \f$ s < 0 \f$, i.e., outside of
+  * \f$ [ l , u ] \f$ exactly by \f$ | d | \f$; get_value() [which see]
+  * gives the bound, and get_reduced_cost() gives back \p d. Thus, the
+  * value of the ColVariable is moved on the bound that the sign of \p d
+  * indicates, which in any optimal primal solution is the value of x
+  * (hence, the value and the reduced cost can be set in any order, but
+  * set_value() cancels the reduced cost). With \p d == 0 the reduced cost
+  * is cancelled and the value is left as it is. An infinite \p d is
+  * stored (the field is then infinite), as is a very small one, up to the
+  * rounding error of \f$ l - s \f$ or \f$ u - s \f$, which is absolute and
+  * about 1e-16 for the bounds -1, 0 and 1 of the types.
+  *
+  * Nothing is written, and false is returned, if \p d is NaN, if the bound
+  * that the sign of \p d indicates is infinite (this includes every \p d
+  * != 0 for a kContinuous or kInteger ColVariable), or if the ColVariable
+  * is fixed [see is_fixed()] at a value different from that bound up to
+  * the relative 1e-6 of set_value(), since the dual value of such a fixing
+  * has no place to go (a fixed value that is equal up to 1e-6 becomes
+  * exactly the bound); otherwise true is returned. Like set_value(), this
+  * is *not* a Modification-spewing method. */
+
+ virtual bool set_reduced_cost( double d , bool is_min = true ) {
+  if( std::isnan( d ) )
+   return( false );
+  const VarValue x = get_value();
+  if( d == 0 ) {
+   f_value = x;
+   return( true );
+   }
+
+  const double s = is_min ? d : - d;
+  const VarValue b = s > 0 ? get_lb() : get_ub();
+  if( std::isinf( b ) )
+   return( false );
+  if( is_fixed() && ( std::abs( b - x ) >
+		      1e-6 * std::max( VarValue( 1 ) , std::abs( x ) ) ) )
+   return( false );
+
+  f_value = b - s;
+  return( true );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -266,6 +349,12 @@ class ColVariable : public Variable
   * i.e., whether the [Col]Variable is fixed, so this method takes
   * great care to not mess up with the LSB of the field where that information
   * is stored.
+  *
+  * If the type changes, the reduced cost [see set_reduced_cost()], which
+  * is relative to the old bounds implied by the type, is cancelled and the
+  * value is projected on the new ones [see set_value()]; so do
+  * is_positive(), is_negative() and is_unitary(), while is_integer() does
+  * not change the bounds and leaves both as they are.
   *
   * The parameter issueMod decides if and how the VariableMod is issued, as
   * described in Observer::make_par(). */
@@ -299,8 +388,40 @@ class ColVariable : public Variable
  *  @{ */
 
  /// method to get the value of the ColVariable (a real, i.e., a VarValue)
+ /** Returns the value \f$ \bar{x} \f$ of the ColVariable, decoded out of
+  * the field \f$ f \f$ that also holds the reduced cost [see
+  * set_reduced_cost()]: with \f$ l \f$ and \f$ u \f$ the bounds implied by
+  * the type [see get_lb() and get_ub()], \f$ \bar{x} = l \f$ if
+  * \f$ f < l \f$, \f$ \bar{x} = u \f$ if \f$ f > u \f$, and
+  * \f$ \bar{x} = f \f$ otherwise (a NaN included). Hence, the value is
+  * always within the bounds implied by the type. */
 
- [[nodiscard]] VarValue get_value( void ) const { return( f_value ); }
+ [[nodiscard]] VarValue get_value( void ) const {
+  if( ! has_type_bounds( f_state ) )
+   return( f_value );
+  if( const VarValue l = get_lb() ; f_value < l )
+   return( l );
+  if( const VarValue u = get_ub() ; f_value > u )
+   return( u );
+  return( f_value );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// method to get the reduced cost of the ColVariable
+ /** Returns the reduced cost of the ColVariable w.r.t. the bounds implied
+  * by its type, as set by set_reduced_cost() [which see] with the same
+  * \p is_min: \f$ \sigma ( \bar{x} - f ) \f$, where \f$ \bar{x} \f$ is
+  * the value [see get_value()], \f$ f \f$ the field holding both and
+  * \f$ \sigma \f$ is 1 if \p is_min and -1 otherwise. This is 0 if no
+  * reduced cost has been set since the last set_value(), and always for a
+  * kContinuous or kInteger ColVariable. */
+
+ [[nodiscard]] double get_reduced_cost( bool is_min = true ) const {
+  const double s = get_value() - f_value;
+  if( ( s == 0 ) || std::isnan( s ) )  // a NaN value has no reduced cost
+   return( 0 );
+  return( is_min ? s : - s );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// method to check the feasibility of a ColVariable
@@ -308,19 +429,22 @@ class ColVariable : public Variable
   * the current "type" of the ColVariable; this method returns true if it is.
   * The eps parameter gives the maximum deviation from the "ideal" value;
   * that is, a non-negative ColVariable is feasible if its value is >= - eps,
-  * and so on. */
+  * and so on. Since the value is always within the bounds implied by the
+  * type [see set_value() and get_value()], only the integrality can be
+  * violated. */
 
  [[nodiscard]] bool is_feasible( VarValue eps = 0 ) const {
-  if( is_integer() && ( std::abs( std::round( f_value ) - f_value ) > eps ) )
+  const VarValue x = get_value();
+  if( is_integer() && ( std::abs( std::round( x ) - x ) > eps ) )
    return( false );
 
-  if( is_positive() && ( f_value < -eps ) )
+  if( is_positive() && ( x < -eps ) )
    return( false );
 
-  if( is_negative() && ( f_value > eps ) )
+  if( is_negative() && ( x > eps ) )
    return( false );
 
-  if( is_unitary() && ( std::abs( f_value ) - 1 > eps ) )
+  if( is_unitary() && ( std::abs( x ) - 1 > eps ) )
    return( false );
 
   return( true );
@@ -487,14 +611,27 @@ class ColVariable : public Variable
   }
 
 /*--------------------------------------------------------------------------*/
+ /// method to tell whether a state implies some finite bound on the value
+
+ static bool has_type_bounds( var_type state ) {
+  return( state & var_type( 4 | 8 | 16 ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// method to return the lower bound on the ColVariable implied by its type
 
- [[nodiscard]] VarValue get_lb( void ) const;
+ [[nodiscard]] VarValue get_lb( void ) const {
+  return( is_positive() ? VarValue( 0 ) :
+	  ( is_unitary() ? VarValue( -1 ) : -Inf< VarValue >() ) );
+  }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
  /// method to return the upper bound on the ColVariable implied by its type
 
- [[nodiscard]] VarValue get_ub( void ) const;
+ [[nodiscard]] VarValue get_ub( void ) const {
+  return( is_negative() ? VarValue( 0 ) :
+	  ( is_unitary() ? VarValue( 1 ) : Inf< VarValue >() ) );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------- METHODS FOR HANDLING ACTIVE "STUFF" ------------------*/
@@ -597,14 +734,28 @@ class ColVariable : public Variable
  void print( std::ostream & output ) const override {
   output << "ColVariable [" << this << "] of Block [" << get_Block()
          << "] with " << get_num_active()
-         << " active stuff, value = " << f_value << std::endl;
+         << " active stuff, value = " << get_value() << std::endl;
  }
+
+/*--------------------------------------------------------------------------*/
+ /// the projection of v on the bounds implied by the type, a NaN kept
+
+ [[nodiscard]] VarValue project( VarValue v ) const {
+  if( ! has_type_bounds( f_state ) )
+   return( v );
+  if( const VarValue l = get_lb() ; v < l )
+   return( l );
+  if( const VarValue u = get_ub() ; v > u )
+   return( u );
+  return( v );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*--------------------------- PROTECTED FIELDS -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
- VarValue f_value;     ///< value of the variable
+ VarValue f_value;
+ ///< value of the variable, and its reduced cost [see set_reduced_cost()]
 
  std::vector< ThinVarDepInterface * > v_active;  ///< set of active stiff
 
@@ -648,11 +799,13 @@ class ColVariable : public Variable
  * OneVarConstraint on \p x (its explicit bounds) are among the rows only if
  * \p bounds is true, when their dual values are added to d, which is then
  * the part of the reduced cost left to the bounds implied by the type of
- * \p x [see ColVariable::var_type], for which the ColVariable stores no
- * dual value. If \p bounds is false (the default), d is the reduced cost
- * with respect to all the bounds of \p x. Thus, when a Solver writes the
- * opposite of the reduced cost in the OneVarConstraint that is tight [see
- * RowConstraint], d is 0 with \p bounds true.
+ * \p x [see ColVariable::var_type], which is what the ColVariable itself
+ * stores [see ColVariable::set_reduced_cost()]. If \p bounds is false (the
+ * default), d is the reduced cost with respect to all the bounds of \p x.
+ * Thus, when a Solver writes the reduced cost with write_reduced_cost(), d
+ * is the same as read_reduced_cost() with \p bounds false, and the same as
+ * ColVariable::get_reduced_cost() with \p bounds true (0 if the
+ * OneVarConstraint that is tight takes it).
  *
  * If \p obj is not nullptr the objective is \p obj, taken as it is.
  * Otherwise it is the sum of the Objective among the active stuff of \p x,
@@ -678,6 +831,53 @@ class ColVariable : public Variable
 
 double reduced_cost( const ColVariable & x , const Objective * obj = nullptr ,
 		     bool bounds = false , const Block * block = nullptr );
+
+/*--------------------------------------------------------------------------*/
+/// write the reduced cost of a ColVariable where it belongs
+/** Writes the reduced cost \p d of \p x, with the convention of
+ * reduced_cost() and for a minimization if \p is_min is true, for a
+ * maximization otherwise, where it belongs. Let \f$ s = d \f$ if \p is_min
+ * and \f$ s = - d \f$ otherwise, so that \f$ s > 0 \f$ means that \p x is
+ * on its lower bound and \f$ s < 0 \f$ on its upper one. The candidates
+ * are the OneVarConstraint among the active stuff of \p x that are not
+ * relaxed and, if \p block is not nullptr, belong to \p block or to one of
+ * its descendants (as in reduced_cost()). The active bound is the largest
+ * among the lower sides of the candidates and the lower bound implied by
+ * the type of \p x [see ColVariable::get_lb()] if \f$ s > 0 \f$, the
+ * smallest among the upper sides and ColVariable::get_ub() if
+ * \f$ s < 0 \f$, and the value of \p x if it is fixed. If a candidate has
+ * that side equal to the active bound (the first one, if more do), its dual
+ * value is set to \f$ - d \f$ and the reduced cost of \p x to 0;
+ * otherwise, the reduced cost goes in \p x [see
+ * ColVariable::set_reduced_cost()], which moves the value on the bound. The
+ * dual value of every other candidate is set to 0, and so is everything
+ * with \p d == 0. Returns false if \p d is NaN, or if it has no place,
+ * i.e., no candidate takes it and ColVariable::set_reduced_cost() returns
+ * false (an infinite bound, a fixing at a value that is not a bound of the
+ * type); true otherwise. */
+
+bool write_reduced_cost( ColVariable & x , double d , bool is_min = true ,
+			 const Block * block = nullptr );
+
+/*--------------------------------------------------------------------------*/
+/// read the reduced cost of a ColVariable wherever it has been written
+/** Returns the reduced cost of \p x with respect to all of its bounds, for
+ * a minimization if \p is_min is true, for a maximization otherwise, as a
+ * Solver has written it in the ColVariable and in the OneVarConstraint on
+ * \p x [see write_reduced_cost()], i.e.,
+ * \f[
+ *   d = \texttt{x.get\_reduced\_cost( is\_min )} - \sum_k \pi_k
+ * \f]
+ * where \f$ \pi_k \f$ is the dual value of the k-th OneVarConstraint among
+ * the active stuff of \p x that is not relaxed and, if \p block is not
+ * nullptr, belongs to \p block or to one of its descendants. Unlike
+ * reduced_cost(), this needs no dual value of the rows and no derivative of
+ * the Objective, and it costs a scan of the active stuff of \p x. When a
+ * Solver has written the whole dual solution, the result is that of
+ * reduced_cost( x , nullptr , false , block ). */
+
+double read_reduced_cost( const ColVariable & x , bool is_min = true ,
+			  const Block * block = nullptr );
 
 /** @} end( group( ColVariable_FUNCTIONS ) ) -------------------------------*/
 /*--------------------------------------------------------------------------*/

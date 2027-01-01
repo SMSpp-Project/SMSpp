@@ -21,7 +21,8 @@
 
 # module name
 NAME = AbstractBlock_test BlockLock_test Concurrency_test AbstractPath_test \
-	ColVariable_test ReducedCost_test Configuration_unit_test Group_test \
+	ColVariable_test ReducedCost_test ColVariableReducedCost_test \
+	Configuration_unit_test Group_test \
 	BlockModification_unit_test Objective_unit_test Constraint_unit_test \
 	ConeConstraint_unit_test LinearConstraint_unit_test C05SumFunction_test \
 	Function_test LinearFunction_test DQuadFunction_test QuadFunction_test \
@@ -109,6 +110,10 @@ $(DIR)/ColVariable_test: $(MOBJ) $(DIR)/tests_ColVariable.o
 
 $(DIR)/ReducedCost_test: $(MOBJ) $(DIR)/tests_ReducedCost.o
 	$(CC) -o $@ $(DIR)/tests_ReducedCost.o $(MOBJ) $(MLIB) $(SW)
+
+$(DIR)/ColVariableReducedCost_test: $(MOBJ) \
+	$(DIR)/tests_ColVariableReducedCost.o
+	$(CC) -o $@ $(DIR)/tests_ColVariableReducedCost.o $(MOBJ) $(MLIB) $(SW)
 
 $(DIR)/Configuration_unit_test: $(MOBJ) $(DIR)/tests_Configuration.o
 	$(CC) -o $@ $(DIR)/tests_Configuration.o $(MOBJ) $(MLIB) $(SW)
@@ -206,6 +211,10 @@ $(DIR)/tests_ColVariable.o: $(DIR)/tests_ColVariable.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_ReducedCost.o: $(DIR)/tests_ReducedCost.cpp $(MH)
+	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
+
+$(DIR)/tests_ColVariableReducedCost.o: \
+	$(DIR)/tests_ColVariableReducedCost.cpp $(MH)
 	$(CC) -c $*.cpp -o $@ $(MINC) $(SW)
 
 $(DIR)/tests_Configuration.o: $(DIR)/tests_Configuration.cpp $(MH)

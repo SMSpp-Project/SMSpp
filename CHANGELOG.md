@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ColVariable::set_reduced_cost()` and `ColVariable::get_reduced_cost()`,
+  both with a `bool is_min`: the reduced cost of a `ColVariable` with
+  respect to the bounds implied by its type, stored in the same field as
+  its value, which is possible because only optimal reduced costs are
+  stored (with s the reduced cost for a minimization and its opposite for a
+  maximization, the field is l - s if s > 0 and u - s if s < 0, and
+  `get_value()` gives the bound); a `ColVariable` with a finite bound of
+  its type has now a place for the reduced cost that no `OneVarConstraint`
+  holds, the one of a fixing that is not such a bound still having none;
+  and `ColVariable::has_type_bounds()` (`ColVariableReducedCost_test`)
+
+- `write_reduced_cost()` and `read_reduced_cost()`, next to
+  `reduced_cost()`: the first writes a reduced cost in the
+  `OneVarConstraint` whose side is the active bound, if any, else in the
+  `ColVariable`, the second reads it back from both, as a `Solver` has
+  written it (`ColVariableReducedCost_test`)
+
 - `RelaxationSolver::get_true_solution_source()`, virtual, and the enum
   `true_solution_source`: whether the true solution of the last
   `compute()` is the solution of the relaxation, a rounding of it or the
@@ -445,8 +462,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `Objective` found among its active stuff (weighted as from the root,
   or from a given `Block`) or given, with or without the dual values of its
   `OneVarConstraint`, the latter giving the part of the reduced cost left
-  to the bounds implied by its type, for which the `ColVariable` has no
-  dual value [see `ColVariable.h`].
+  to the bounds implied by its type, which the `ColVariable` stores [see
+  `ColVariable::set_reduced_cost()`].
 
 - `NcDeferredPuts`, a scope in which the `serialize()` of `SMSnetCDF.h`
   define their netCDF variable at once and write its data at the `flush()`
@@ -625,6 +642,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issued inside a `VariableGroupMod`, as that of a range already was
 
 ### Changed
+
+- `ColVariable::set_value()` projects the value on the bounds implied by the
+  type, and cancels the reduced cost; `ColVariable::get_value()` decodes the
+  value out of the field that also holds the reduced cost, hence it is
+  always within those bounds, and `ColVariable::is_feasible()` only sees
+  the integrality; `ColVariable::set_type()`, `is_positive()`,
+  `is_negative()` and `is_unitary()` cancel the reduced cost and project
+  the value on the new bounds; `ColVariable::get_lb()` and `get_ub()` are
+  inline (`ColVariable_test`, `ColVariableReducedCost_test`)
+
+- `BoxSolver` writes the reduced cost of a `ColVariable` whose active bound
+  is one of those implied by its type, and that no `OneVarConstraint`
+  holds, in the `ColVariable` itself, rather than losing it: the rule of
+  the documentation that the `Block` have a `OneVarConstraint` at least as
+  tight as the bounds of the type is gone (`ColVariableReducedCost_test`)
 
 - `MasterProblemBlock::get_aggregated_alpha()` of the dual form with the
   proximal stabilization sums the errors of the rows, as with the other ones,
@@ -955,6 +987,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- `BoxSolver` gives the dual value to a `OneVarConstraint` whose side is
+  equal to the bound implied by the type of its `ColVariable` (e.g., a
+  `ZOConstraint` on a binary one), the first one if more are, where before
+  it only gave it to one strictly tighter, and the dual value was lost,
+  against what the documentation said (`ColVariableReducedCost_test`)
+
+- `BoxSolver::get_dual_solution()` writes the reduced costs of the integer
+  `ColVariable` with a linear cost, exact on a box with integer extremes,
+  as `compute()` with `intPDSol` does, where before it skipped every
+  integer `ColVariable` (`ColVariableReducedCost_test`)
 
 - the module `SMSpp` exports `MasterProblemBlockSolution` as well, which
   `MasterProblemBlock.h` declares

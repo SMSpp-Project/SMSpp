@@ -100,20 +100,19 @@ namespace SMSpp_di_unipi_it
  * linear one. Thus, while BoxSolver derives from CDASolver,
  *
  *    IT WILL ONLY REPORT DUAL SOLUTIONS FOR THOSE ColVariable WHOSE
- *    OPTIMIZATION LEADS TO EXACT DUALITY (no integrality constraints,
- *    minimization of convex / maximization of concave.
+ *    OPTIMIZATION LEADS TO EXACT DUALITY (a linear objective, whose
+ *    optimum over a box with integer extremes is integer, or the
+ *    minimization of a convex / maximization of a concave quadratic one
+ *    on a continuous ColVariable).
  *
- * Furthermore
- *
- *    DUAL VALUES CAN ONLY BE RETURNED IF THE "ACTIVE" BOX CONSTRAINT IS
- *    A OneVarConstraint, WHICH MAY NOT ALWAYS BE SO
- *
- * In fact, ColVariable has "built-in" bound constraints which may be the
- * ones dictating the optimal solution (the box constraints dictated by the
- * OneVarConstraint being looser, ar not being there at all). In this case,
- * the optimal dual value "has nowhere to go" and is lost for good. If this
- * is not acceptable, the user must ensure that a OneVarConstraint always
- * exists that is at least as tight as the "built-in" bound constraints. */
+ * The reduced cost of a ColVariable goes in the OneVarConstraint whose side
+ * is the active bound, as the opposite of its dual value, if there is one;
+ * otherwise the active bound is one of the "built-in" bounds of the
+ * ColVariable (the OneVarConstraint being looser, or not being there at
+ * all), and the reduced cost goes in the ColVariable itself [see
+ * ColVariable::set_reduced_cost()]. It is only lost when the ColVariable is
+ * fixed at a value that is not one of its "built-in" bounds and no
+ * OneVarConstraint has that value as its side. */
 
 class BoxSolver : public CDASolver
 {
@@ -220,9 +219,10 @@ public:
   *
   *        - bit 0: the primal solution is produced
   *
-  *        - bit 1: the dual solution of the OneVarConstraint is produced
-  *          (this is the only "real" part, since only the bounds are
-  *          really taken into account during optimization)
+  *        - bit 1: the reduced costs are produced, in the dual values of
+  *          the OneVarConstraint and in the ColVariable (this is the only
+  *          "real" part, since only the bounds are really taken into
+  *          account during optimization)
   *
   *        - bit 2: the dual solution of all the other FRowConstraint is
   *          "produced", in the sense that it is set to 0 (to reflect the
@@ -230,11 +230,12 @@ public:
   *          that of every VectorConeConstraint, its k values set to zero
   *          [see VectorConeConstraint::set_dual()]
   *
-  * Note that there is the usual issue with dual solutions: if one of the
-  * "inherent" bounds of a ColVariable has a nonzero dual value but there is
-  * no :OneVarConstraint with the same bound, then there is no place where to
-  * store the dual value and it is "lost". If this is a problem, the Block
-  * must always have the bounds specified via the :OneVarConstraint.
+  * If one of the "inherent" bounds of a ColVariable has a nonzero dual
+  * value but there is no :OneVarConstraint with the same bound, the reduced
+  * cost is stored in the ColVariable [see ColVariable::set_reduced_cost()],
+  * which moves its value on that bound; since ColVariable::set_value()
+  * cancels it, get_var_solution() called after get_dual_solution() does
+  * too, hence the primal solution is asked for first.
   *
   * However, doing this is a "minor" breach of the CDASolver interface, in
   * that primal / dual solutions should ony be written when
@@ -538,6 +539,9 @@ public:
 
  /// produce a dual scolution for var getting all of its data
  void process_variable_dual( ColVariable & var );
+
+ /// write the reduced cost d of var: - d in c if any, else in var itself
+ void write_rc( ColVariable & var , OFValue d , OneVarConstraint * c );
 
  /// produce a dual solution to a  "linear" variable
  void process_var_dual( ColVariable & var , VarValue l , VarValue u ,

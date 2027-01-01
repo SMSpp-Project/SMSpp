@@ -2,7 +2,8 @@
 /*------------------------- File ColVariable.cpp ---------------------------*/
 /*--------------------------------------------------------------------------*/
 /** @file
- * Implementation of the ColVariable class and of reduced_cost().
+ * Implementation of the ColVariable class and of reduced_cost(),
+ * write_reduced_cost() and read_reduced_cost().
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
@@ -26,6 +27,8 @@
 #include "OneVarConstraint.h"
 #include "QuadFunction.h"
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 /*--------------------------------------------------------------------------*/
@@ -46,9 +49,13 @@ void ColVariable::set_type( var_type type , c_ModParam issueMod )
  if( type == get_type() )  // actually doing nothing
   return;                  // cowardly (and silently) return
 
+ // the reduced cost is that of the old bounds, hence it is cancelled, and
+ // the value is projected on the new ones
+ f_value = get_value();
  auto old_state = f_state;
  f_state &= var_type( 1 );  // clear all bits except the LSB
  f_state |= type * 2;       // set the type, leaving the LSB unchanged
+ f_value = get_value();
 
  if( ( ! get_Block() ) ||
      ( ! get_Block()->issue_mod( issueMod ,
@@ -98,11 +105,13 @@ void ColVariable::is_positive( bool yn, c_ModParam issueMod )
  if( yn == is_positive() )  // actually doing nothing
   return;                   // cowardly (and silently) return
 
+ f_value = get_value();  // as in set_type()
  auto old_state = f_state;
  if( yn )
   f_state |= var_type( 4 );
  else
   f_state &= ~var_type( 4 );
+ f_value = get_value();
 
  if( ( ! get_Block() ) ||
      ( ! get_Block()->issue_mod( issueMod ,
@@ -125,11 +134,13 @@ void ColVariable::is_negative( bool yn , c_ModParam issueMod )
  if( yn == is_negative() )  // actually doing nothing
   return;                   // cowardly (and silently) return
 
+ f_value = get_value();  // as in set_type()
  auto old_state = f_state;
  if( yn )
   f_state |= var_type( 8 );
  else
   f_state &= ~var_type( 8 );
+ f_value = get_value();
 
  if( ( ! get_Block() ) ||
      ( ! get_Block()->issue_mod( issueMod ,
@@ -152,11 +163,13 @@ void ColVariable::is_unitary( bool yn , c_ModParam issueMod )
  if( yn == is_unitary() )  // actually doing nothing
   return;                  // cowardly (and silently) return
 
+ f_value = get_value();  // as in set_type()
  auto old_state = f_state;
  if( yn )
   f_state |= var_type( 16 );
  else
   f_state &= ~var_type( 16 );
+ f_value = get_value();
 
  if( ( ! get_Block() ) ||
      ( ! get_Block()->issue_mod( issueMod ,
@@ -167,20 +180,6 @@ void ColVariable::is_unitary( bool yn , c_ModParam issueMod )
                              this , old_state , f_state ,
                              Observer::par2concern( issueMod ) ) ,
                             Observer::par2chnl( issueMod ) );
- }
-
-/*--------------------------------------------------------------------------*/
-
-ColVariable::VarValue ColVariable::get_lb( void ) const {
- return( is_positive() ? VarValue( 0 ) :
-         ( is_unitary() ? VarValue( -1 ) : -Inf< VarValue >() ) );
- }
-
-/*--------------------------------------------------------------------------*/
-
-ColVariable::VarValue ColVariable::get_ub( void ) const {
- return( is_negative() ? VarValue( 0 ) :
-         ( is_unitary() ? VarValue( 1 ) : Inf< VarValue >() ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -244,6 +243,36 @@ double derivative( const Objective * obj , const ColVariable & x )
  return( derivative( fo->get_function() , x ) );
  }
 
+/*--------------------------------------------------------------------------*/
+
+// whether b is block or one of its descendants, always true without block
+bool seen_by( const Block * b , const Block * block )
+{
+ if( ! block )
+  return( true );
+ for( ; b ; b = b->get_f_Block() )
+  if( b == block )
+   return( true );
+ return( false );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+// calls f( c ) for each OneVarConstraint c among the active stuff of x that
+// is not relaxed and is seen by block, each once
+template< class F >
+void for_each_bound( const ColVariable & x , const Block * block , F f )
+{
+ const auto & act = x.active_stuff();
+ for( auto it = act.begin() ; it != act.end() ; ++it ) {
+  if( ( it != act.begin() ) && ( *it == *( it - 1 ) ) )
+   continue;
+  auto c = memo_cast< OneVarConstraint * >( *it );
+  if( c && ( ! c->is_relaxed() ) && seen_by( c->get_Block() , block ) )
+   f( *c );
+  }
+ }
+
 }  // end( unnamed namespace )
 
 /*--------------------------------------------------------------------------*/
@@ -252,15 +281,8 @@ double SMSpp_di_unipi_it::reduced_cost( const ColVariable & x ,
 					const Objective * obj , bool bounds ,
 					const Block * block )
 {
- // whether b is block or one of its descendants, always true without block
  const auto seen = [ block ]( const Block * b ) {
-  if( ! block )
-   return( true );
-  for( ; b ; b = b->get_f_Block() )
-   if( b == block )
-    return( true );
-  return( false );
-  };
+  return( seen_by( b , block ) ); };
 
  // the root of the tree of b
  const auto root = []( const Block * b ) {
@@ -332,6 +354,57 @@ double SMSpp_di_unipi_it::reduced_cost( const ColVariable & x ,
   d += s * pi * derivative( fi->get_function() , x );
   }
 
+ return( d );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+bool SMSpp_di_unipi_it::write_reduced_cost( ColVariable & x , double d ,
+					    bool is_min , const Block * block )
+{
+ if( std::isnan( d ) )
+  return( false );
+
+ const double s = is_min ? d : - d;
+
+ // the active bound, and the first candidate whose side is it
+ auto bnd = s > 0 ? x.get_lb() : x.get_ub();
+ if( x.is_fixed() )
+  bnd = x.get_value();
+ else
+  if( s != 0 )
+   for_each_bound( x , block , [ & bnd , s ]( OneVarConstraint & c ) {
+     if( s > 0 )
+      bnd = std::max( bnd , c.get_lhs() );
+     else
+      bnd = std::min( bnd , c.get_rhs() );
+     } );
+
+ OneVarConstraint * tight = nullptr;
+ for_each_bound( x , block , [ & ]( OneVarConstraint & c ) {
+   c.set_dual( 0 );
+   if( ( s != 0 ) && ( ! tight ) && std::isfinite( bnd ) &&
+       ( ( s > 0 ? c.get_lhs() : c.get_rhs() ) == bnd ) )
+    tight = & c;
+   } );
+
+ if( ! tight )
+  return( x.set_reduced_cost( d , is_min ) );
+
+ tight->set_dual( - d );
+ x.set_reduced_cost( 0 );
+ return( true );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double SMSpp_di_unipi_it::read_reduced_cost( const ColVariable & x ,
+					     bool is_min ,
+					     const Block * block )
+{
+ double d = x.get_reduced_cost( is_min );
+ for_each_bound( x , block , [ & d ]( OneVarConstraint & c ) {
+   d -= c.get_dual(); } );
  return( d );
  }
 
