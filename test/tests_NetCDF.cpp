@@ -1292,7 +1292,7 @@ static void test_append_to_file( void )
  * gives the same Block as the file serialize( std::string ) writes, it is a
  * netCDF file that can be written to disk and read from there, and the
  * bytes of a file read from disk are an image; writing the same Block twice
- * gives the same bytes; a Block
+ * gives the same Block; a Block
  * changed after it was built is read back with the changes, which is how a
  * copy of a Block as it is now is made; the Block of an image of type
  * eBlockFile are appended and read by position; and what is not an image,
@@ -1431,10 +1431,15 @@ static void test_in_memory( void )
   delete with_f;
   }
 
- // writing the same Block again gives the same bytes
+ // writing the same Block again gives an image of the same size and the
+ // same Block, not always the same bytes: netCDF-C (up to 4.10.1 at least)
+ // stores in the image the times of the root group, to the second
  NcMemFile::Image twice;
  block->Block::serialize( twice );
- assert( twice == image );
+ assert( twice.size() == image.size() );
+ auto again = Block::deserialize( twice );
+ assert( again && same_block( *again , *block ) );
+ delete again;
 
  // the file serialize( std::string ) writes gives the same Block
  block->Block::serialize( nc_file() , eProbFile );

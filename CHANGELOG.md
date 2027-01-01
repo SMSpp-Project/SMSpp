@@ -1115,6 +1115,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `NetCDF_test` no longer asks that the same `Block` written twice to an
+  image in memory give the same bytes, which failed now and then on
+  Windows: netCDF-C (up to 4.10.1 at least) stores in the image the times
+  of the root group, to the second, so that two images written in
+  different seconds differ there; it asks for an image of the same size
+  that gives the same `Block`, and the documentation of `NcMemFile` says
+  which bytes may differ
+
 - `MasterProblemBlock::get_model_values()` gives for an easy component the
   value at the point it is given of the solution of the inner `Block` that
   the master has found at d*, a lower estimate of the component in the

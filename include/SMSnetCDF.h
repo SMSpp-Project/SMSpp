@@ -2536,15 +2536,18 @@ void read_stacked( const netCDF::NcGroup & stack , std::size_t i ,
  * The image need not be byte for byte the file that a netCDF::NcFile on
  * disk with the same content would hold, since the HDF5 layer writes a
  * file in memory with an older version of its format and pads it to the
- * size it has allocated, but the same content written in the same order
- * with the same netCDF and HDF5 libraries gives the same bytes. close() and
+ * size it has allocated. The same content written in the same order with
+ * the same netCDF and HDF5 libraries gives the same bytes but for the times
+ * of the root group, which netCDF-C (up to 4.10.1 at least) stores in the
+ * image to the second: two images written in different seconds differ
+ * there (and in the checksum of the header of the root group). close() and
  * the destructor close the file discarding the image.
  *
  * Once its image is opened again, the root group of an NcMemFile gives
  * its groups and its variables (not its dimensions) in the order of their
- * names rather than in that of their creation, since netCDF-C (up to 4.9.3 at
- * least) does not track the order of creation in the root group of a file
- * in memory; every other group keeps it. What has to be read back in the
+ * names rather than in that of their creation, since netCDF-C (up to 4.10.1
+ * at least) does not track the order of creation in the root group of a
+ * file in memory; every other group keeps it. What has to be read back in the
  * order it was written is therefore best written in a sub-group.
  *
  * An image cannot be opened for writing, since the netCDF-C library does
