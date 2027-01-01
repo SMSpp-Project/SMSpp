@@ -884,11 +884,25 @@ class PolyhedralFunctionBlock : public AbstractBlock
   * added to PF(), it must be called after their coupling constraints have
   * been put in the list and before PF() gets the Variable; when Variable
   * are removed from PF(), after their coupling constraints have left the
-  * list (they may stay, if other Blocks need them) and before PF() loses
-  * the Variable. The constraints of the Variable that PF() keeps must be
-  * the same as before, possibly at another position. */
+  * list (they may stay, if other Blocks need them, after
+  * remove_coupling_terms()) and before PF() loses the Variable. The
+  * constraints of the Variable that PF() keeps must be the same as before,
+  * possibly at another position. */
 
  void set_coupling_rows( const std::vector< Index > & rows );
+
+/*--------------------------------------------------------------------------*/
+ /// the terms of this Block leave the coupling constraints of \p vars
+ /** Only meaningful after set_conjugate_constraint(): \p vars are the
+  * (increasing) indices of some active Variable of PF() whose coupling
+  * constraints stay in the list, since other Blocks have terms in them,
+  * while PF() is about to lose these Variable. The terms
+  * \f$ \theta_i \, a_{i,j} \f$ of this Block leave each of these
+  * constraints, by the Modification of its LinearFunction issued with
+  * \p issueMod; PF() and the rest of the dual do not change. */
+
+ void remove_coupling_terms( const Subset & vars ,
+                             ModParam issueMod = eModBlck );
 
 /** @} ---------------------------------------------------------------------*/
 /*------- Methods for reading the data of the PolyhedralFunctionBlock ------*/

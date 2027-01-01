@@ -597,6 +597,42 @@ void PolyhedralFunctionBlock::set_coupling_rows(
  }
 
 /*--------------------------------------------------------------------------*/
+
+void PolyhedralFunctionBlock::remove_coupling_terms( const Subset & vars ,
+                                                     ModParam issueMod )
+{
+ if( ( ! f_coupling ) || vars.empty() || f_theta.empty() )
+  return;
+
+ std::vector< ColVariable * > thetas;
+ thetas.reserve( f_theta.size() );
+ for( auto & th : f_theta )
+  thetas.push_back( & th );
+
+ Index j = 0;
+ auto v = vars.begin();
+ for( auto & c : cpl() ) {
+  if( v == vars.end() )
+   break;
+  if( j++ != *v )
+   continue;
+  ++v;
+  auto cf = static_cast< LinearFunction * >( c.get_function() );
+  Subset to_rm;
+  const ActivePos cf_pos( cf , thetas );
+  for( auto p : thetas ) {
+   const Index h = cf_pos( p );
+   if( h < cf->get_num_active_var() )
+    to_rm.push_back( h );
+   }
+  if( ! to_rm.empty() ) {
+   std::sort( to_rm.begin() , to_rm.end() );
+   cf->remove_variables( std::move( to_rm ) , true , issueMod );
+   }
+  }
+ }
+
+/*--------------------------------------------------------------------------*/
 /*------- Methods for reading the data of the PolyhedralFunctionBlock ------*/
 /*--------------------------------------------------------------------------*/
 

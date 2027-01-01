@@ -548,11 +548,13 @@ class MasterProblemBlock : public Block {
   *        set_easy_local2global() takes them; empty = all identities.
   *  \param hard_local2global
   *        the supports of the hard components: if not empty, it has one
-  *        entry per hard component, the k-th being the strictly increasing
-  *        global indices \f$ S_k \subseteq \{ 0 , \ldots , n - 1 \} \f$
-  *        of the variables on which component k depends (possibly ended by
-  *        Inf< Index >(), which is dropped). The cuts of component k are
-  *        then stored as rows of \f$ |S_k| \f$ entries, their coefficients
+  *        entry per hard component, the k-th being the distinct global
+  *        indices \f$ S_k \subseteq \{ 0 , \ldots , n - 1 \} \f$ of
+  *        the variables on which component k depends, in any order (that
+  *        of the variables of the component, say), possibly ended by
+  *        Inf< Index >(), which is dropped. The cuts of component k are
+  *        then stored as rows of \f$ |S_k| \f$ entries, the i-th on the
+  *        variable \f$ S_k[ i ] \f$, their coefficients
   *        out of \f$ S_k \f$ being 0 by definition: with
   *        \f$ \bar{S}_k \f$ the complement of \f$ S_k \f$,
   *        \f[
@@ -1235,12 +1237,13 @@ class MasterProblemBlock : public Block {
 
 /*--------------------------------------------------------------------------*/
  /// the support of hard component k [see configure()]
- /** Returns the increasing global indices of the variables on which hard
-  * component k depends, which are those of the entries of its cuts as
-  * get_subgradient() returns them. If has_hard_supports() is false all the
-  * supports are full, the i-th entry of a cut being the i-th variable, and
-  * an empty vector is returned; otherwise an empty vector is the empty
-  * support of a component that depends on no variable. */
+ /** Returns the global indices of the variables on which hard component k
+  * depends, in the order of the entries of its cuts as get_subgradient()
+  * returns them, which is that given to configure(), add_vars() and
+  * add_to_support() and need not be increasing. If has_hard_supports() is
+  * false all the supports are full, the i-th entry of a cut being the i-th
+  * variable, and an empty vector is returned; otherwise an empty vector is
+  * the empty support of a component that depends on no variable. */
 
  [[nodiscard]] const std::vector< Index > & get_hard_support( int k ) const {
   static const std::vector< Index > full;
@@ -2343,16 +2346,61 @@ class MasterProblemBlock : public Block {
   * registered Solver can update the live master in place.
   *
   * When the hard components have supports [see configure()], \p
-  * new_support[ k ] lists, in increasing order, the new coordinates (as
-  * global indices in [ NumVars , NumVars + n ) ) on which component k
-  * depends, which enter its support; the coefficients of its cuts on the
-  * other new coordinates must be 0. An empty \p new_support means that
-  * every new coordinate enters every support. Without supports, \p
-  * new_support is ignored. */
+  * new_support[ k ] lists the distinct new coordinates (as global indices
+  * in [ NumVars , NumVars + n ) ) on which component k depends, which are
+  * appended to its support in this order, whatever it is; the
+  * coefficients of its cuts on the other new coordinates must be 0. An
+  * empty \p new_support means that every new coordinate enters every
+  * support. Without supports, \p new_support is ignored. */
 
  void add_vars( int n , AddedCutCoefficients coefficients ,
                 const std::vector< std::vector< Index > > & new_support
                                                                        = {} );
+
+/*--------------------------------------------------------------------------*/
+ /// hard component k no longer depends on the variables in \p vars
+ /** Only with supports [see configure()], it throws std::logic_error
+  * otherwise. \p vars are distinct global indices in \f$ S_k \f$, the
+  * support of hard component k, and they stay in the master, some other
+  * component still depending on them (remove_vars() is for those that
+  * leave it). They leave \f$ S_k \f$, and their coefficients leave each
+  * cut of k: with \f$ V \f$ the set \p vars, the cut
+  * \f$ ( g , \alpha ) \f$ of k becomes \f$ ( g' , \alpha ) \f$, where
+  * \f$ g'_j = g_j \f$ for \f$ j \in S_k \setminus V \f$, with the same
+  * raw constant \f$ \alpha \f$: this is a cut of the new component, if
+  * this is the old one with \f$ x_j = 0 \f$ for \f$ j \in V \f$, since
+  * \f[
+  *   f( x ) \geq \alpha + g x = \alpha + g' x
+  *   \qquad \mbox{if } x_j = 0 \;\; \forall j \in V \; .
+  * \f]
+  * The stored constants follow [see get_stored_constant()], which moves
+  * them by \f$ - \sum_{j \in V} g_j \bar{x}_j \f$ in the displacement
+  * form. The rows of k keep their slots, and the master is changed by the
+  * ordinary Modifications of the constants and of the coefficients of the
+  * rows (in the dual form, of the terms of k in the coupling rows of
+  * \p vars), in one channel, so that a registered Solver can update it in
+  * place: nothing else in the master changes. */
+
+ void remove_from_support( int k , const std::vector< Index > & vars );
+
+/*--------------------------------------------------------------------------*/
+ /// hard component k now depends on the variables in \p vars
+ /** Only with supports [see configure()], it throws std::logic_error
+  * otherwise. \p vars are distinct global indices in [ 0 , NumVars ) not in
+  * \f$ S_k \f$, the support of hard component k, i.e., variables already in
+  * the master that component k did not depend upon; they are appended to
+  * \f$ S_k \f$ in this order. \p coefficients[ s ][ h ] is the coefficient
+  * on \p vars[ h ] of the cut in the persistent slot s of k, one vector for
+  * each occupied slot of k (those of the other slots may be omitted or
+  * empty), as add_vars() takes them: the cut \f$ ( g , \alpha ) \f$ of k
+  * becomes \f$ ( g' , \alpha ) \f$ with the same raw constant, \f$ g' \f$
+  * being \f$ g \f$ plus these coefficients. The stored constants follow,
+  * by \f$ + \sum_{h} g'_{vars[ h ]} \bar{x}_{vars[ h ]} \f$ in the
+  * displacement form, and, as with remove_from_support(), the master is
+  * changed in place by the Modifications of the rows of k only. */
+
+ void add_to_support( int k , const std::vector< Index > & vars ,
+                      std::vector< std::vector< double > > coefficients );
 
 /*--------------------------------------------------------------------------*/
  /// remove a subset of optimization variables from the Master Problem
@@ -2968,6 +3016,19 @@ class MasterProblemBlock : public Block {
  /// names the caller in the exceptions
  void gather_cut( int k , std::vector< double > & g , const char * who )
   const;
+
+ /// gl = the NumVars-vector g on the support of k, which must not be full;
+ /// false if g is not 0 out of it
+ bool gather_dense( int k , const std::vector< double > & g ,
+                    std::vector< double > & gl ) const;
+
+ /// moves the stored constants of the rows of hard component k as the
+ /// stored coefficients of row i on the variables vars change by delta[ i ]
+ /// [see get_stored_constant()]; nothing moves in the iterate form
+ void shift_support_constants( int k ,
+                               const std::vector< Index > & vars ,
+                           const std::vector< std::vector< double > > & delta ,
+                               ModParam issueMod );
 
  /// the global index of the i-th variable of hard component k
  [[nodiscard]] Index hard_glob( int k , Index i ) const {
