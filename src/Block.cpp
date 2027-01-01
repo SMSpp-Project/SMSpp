@@ -756,7 +756,7 @@ Modification::ModConcern Block::concerned( void ) const
 {
  Modification::ModConcern c = concerned_by();
  if( f_any_Solver.load( std::memory_order_acquire ) ) {
-  std::scoped_lock lck( f_Solver_mutex );
+  std::shared_lock lck( f_Solver_mutex );
   for( auto slvr : v_Solver )
    c |= slvr->concerned_by();
   }
@@ -780,7 +780,7 @@ bool Block::variable_ops_taken_whole( void ) const
  if( ! whole( concerned_by() ) )
   return( false );
  if( f_any_Solver.load( std::memory_order_acquire ) ) {
-  std::scoped_lock lck( f_Solver_mutex );
+  std::shared_lock lck( f_Solver_mutex );
   for( auto slvr : v_Solver )
    if( ! whole( slvr->concerned_by() ) )
     return( false );
@@ -874,12 +874,17 @@ void Block::add_Modification( sp_Mod mod , ChnlName chnl )
  // the Solver, if any, that read the kind of the Modification are passed
  // it as well [see Solver::concerned_by()], under the lock of the list, so
  // that a Solver unregistered meanwhile by another thread is not passed it
- // once out of the list [see register_Solver()]
+ // once out of the list [see register_Solver()], and one at a time [see
+ // f_Mod_mutex]
  if( f_any_Solver.load( std::memory_order_acquire ) ) {
-  std::scoped_lock lck( f_Solver_mutex );
+  std::shared_lock lck( f_Solver_mutex );
+  std::unique_lock one( f_Mod_mutex , std::defer_lock );
   for( Solver * slv : v_Solver )
-   if( mod->is_of_concern_to( slv->concerned_by() ) )
+   if( mod->is_of_concern_to( slv->concerned_by() ) ) {
+    if( ! one )
+     one.lock();
     slv->add_Modification( mod );
+    }
   }
 
  }  // end( Block::add_Modification )

@@ -122,6 +122,7 @@
 #include <filesystem>
 #include <list>
 #include <netcdf>
+#include <shared_mutex>
 #include <span>
 #include <type_traits>
 
@@ -8583,13 +8584,22 @@ class Block : public Observer {
  std::atomic< unsigned long > f_Solver_version = 0;
  ///< how many times v_Solver has changed [see get_Solver_version()]
 
- mutable std::mutex f_Solver_mutex;
+ mutable std::shared_mutex f_Solver_mutex;
  ///< the lock of v_Solver
  /** v_Solver is changed, and read by add_Modification() and concerned(),
   * under this lock, and so are the calls of anyone_there( bool ) that a
   * change of the registered Solver makes to the sons. It is only ever taken
   * from a Block to its sons, never upwards, and the only methods of a
-  * Solver called under it are add_Modification() and concerned_by(). */
+  * Solver called under it are add_Modification() and concerned_by().
+  * Those who do not change v_Solver [see concerned()] share it, as they do
+  * so for each change of each sub-Block. */
+
+ std::mutex f_Mod_mutex;
+ ///< the lock under which the Solver are passed the Modification
+ /** Taken by add_Modification() after f_Solver_mutex, which it shares, and
+  * only if some Solver is concerned: the Solver of a Block are passed one
+  * Modification at a time, all in the same order, also when more threads
+  * change different sub-Block. */
 
  std::string f_name;            ///< the string name of the Block
 
