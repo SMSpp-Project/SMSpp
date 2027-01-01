@@ -105,7 +105,8 @@ msmpi         core  +  +  +  +  -  msmpi  -  -  -  -  -
 # CPLEX from the installer of IBM ILOG CPLEX Optimization Studio that
 # --cplex-installer gives, which accepts its license, and which is never
 # downloaded; MCFClassSolver (MCFCplex) and Fast Downward use it too
-cplex         dep   @MILPSolver/milp_backends:cplex  -  - \
+cplex         dep   @MILPSolver/milp_backends:cplex  - \
+    @MILPSolver/milp_backends:cplex \
     @MILPSolver/milp_backends:cplex  -  @MILPSolver/milp_backends:cplex  - \
     ibm/ILOG/CPLEX_Studio  IBM\ILOG\CPLEX_Studio  yes \
     MILPSolver,MCFClassSolver,PlanningBlock
@@ -147,8 +148,9 @@ osqp          dep   @MILPSolver/milp_backends:osqp  - \
 qpmad         dep   @MILPSolver/milp_backends:qpmad  - \
     @MILPSolver/milp_backends:qpmad  @MILPSolver/milp_backends:qpmad  - \
     qpmad  -  qpmad  -  -  MILPSolver
-hpipm         dep   @MILPSolver/milp_backends:hpipm  -  - \
-    @MILPSolver/milp_backends:hpipm  -  -  -  hpipm  -  -  MILPSolver
+hpipm         dep   @MILPSolver/milp_backends:hpipm  - \
+    @MILPSolver/milp_backends:hpipm  @MILPSolver/milp_backends:hpipm  -  - \
+    -  hpipm  -  -  MILPSolver
 # PETSc, which PERMON needs, is large and is built from its sources
 permon        opt   @MILPSolver/milp_backends:permon  -  - \
     @MILPSolver/milp_backends:permon  -  -  -  permon  -  -  MILPSolver
@@ -161,14 +163,17 @@ clarabel      dep   @MILPSolver/milp_backends:clarabel  - \
     @MILPSolver/milp_backends:clarabel  @MILPSolver/milp_backends:clarabel  - \
     @MILPSolver/milp_backends:clarabel  -  clarabel  clarabel  -  MILPSolver
 # the CPU device of PDHCG needs OpenMP and a BLAS, its CUDA one the CUDA
-# Toolkit, which it uses where it is there; it is not built on Windows
-pdhcg         dep   @MILPSolver/milp_backends:pdhcg  -  - \
-    @MILPSolver/milp_backends:pdhcg  -  -  -  pdhcg  -  -  MILPSolver
+# Toolkit, which it uses where it is there; it is not built with MSVC
+pdhcg         dep   @MILPSolver/milp_backends:pdhcg  - \
+    @MILPSolver/milp_backends:pdhcg  @MILPSolver/milp_backends:pdhcg  -  - \
+    -  pdhcg  -  -  MILPSolver
 pips          dep   @MILPSolver/milp_backends:pips  -  - \
     @MILPSolver/milp_backends:pips  -  -  -  pips-ipmpp  -  -  MILPSolver
-cadical       dep   @SATBlock/sat_solvers:cadical  cadical  - \
+cadical       dep   @SATBlock/sat_solvers:cadical  cadical \
+    @SATBlock/sat_solvers:cadical \
     @SATBlock/sat_solvers:cadical  -  -  -  cadical  -  -  SATBlock
-minisat       dep   @SATBlock/sat_solvers:minisat  minisat  - \
+minisat       dep   @SATBlock/sat_solvers:minisat  minisat \
+    @SATBlock/sat_solvers:minisat \
     @SATBlock/sat_solvers:minisat  -  minisat-master-keying  -  minisat  -  - \
     SATBlock
 # RECORD uses POSIX clocks and 128-bit integers, which MSVC does not have
@@ -177,7 +182,8 @@ record        dep   @BinaryKnapsackBlock/record  - \
     -  -  BinaryKnapsackBlock
 # with vcpkg, StOpt is the feature stopt of vcpkg.json, whose port msmpi needs
 # MS-MPI, which the installer of SDDPBlock installs
-stopt         dep   @SDDPBlock/stopt  stopt  -  @SDDPBlock/stopt  - \
+stopt         dep   @SDDPBlock/stopt  stopt  @SDDPBlock/stopt \
+    @SDDPBlock/stopt  - \
     @SDDPBlock/stopt  SDDPBlock  StOpt  -  -  SDDPBlock
 ablemon       dep   @MCFLemonSolver/ablemon  ablemon  @MCFLemonSolver/ablemon \
     @MCFLemonSolver/ablemon  -  ablemon  MCFLemonSolver  abLEMON  -  - \
@@ -193,14 +199,15 @@ flatzinc      dep   @CSPBlock/flatzinc_backends  - \
     @CSPBlock/flatzinc_backends  -  minizinc  minizinc  -  CSPBlock
 # the planner that the FastDownwardSolver of PlanningBlock runs, which
 # builds its LP heuristics if it finds CPLEX, installed before it
-fastdownward  dep   @PlanningBlock/fast_downward  -  - \
+fastdownward  dep   @PlanningBlock/fast_downward  - \
+    @PlanningBlock/fast_downward \
     @PlanningBlock/fast_downward  -  @PlanningBlock/fast_downward  - \
     fast-downward  fast-downward  -  PlanningBlock
 
 # --- what the installers of the modules build with ---------------------------
 # OpenBLAS, the BLAS of the HiPO of HiGHS and of PDHCG (on macOS that of
 # Accelerate)
-openblas      build  libopenblas-dev  -  -  +  -  -  -  -  -  -  -
+openblas      build  libopenblas-dev  -  openblas  +  -  -  -  -  -  -  -
 # gfortran and TBB, for SCIP and PaPILO, and MPI, LAPACK, METIS and MUMPS,
 # for PIPS-IPM++
 gfortran      build  gfortran  -  -  gcc  -  -  -  -  -  -  -
@@ -219,7 +226,7 @@ libminisat    build  -  -  -  minisat  -  -  -  -  -  -  -
 # Python 3, which builds Fast Downward and runs its driver, by Chocolatey
 # where there is none (the alias of the Microsoft Store that Windows may
 # have in the PATH is no Python)
-python        build  -  -  -  -  python3  -  -  -  -  -  -
+python        build  -  -  python  -  python3  -  -  -  -  -  -
 # the package of HiGHS in MSYS2, which its installer installs there
 highs-pkg     build  -  -  highs  -  -  -  -  -  -  -  -
 # the packages of LIBSVM and LIBLINEAR
@@ -234,8 +241,8 @@ libgl1,libegl1,libxkbcommon0,libfontconfig1,libx11-6,libglib2.0-0,libdbus-1-3 \
     -  -  cask:minizincide  -  -  -  -  -  -  -
 # zlib, BZip2 and Boost.MPI (with Boost.Timer and Boost.Random), for StOpt,
 # and zlib for PDHCG too
-zlib          build  zlib1g-dev  -  -  zlib  -  -  -  -  -  -  -
-libbz2        build  libbz2-dev  -  -  +  -  -  -  -  -  -  -
+zlib          build  zlib1g-dev  -  zlib  zlib  -  -  -  -  -  -  -
+libbz2        build  libbz2-dev  -  bzip2  +  -  -  -  -  -  -  -
 boost-mpi     build  libboost-timer-dev,libboost-random-dev,libboost-mpi-dev \
     -  -  boost-mpi  -  -  -  -  -  -  -
 
