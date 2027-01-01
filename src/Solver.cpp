@@ -210,9 +210,14 @@ void Solver::reset_event_handler( int type , EventID id )
 /*--------------------------------------------------------------------------*/
 
 Solver::OFValue Solver::get_var_value( void ) {
- return( f_Block ? f_Block->get_objective_sense() == Objective::eMin ?
-	           get_ub() : get_lb()
-                 : OFValue( Objective::eMin ) );
+ if( ! f_Block )
+  return( OFValue( Objective::eMin ) );
+
+ const bool min = ( f_Block->get_objective_sense() == Objective::eMin );
+ if( in_event_handler() )  // the value of the current iteration is unknown
+  return( min ? Inf< OFValue >() : - Inf< OFValue >() );
+
+ return( min ? get_ub() : get_lb() );
  }
 
 /*--------------------------------------------------------------------------*/

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Solver::in_event_handler()`, true while `compute()` runs an event
+  handler through the new protected `Solver::call_event_handler()`, which
+  a `:Solver` uses in place of calling the handler directly
+
 - `cmake/SMSppInstallName.cmake`, installed with the find modules, with
   `smspp_check_install_name()`: on macOS it reads the install name of a
   library with `otool -D` and, when it is neither under `@rpath/` nor the
@@ -755,6 +759,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issued inside a `VariableGroupMod`, as that of a range already was
 
 ### Changed
+
+- a method that gives information on a solution or on its value (the primal
+  ones of `Solver`, the dual ones of `CDASolver`, the linearizations of
+  `C05Function`), called inside `compute()` by an event handler, gives that
+  of the current iteration, if it has it, and otherwise says that there is
+  none (false, or the infinite value of the sense); the rule is in the
+  comments to `set_event_handler()` of `ThinComputeInterface`, those of
+  `eEverykIteration` and `eEveryTTime` and of the getters point to it, and
+  the bounds (`get_lb()`, `get_ub()`) are not concerned. Accordingly,
+  `Solver::has_var_solution()` and `CDASolver::has_dual_solution()` of the
+  base classes return false, and `Solver::get_var_value()` the infinite
+  value of the sense rather than `get_ub()` or `get_lb()`, while
+  `in_event_handler()` is true; outside the event handlers nothing changes
 
 - only who changes the registered `Solver`s takes their lock alone, so that
   threads changing sub-`Block`s queue only to pass them a `Modification`

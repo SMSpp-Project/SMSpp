@@ -264,7 +264,9 @@ class ThinComputeInterface
                            * k iterations, whatever "iteration" means for
    * the compute() at hand. The value of k is to be set with a separate
    * algorithmic parameter, properly defined by derived classes actually
-   * implementing the mechanism. */
+   * implementing the mechanism. The methods giving information on the
+   * solutions, called by the event handler, give that of the current
+   * iteration [see the comments to set_event_handler()]. */
 
   eEveryTTime = 2 ,  ///< events to be called periodically in time
                      /**< Type of events that will be called periodically
@@ -276,7 +278,10 @@ class ThinComputeInterface
    * (say, every iteration) whether the elapsed time has passed, and call the
    * event of it has. If iterations are much longer than T this may cause
    * some events not to be called at all, although of course a derived class
-   * may place appropriate checks in multiple places to try to avoid this. */
+   * may place appropriate checks in multiple places to try to avoid this.
+   * As for eEverykIteration, the methods giving information on the
+   * solutions, called by the event handler, give that of the current
+   * iteration. */
 
   eEverySolution = 3 ,  ///< events to be called at each partial solution
                         /**< Type of events that will be called each time
@@ -1108,6 +1113,39 @@ class ThinComputeInterface
  * default being that if nothing is said then all of them can. Of course, a
  * :ThinComputeInterface is allowed to rather specify a very small set of
  * methods that can be called, which is OK provided it is explicitly done.
+ *
+ * The methods that give information on the solutions and on their values
+ * are not defined here, but in the derived classes: in Solver the primal
+ * ones [see Solver::has_var_solution(), Solver::get_var_solution(),
+ * Solver::get_var_value()], in CDASolver the dual ones [see
+ * CDASolver::has_dual_solution(), CDASolver::get_dual_solution()], in
+ * C05Function the linearizations and their constants [see
+ * C05Function::has_linearization(),
+ * C05Function::get_linearization_coefficients(),
+ * C05Function::get_linearization_constant()]. Since the events are defined
+ * here, the rule for all of them is given here:
+ *
+ *     A METHOD GIVING INFORMATION ON A SOLUTION, OR ON ITS VALUE, THAT IS
+ *     CALLED INSIDE compute(), i.e., BY AN EVENT HANDLER THAT compute()
+ *     RUNS IN ITS OWN THREAD, GIVES THAT INFORMATION FOR THE CURRENT
+ *     ITERATION (WHATEVER "ITERATION" MEANS FOR THE compute() AT HAND)
+ *
+ * if the :ThinComputeInterface has it, and otherwise it says that there is
+ * none: false for the has_*() methods, and the value that the method gives
+ * when nothing is known (say, + INF for the value of a minimization and
+ * - INF for that of a maximization) for the others. Called outside
+ * compute(), the same methods give the final information, as usual. In
+ * many cases (say, a monotone method, whose final iteration is the best
+ * one) the two coincide, and nothing has to be done. In the others, each
+ * :ThinComputeInterface that calls event handlers is responsible for
+ * implementing the rule; one that does not call them has nothing to do.
+ * Note that the methods giving bounds on the optimal value (say,
+ * Solver::get_lb() and Solver::get_ub()) are not concerned: a bound found
+ * at some iteration remains valid, and they give the best one found so
+ * far. Handlers called by threads other than that of compute() (say, by
+ * the callbacks of an external solver) are not concerned either, since
+ * then there is no "current iteration" that the public methods can give.
+ * Since SMS++ 0.9.0.
  *
  * It should be obvious, but let us explicitly remark that
  *

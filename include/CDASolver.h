@@ -396,11 +396,19 @@ class CDASolver : public Solver {
   * the linearization built out of the two at a stop valid, if weaker than
   * at the optimum [see BendersBFunction::intLinComp]. Since SMS++ 0.9.0.
   *
-  * The default implementation in the base class always returns true, which
-  * is OK, for instance, for "easy" problems that are never unbounded and can
-  * surely be solved "efficiently enough". */
+  * Called inside compute() by an event handler, this method, as
+  * get_dual_solution(), refers to the current iteration [see the comments
+  * to set_event_handler() in ThinComputeInterface].
+  *
+  * The default implementation in the base class returns true, which is OK,
+  * for instance, for "easy" problems that are never unbounded and can
+  * surely be solved "efficiently enough", save while in_event_handler() is
+  * true, when it returns false (a CDASolver that gives its current dual
+  * iterate redefines it). */
 
- [[nodiscard]] virtual bool has_dual_solution( void ) { return( true ); }
+ [[nodiscard]] virtual bool has_dual_solution( void ) {
+  return( ! in_event_handler() );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// returns true if the "current" dual solution is feasible
@@ -498,7 +506,12 @@ class CDASolver : public Solver {
   * means that the common part may be written identically twice, with an
   * unjustified performance hit, since the Solver is not required to (although
   * it might, if it so chooses) keep track of which "parts" of the dual
-  * solution have been retrieved already; hence, this is better avoided. */
+  * solution have been retrieved already; hence, this is better avoided.
+  *
+  * Called inside compute() by an event handler, after has_dual_solution()
+  * returned true, the method writes the dual solution of the current
+  * iteration [see the comments to set_event_handler() in
+  * ThinComputeInterface]. */
 
  virtual void get_dual_solution( Configuration * solc = nullptr ) = 0;
 
