@@ -149,8 +149,8 @@ qpmad         dep   @MILPSolver/milp_backends:qpmad  - \
     @MILPSolver/milp_backends:qpmad  @MILPSolver/milp_backends:qpmad  - \
     qpmad  -  qpmad  -  -  MILPSolver
 hpipm         dep   @MILPSolver/milp_backends:hpipm  - \
-    @MILPSolver/milp_backends:hpipm  @MILPSolver/milp_backends:hpipm  -  - \
-    -  hpipm  -  -  MILPSolver
+    @MILPSolver/milp_backends:hpipm  @MILPSolver/milp_backends:hpipm  - \
+    @MILPSolver/milp_backends:hpipm  -  hpipm  hpipm  -  MILPSolver
 # PETSc, which PERMON needs, is large and is built from its sources
 permon        opt   @MILPSolver/milp_backends:permon  -  - \
     @MILPSolver/milp_backends:permon  -  -  -  permon  -  -  MILPSolver
@@ -188,10 +188,13 @@ stopt         dep   @SDDPBlock/stopt  stopt  @SDDPBlock/stopt \
 ablemon       dep   @MCFLemonSolver/ablemon  ablemon  @MCFLemonSolver/ablemon \
     @MCFLemonSolver/ablemon  -  ablemon  MCFLemonSolver  abLEMON  -  - \
     MCFLemonSolver
-# by the manager, which the installer of SVMBlock calls
-libsvm        dep   @SVMBlock/svm_libs:libsvm  libsvm  - \
+# by the manager, which the installer of SVMBlock calls, and in MSYS2 from
+# their sources [see libsvm and liblinear in deps.tsv]
+libsvm        dep   @SVMBlock/svm_libs:libsvm  libsvm \
+    @SVMBlock/svm_libs:libsvm \
     @SVMBlock/svm_libs:libsvm  -  libsvm  -  -  -  -  SVMBlock
-liblinear     dep   @SVMBlock/svm_libs:liblinear  liblinear  - \
+liblinear     dep   @SVMBlock/svm_libs:liblinear  liblinear \
+    @SVMBlock/svm_libs:liblinear \
     @SVMBlock/svm_libs:liblinear  -  liblinear  -  -  -  -  SVMBlock
 # the bundle of MiniZinc, which the FlatZincCSPSolver of CSPBlock runs
 flatzinc      dep   @CSPBlock/flatzinc_backends  - \
