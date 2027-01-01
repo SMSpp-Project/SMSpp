@@ -38,7 +38,7 @@ function(smspp_check_install_name _pkg _lib _new)
     message(WARNING "The ${_pkg} library ${_real} has the install name "
             "${_id}, which is neither under @rpath/ nor its own path: "
             "programs link with it but do not start (dyld: Library not "
-            "loaded). Fix it once, then build again, with\n"
+            "loaded). Fix it once, then run cmake and build again, with\n"
             "  cd ${_dir}\n"
             "  install_name_tool -id ${_new} ${_name}\n"
             "  codesign --force --sign - ${_name}\n"
