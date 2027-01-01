@@ -60,6 +60,7 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -1433,7 +1434,9 @@ static void test_in_memory( void )
 
  // writing the same Block again gives an image of the same size and the
  // same Block, not always the same bytes: netCDF-C (up to 4.10.1 at least)
- // stores in the image the times of the root group, to the second
+ // stores in the image the times of the root group, to the second, and
+ // the second write comes in another second
+ std::this_thread::sleep_for( std::chrono::milliseconds( 1100 ) );
  NcMemFile::Image twice;
  block->Block::serialize( twice );
  assert( twice.size() == image.size() );
