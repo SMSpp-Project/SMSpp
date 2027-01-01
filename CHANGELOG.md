@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `cmake/SMSppInstallName.cmake`, installed with the find modules, with
+  `smspp_check_install_name()`: on macOS it reads the install name of a
+  library with `otool -D` and, when it is neither under `@rpath/` nor the
+  path of the library itself, with which a program links but does not
+  start ("Library not loaded"), warns with the commands that fix it once
+  (`install_name_tool -id`, then `codesign --force --sign -`, as the first
+  invalidates the signature); `FindGUROBI` uses it, and so does `FindMOSEK`
+  of MILPSolver
+
 - `RelaxationSolver::get_true_solution_source()`, virtual, and the enum
   `true_solution_source`: whether the true solution of the last
   `compute()` is the solution of the relaxation, a rounding of it or the
@@ -955,6 +964,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it was a debugging print that nothing uses
 
 ### Fixed
+
+- On macOS, `FindGUROBI` warns when the library of Gurobi has an install
+  name that is neither under `@rpath/` nor its own path, as a Gurobi moved
+  by hand from `/Library` has (its library keeps the old path, and
+  programs linked with it do not start), with the commands that give it
+  its new path [see `smspp_check_install_name()`]
 
 - the module `SMSpp` exports `MasterProblemBlockSolution` as well, which
   `MasterProblemBlock.h` declares

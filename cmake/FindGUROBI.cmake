@@ -224,6 +224,17 @@ if (GUROBI_FOUND)
     endif ()
 endif ()
 
+# ----- Check the install name on macOS ------------------------------------- #
+# The installer of Gurobi gives its library its path under /Library as its
+# install name, with which a program does not start once Gurobi is moved
+# elsewhere [see SMSppInstallName.cmake]
+if (GUROBI_FOUND)
+    include(${CMAKE_CURRENT_LIST_DIR}/SMSppInstallName.cmake)
+    get_filename_component(_gurobi_real "${GUROBI_LIBRARY}" REALPATH)
+    smspp_check_install_name(Gurobi "${_gurobi_real}" "${_gurobi_real}")
+    unset(_gurobi_real)
+endif ()
+
 # Variables marked as advanced are not displayed in CMake GUIs, see:
 # https://cmake.org/cmake/help/latest/command/mark_as_advanced.html
 mark_as_advanced(GUROBI_INCLUDE_DIR

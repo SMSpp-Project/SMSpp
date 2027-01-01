@@ -479,11 +479,13 @@ install(FILES ${findMods}
 
 # Install the check of the C++20 modules, with its small module, the fetch of
 # FastFlow and the functions of the modules, which the configuration file
-# includes for the modules that find the core with find_package().
+# includes for the modules that find the core with find_package(), and the
+# check of the install names on macOS that the find modules include.
 install(FILES ${CMAKE_CURRENT_LIST_DIR}/cmake/CheckModule.cmake
         ${CMAKE_CURRENT_LIST_DIR}/cmake/FastFlow.cmake
         ${CMAKE_CURRENT_LIST_DIR}/cmake/SMSppModule.cmake
         ${CMAKE_CURRENT_LIST_DIR}/cmake/SMSppCopyRuntime.cmake
+        ${CMAKE_CURRENT_LIST_DIR}/cmake/SMSppInstallName.cmake
         ${CMAKE_CURRENT_LIST_DIR}/cmake/SMSppPluginTable.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${modName})
 install(DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/cmake/module-check
