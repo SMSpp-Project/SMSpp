@@ -17,9 +17,8 @@
 # 0xE9, which is not safe also under a Latin-1 locale, and                    #
 # Solver::has_Solver(), which write nothing; the resolver, on by              #
 # SMSpp_RESOLVE, which says why it does not build under a channel of          #
-# packages and under MPI; SMSpp_first_available() on a list with no Solver    #
-# there; SMSpp_path_owner_untrusted() on a directory of the user and on a     #
-# file that the group of the user may write.                                  #
+# packages and under MPI; SMSpp_path_owner_untrusted() on a directory of      #
+# the user and on a file that the group of the user may write.                #
 # --------------------------------------------------------------------------- #
 
 set(_dir "${WORK}/classmap")
@@ -186,17 +185,6 @@ _check(block SMSppNoSuchBlock "thrown" "")
 _check(block SMSppTestUnsafeBlock "thrown" "")
 _check(solver SMSppTestUnsafeSolver "thrown" "")
 _check(has SMSppTestSolver "false" "")
-
-# the first available Solver of a list, none here, which says nothing with
-# the resolver off, and with it on where it does not build
-_check(first "SMSppNoSuchSolver,SMSppTestSolver" "2" "")
-if (NOT STATIC)
-    set(ENV{SMSpp_RESOLVE} on)
-    set(ENV{SMSpp_CHANNEL} apt)
-    _check(first "SMSppNoSuchSolver,SMSppTestSolver" "2" "")
-    unset(ENV{SMSpp_CHANNEL})
-    unset(ENV{SMSpp_RESOLVE})
-endif ()
 
 # the owner and the group of a path: the directory of the test, which only
 # the user may write, and a file that the primary group of the user may

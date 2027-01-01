@@ -28,12 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   umbrella say, which `INSTALL.sh` runs first; the `.ps1` installs nothing,
   vcpkg building those libraries when SMS++ is configured
 
-- `SMSpp_first_available()` of `SMSFactory.h`, the index of the first name
-  of a list that a predicate holds (e.g., `Solver::has_Solver`), or else of
-  the first that the resolver builds, and `SMSpp_resolvable()`, whether the
-  resolver would build a class, which builds and writes nothing; with the
-  resolver off, the first is the first name that the predicate holds
-
 - the resolver installs the externals that a class needs at build time,
   when the build of its module does not give it, by the installer of the
   module that `packages.tsv` names for the manager of the toolchain of the

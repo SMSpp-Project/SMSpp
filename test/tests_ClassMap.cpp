@@ -6,8 +6,7 @@
  * the way given, and prints on std::cout what they do, while
  * SMSpp_resolve_class() writes its line on std::cerr:
  *
- *     ClassMap_probe block|solver|has|twice|nc|latin1|first|owner
- *                    <class> [<file>]
+ *     ClassMap_probe block|solver|has|twice|nc|latin1|owner <class> [<file>]
  *
  * block and solver call Block::new_Block() and Solver::new_Solver(), and
  * print "thrown" if they throw std::invalid_argument; latin1 does what
@@ -15,9 +14,7 @@
  * some bytes beyond 127, and prints "skipped" if there is none; twice calls
  * Block::new_Block() two times; has prints what Solver::has_Solver()
  * returns; nc writes in <file> a group of type <class> and prints "null"
- * if Block::new_Block() gives nullptr for it; first prints what
- * SMSpp_first_available() returns for the list <class> of names separated
- * by ',', with Solver::has_Solver(); owner prints what
+ * if Block::new_Block() gives nullptr for it; owner prints what
  * SMSpp_path_owner_untrusted() says of the path <class>, or "trusted".
  * If the environment variable SMSpp_TEST_STOP_FILE names a file, the
  * resolver is asked to stop once that file exists [see
@@ -42,10 +39,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
@@ -92,7 +87,7 @@ int main( int argc , char ** argv )
 {
  if( argc < 3 ) {
   std::cerr << "Usage: " << argv[ 0 ]
-	    << " block|solver|has|twice|nc|latin1|first|owner <class> [<file>]"
+	    << " block|solver|has|twice|nc|latin1|owner <class> [<file>]"
 	    << std::endl;
   return( 1 );
   }
@@ -105,14 +100,6 @@ int main( int argc , char ** argv )
   if( how == "has" )
    std::cout << ( Solver::has_Solver( name ) ? "true" : "false" )
 	     << std::endl;
-  else if( how == "first" ) {
-   std::vector< std::string > names;
-   std::stringstream ss( name );
-   for( std::string n ; std::getline( ss , n , ',' ) ; )
-    names.push_back( n );
-   std::cout << SMSpp_first_available( names , Solver::has_Solver )
-	     << std::endl;
-   }
   else if( how == "owner" ) {
    const auto why = SMSpp_path_owner_untrusted( name );
    std::cout << ( why.empty() ? "trusted" : why ) << std::endl;
