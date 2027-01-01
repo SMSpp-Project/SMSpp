@@ -31,7 +31,6 @@ module;
 #include "BendersBlock.h"
 #include "BoxSolver.h"
 #include "BranchingRule.h"
-#include "C05FunctionBlock.h"
 #include "C05SumFunction.h"
 #include "ChangeSolver.h"
 #include "ColRowSolution.h"
