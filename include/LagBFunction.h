@@ -1595,7 +1595,8 @@ class LagBFunction : public C05FunctionBlock
 
  [[deprecated( "use attach_inner_Solver()" )]]
  void apply_lazy_inner_BlockSolverConfig( void ) {
-  (void) attach_inner_Solver();
+  if( ! is_inner_Solver_suspended() )
+   (void) attach_inner_Solver();
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
