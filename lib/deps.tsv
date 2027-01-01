@@ -131,6 +131,12 @@ clarabel      tag      {gh}/oxfordcontrol/Clarabel.cpp.git  ^v([0-9.]+)$ \
 pdhcg         tag      {gh}/pdhcg/PDHCG.git      ^v([0-9.]+)$  -  0.4.1 \
     -  -  -
 
+# LIBSVM and LIBLINEAR, built from their sources in MSYS2 only
+libsvm        tag      {gh}/cjlin1/libsvm.git    ^v([0-9.]+)$  -  337 \
+    -  -  -
+liblinear     tag      {gh}/cjlin1/liblinear.git  ^v([0-9.]+)$  -  250 \
+    -  -  -
+
 # --- SATBlock, SDDPBlock, MCFLemonSolver, BinaryKnapsackBlock ----------------
 cadical       tag      {gh}/arminbiere/cadical.git  ^rel-([0-9.]+)$ \
     -  3.0.1  -  -  -
