@@ -192,10 +192,10 @@ ablemon       dep   @MCFLemonSolver/ablemon  ablemon  @MCFLemonSolver/ablemon \
 # their sources [see libsvm and liblinear in deps.tsv]
 libsvm        dep   @SVMBlock/svm_libs:libsvm  libsvm \
     @SVMBlock/svm_libs:libsvm \
-    @SVMBlock/svm_libs:libsvm  -  libsvm  -  -  -  -  SVMBlock
+    @SVMBlock/svm_libs:libsvm  -  libsvm  -  libsvm  -  -  SVMBlock
 liblinear     dep   @SVMBlock/svm_libs:liblinear  liblinear \
     @SVMBlock/svm_libs:liblinear \
-    @SVMBlock/svm_libs:liblinear  -  liblinear  -  -  -  -  SVMBlock
+    @SVMBlock/svm_libs:liblinear  -  liblinear  -  liblinear  -  -  SVMBlock
 # the bundle of MiniZinc, which the FlatZincCSPSolver of CSPBlock runs
 flatzinc      dep   @CSPBlock/flatzinc_backends  - \
     @CSPBlock/flatzinc_backends  @CSPBlock/flatzinc_backends  - \
