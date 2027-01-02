@@ -1109,6 +1109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MasterProblemBlock::add_vars()` with the supports of the hard components
+  gave the coefficients of the new variables to the wrong ones if a
+  component had all of them in its support, but not in increasing order
+
 - `NetCDF_test` no longer asks that the same `Block` written twice to an
   image in memory give the same bytes, which failed now and then on
   Windows: netCDF-C (up to 4.10.1 at least) stores in the image the times

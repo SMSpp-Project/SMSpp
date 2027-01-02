@@ -6385,8 +6385,9 @@ void MasterProblemBlock::add_vars( int n ,
      if( loc < 0 )
       continue;
      auto & c = coefficients[ k ][ slot ];
-     if( in.size() == std::size_t( n ) )
-      added[ loc ] = std::move( c );
+     if( ( in.size() == std::size_t( n ) ) &&
+         std::is_sorted( in.begin() , in.end() ) )
+      added[ loc ] = std::move( c );  // all of them, in their order
      else {
       // the entries of in are distinct, hence c is 0 out of them iff it
       // has there as many nonzeros as in all
