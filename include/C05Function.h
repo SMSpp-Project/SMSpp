@@ -678,6 +678,13 @@ class C05Function : public Function {
   * ones may be produced, if the C05Function does it, by means of
   * compute_new_linearization().
   *
+  * Called inside compute() by an event handler, this method, as
+  * get_linearization_coefficients() and get_linearization_constant(),
+  * refers to the current iteration of compute(), if the C05Function has
+  * one and calls event handlers, and returns false if it has no
+  * linearization of it [see the comments to set_event_handler() in
+  * ThinComputeInterface].
+  *
   * The default implementation in the base class returns the same value as
   * diagonal, i.e., true if diagonal == true and false otherwise. This is
   * OK, for instance, for a, say, algebraic Function that is finite and

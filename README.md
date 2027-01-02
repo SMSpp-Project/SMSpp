@@ -58,7 +58,7 @@ installation scripts of the umbrella call it first, and on Windows vcpkg
 builds them when SMS++ is configured.
 
 For further details on software dependencies, see [this
-page](https://gitlab.com/smspp/smspp-project/-/wikis/About-SMS++-requirements).
+page](https://smspp.gitlab.io/smspp-project/latest/manual/install/Building-the-dependencies.html).
 If you can't or won't install the required libraries, you will need to specify
 their custom path, see [here](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration).
 
@@ -82,6 +82,14 @@ Optionally, install the library in the system with:
 ```sh
 cmake --install .
 ```
+
+The core installs with it the map of the classes of the modules of SMS++
+(`lib/smspp-classes.tsv`) and `lib/channels.tsv`: a program that asks for a
+class of a module that is not there is told which module has it and how to
+get it, and with the environment variable `SMSpp_RESOLVE=on`, in the build
+tree of the umbrella or in the installation of its `INSTALL.sh`, the core
+builds the module itself (since SMS++ 0.9.0) [see `SMSpp_resolve_class()`
+in `SMSFactory.h`, and section 18.8 of the User Manual].
 
 ### Usage with CMake
 

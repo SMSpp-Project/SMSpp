@@ -1156,7 +1156,19 @@ class Solver : public ThinComputeInterface
  *         ...
  *         }
  *
- *   in the appropriate places of compute(), depending on type.
+ *   in the appropriate places of compute(), depending on type; calling each
+ *   handler as call_event_handler( ev ) rather than as ev() lets the
+ *   methods of the base class know that they are called inside compute()
+ *   [see in_event_handler()].
+ *
+ * The methods giving information on the solutions follow, when called by
+ * an event handler, the rule given in the comments to set_event_handler()
+ * of ThinComputeInterface: they give the information of the current
+ * iteration, or say that there is none. The implementations of the base
+ * class of has_var_solution() and get_var_value() [and of
+ * CDASolver::has_dual_solution()] follow it by saying that there is none
+ * while in_event_handler() is true, since for them the current iteration
+ * is unknown; a :Solver that gives its current iterate redefines them.
  *
  * Note that max_event_number() by default returns 0, which implies that the
  * :Solver does not support *any* event, and therefore that there is no need
@@ -1210,6 +1222,19 @@ class Solver : public ThinComputeInterface
   * given id for the given type, exception will be thrown. */
 
  void reset_event_handler( int type , EventID id ) override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// tells whether the Solver is running an event handler
+ /** Returns true while compute() is running an event handler through
+  * call_event_handler(), i.e., if the method is called by an event handler
+  * (or by anything it calls), in which case the methods giving information
+  * on the solutions must give that of the current iteration [see the
+  * comments to set_event_handler() in ThinComputeInterface]. Since SMS++
+  * 0.9.0. */
+
+ [[nodiscard]] bool in_event_handler( void ) const {
+  return( f_in_event.load( std::memory_order_relaxed ) > 0 );
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*--------------------- METHODS FOR SOLVING THE Block ----------------------*/
@@ -1496,11 +1521,19 @@ class Solver : public ThinComputeInterface
   * Once "the first" solution (if ever) has been read, new ones may be
   * produced, if the Solver allows it, by means of new_var_solution().
   *
-  * The default implementation in the base class always returns true, which
-  * is OK, for instance, for "easy" problems that are never empty and can
-  * surely be solved "efficiently enough". */
+  * Called inside compute() by an event handler, this method, as
+  * get_var_solution() and get_var_value(), refers to the current iteration
+  * [see the comments to set_event_handler() in ThinComputeInterface].
+  *
+  * The default implementation in the base class returns true, which is OK,
+  * for instance, for "easy" problems that are never empty and can surely be
+  * solved "efficiently enough", save while in_event_handler() is true, when
+  * it returns false (a Solver that gives its current iterate redefines it).
+  */
 
- [[nodiscard]] virtual bool has_var_solution( void ) { return( true ); }
+ [[nodiscard]] virtual bool has_var_solution( void ) {
+  return( ! in_event_handler() );
+  }
 
 /*--------------------------------------------------------------------------*/
  /// returns true if the "current" solution is feasible
@@ -1533,12 +1566,20 @@ class Solver : public ThinComputeInterface
   * like "the least unfeasible solution", so this rule is not necessarily
   * enforced.
   *
+  * Called inside compute() by an event handler, the method gives the value
+  * of the solution of the current iteration, + INF for a minimization and
+  * - INF for a maximization if there is none [see the comments to
+  * set_event_handler() in ThinComputeInterface].
+  *
   * This method is provided with a standard implementation that just looks
   * if the problem is a minimization or a maximization one, and calls
   * get_ub() and get_lb() accordingly (for a minimization problem each
   * feasible solution provides a valid upper bound, for a maximization one a
-  * feasible lower bound). However the method is virtual and can be redefined
-  * by derived classes. */
+  * feasible lower bound). Since these are the best values found, and not
+  * those of the current iteration, while in_event_handler() is true it
+  * returns + INF for a minimization and - INF for a maximization instead.
+  * However the method is virtual and can be redefined by derived classes.
+  */
 
  [[nodiscard]] virtual OFValue get_var_value( void );
 
@@ -1650,7 +1691,11 @@ class Solver : public ThinComputeInterface
   * common part may be written identically twice, with an unjustified
   * performance hit, since the Solver is not required to (although it might,
   * if it so chooses) keep track of which "parts" of the solution have been
-  * retrieved already; hence, this is better avoided. */
+  * retrieved already; hence, this is better avoided.
+  *
+  * Called inside compute() by an event handler, after has_var_solution()
+  * returned true, the method writes the solution of the current iteration
+  * [see the comments to set_event_handler() in ThinComputeInterface]. */
 
  virtual void get_var_solution( Configuration * solc = nullptr ) = 0;
 
@@ -2555,6 +2600,25 @@ class Solver : public ThinComputeInterface
  static void static_initialization( void ) {}
 
 /** @} ---------------------------------------------------------------------*/
+/** @name Protected method for the event handlers
+ * @{ */
+
+ /// run one event handler, marking the Solver as running it
+ /** Calls \p ev and returns what it returns, in_event_handler() being true
+  * meanwhile (also if \p ev throws, in which case the exception is passed
+  * on) [see the comments to set_event_handler()]; the calls may nest.
+  * Since SMS++ 0.9.0. */
+
+ int call_event_handler( EventHandler & ev ) {
+  struct InEvent {
+   std::atomic< unsigned int > & f_c;
+   explicit InEvent( std::atomic< unsigned int > & c ) : f_c( c ) { ++f_c; }
+   ~InEvent() { --f_c; }
+   } in_event( f_in_event );
+  return( ev() );
+  }
+
+/** @} ---------------------------------------------------------------------*/
 /*---------------------------- PROTECTED FIELDS  ---------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -2576,6 +2640,9 @@ class Solver : public ThinComputeInterface
  ///< container of event handlers
  /**< v_events[ h ][ i ] contains the event handler of
   * ID i for the event type h. */
+
+ std::atomic< unsigned int > f_in_event{ 0 };
+ ///< how many event handlers are running [see in_event_handler()]
 
  std::string LogFileName;  ///< filename for the inner Solver log
 

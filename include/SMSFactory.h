@@ -426,44 +426,6 @@ std::string SMSpp_core_identity( void );
 bool SMSpp_resolve_class( const std::string & classname );
 
 /*--------------------------------------------------------------------------*/
-/// whether the resolver would build the class with the given name
-/** True if SMSpp_RESOLVE is on, the map has the class (whose name is
- * normalised), the resolver may build its module where the core runs and
- * has not tried it in this run, and every external that the class needs at
- * build time is installed by the installer of a module [see
- * SMSpp_resolve_class()]; it builds nothing and writes nothing. */
-
-bool SMSpp_resolvable( const std::string & classname );
-
-/*--------------------------------------------------------------------------*/
-/// the index of the first available name of a list, or of the first built
-/** names is a list of classes, e.g., the :Solver of a BlockSolverConfig,
- * and has tells whether one is available (e.g., Solver::has_Solver). The
- * index of the first name of names that has holds is returned; if none,
- * the names that the resolver would build [see SMSpp_resolvable()] are
- * resolved in their order, and the index of the first that has then holds
- * is returned; names.size() if none. With the resolver off, this is the
- * first name that has holds, and nothing is written. It is a free
- * function, and not one of Solver, so that the classes know nothing of the
- * resolver and any factory may use it; it may build for minutes, and then
- * the times of the run include the build. */
-
-template< class H >
-std::size_t SMSpp_first_available( const std::vector< std::string > & names ,
-				   H has ) {
- for( std::size_t i = 0 ; i < names.size() ; ++i )
-  if( has( names[ i ] ) )
-   return( i );
- for( std::size_t i = 0 ; i < names.size() ; ++i ) {
-  const std::string n( SMSpp_classname_normalise(
-					    std::string( names[ i ] ) ) );
-  if( SMSpp_resolvable( n ) && SMSpp_resolve_class( n ) && has( names[ i ] ) )
-   return( i );
-  }
- return( names.size() );
- }
-
-/*--------------------------------------------------------------------------*/
 /// sets the function by which the program asks the resolver to stop
 /** stop is called every 10 ms while a command of the resolver runs, and
  * while it waits for the lock of a tree, in the thread that resolves (it

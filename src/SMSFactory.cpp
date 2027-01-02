@@ -1790,33 +1790,6 @@ void SMSpp_di_unipi_it::SMSpp_set_resolve_stop( bool ( * stop )( void ) )
 
 /*--------------------------------------------------------------------------*/
 
-bool SMSpp_di_unipi_it::SMSpp_resolvable( const std::string & classname )
-{
- if( ! resolver_on() )
-  return( false );
- auto & m = class_map();
- std::unique_lock< std::mutex > lock( m.mutex );
- const auto r = record_of( m , classname );
- if( ! r )
-  return( false );
- const auto pl = place();
- if( ! cannot_build( * r , m , pl , channel( pl ) ).empty() )
-  return( false );
- {
-  auto & t = tried();
-  std::lock_guard< std::mutex > guard( t.mutex );
-  if( t.modules.count( r->module ) )
-   return( false );
-  }
- const fs::path src = cache_value( pl.tree , "CMAKE_HOME_DIRECTORY" );
- for( const auto & e : build_externals( * r ) )
-  if( ! installer_of( e , src , pl.tree ).why.empty() )
-   return( false );
- return( true );
- }
-
-/*--------------------------------------------------------------------------*/
-
 bool SMSpp_di_unipi_it::SMSpp_resolve_class( const std::string & classname )
 {
  // the module is built if the tables have another class of it: they are
